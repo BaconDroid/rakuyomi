@@ -13,6 +13,7 @@ local shallow_clone = require("utils/shallowClone")
 local PageOverlap = require("utils/pageOverlap")
 local CbzDocument = require("extensions/CbzDocument")
 local realpath = require("ffi/util").realpath
+local lfs = require("libs/libkoreader-lfs")
 
 local Testing = require('testing')
 
@@ -92,6 +93,12 @@ function MangaReader:show(options)
       end)
     end)
   else
+    -- remember where the file browser was, so leaving the reader returns there
+    -- instead of KOReader's stale `lastdir` (often the device root, issue #14)
+    local FileManager = require("apps/filemanager/filemanager")
+    local fm = FileManager.instance
+    self.filemanager_path = fm and fm.file_chooser and fm.file_chooser.path or self.filemanager_path
+
     -- took this from opds reader
     UIManager:broadcastEvent(Event:new("SetupShowReader"))
 
@@ -267,7 +274,11 @@ function MangaReader:closeReaderUi(done_callback)
     if FileManager.instance ~= nil then
       FileManager.instance:reinit()
     else
-      FileManager:showFiles()
+      local path = MangaReader.filemanager_path
+      if path and lfs.attributes(path, "mode") ~= "directory" then
+        path = nil
+      end
+      FileManager:showFiles(path)
     end
 
     (done_callback or function() end)()
