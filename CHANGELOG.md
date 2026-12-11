@@ -1,3 +1,10 @@
+## [1.45.7](https://github.com/BaconDroid/rakuyomi/compare/v1.45.6...v1.45.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* return to the previous folder after leaving the reader ([#17](https://github.com/BaconDroid/rakuyomi/issues/17)) ([425f46c](https://github.com/BaconDroid/rakuyomi/commit/425f46c8a8f3a964e19e69eb4bede947186dd23b))
+
 ## [1.45.6](https://github.com/BaconDroid/rakuyomi/compare/v1.45.5...v1.45.6) (2026-11-22)
 
 
