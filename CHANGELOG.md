@@ -3,7 +3,12 @@
 
 ### Bug Fixes
 
-* return to the previous folder after leaving the reader ([#17](https://github.com/BaconDroid/rakuyomi/issues/17)) ([425f46c](https://github.com/BaconDroid/rakuyomi/commit/425f46c8a8f3a964e19e69eb4bede947186dd23b))
+* return to the previous folder after leaving the reader ([yuuki-kagura/rakuyomi#17](https://github.com/yuuki-kagura/rakuyomi/pull/17)) ([425f46c](https://github.com/BaconDroid/rakuyomi/commit/425f46c8a8f3a964e19e69eb4bede947186dd23b))
+
+
+### Chores
+
+* put the most used manga actions first in the long-press menu ([yuuki-kagura/rakuyomi#21](https://github.com/yuuki-kagura/rakuyomi/pull/21)) ([ac08826](https://github.com/BaconDroid/rakuyomi/commit/ac08826842a2486e2f2609e25732c07e507ac28b))
 
 ## [1.45.6](https://github.com/BaconDroid/rakuyomi/compare/v1.45.5...v1.45.6) (2026-11-22)
 
