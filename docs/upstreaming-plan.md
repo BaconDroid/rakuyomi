@@ -4,12 +4,19 @@ Plan of match for porting fork-authored work to the new upstream
 (`upstream` = yuuki-kagura/rakuyomi, 1.43.8 / `2bbbc40` as of 2026-11-22).
 Constraint from the maintainer: small PRs, independent, mergeable in any order.
 
+Operational limit, set 2026-12-12 from what actually merged there: **at most ~100
+changed lines (additions + deletions) per external PR**, one concern, one file
+where possible. Externals that merged: 4, 9, 13, 76 and 91 lines. The 110-line
+and larger ones sat unreviewed for three weeks and were closed by us; the only
+421-line PR that merged (#10) is the maintainer's own. Anything above the limit
+stays on the fork or is split into independent pieces first.
+
 Base for every PR: a fresh branch off `upstream/main`. Source of content: fork `main`.
 Never copy policy content (BaconDroid links, self-update URLs, release bumps, CHANGELOG).
 
 ## Waves
 
-### Wave 1 - shipped (PRs opened 2026-11-17)
+### Wave 1 - opened 2026-11-17 (#5 merged, #6-#9 closed 2026-12-12)
 
 PRs live on the dedicated fork `BaconDroid/rakuyomi-upstream` (fork of the new upstream;
 created because `BaconDroid/rakuyomi` forks the old upstream and GitHub rejects
@@ -25,6 +32,16 @@ cross-repo PRs from it). Remote name in this repo: `upstream-fork`.
 
 PR descriptions: see conversation of 2026-11-17 ("P1 descriptions"), pattern: state the
 delta only, never re-explain the maintainer's own architecture to them.
+
+Status 2026-12-12: upstream #6, #7, #8 and #9 are closed with a note (larger than
+the small independent changes this repo prefers, unreviewed since 2026-11-18;
+the content stays on the fork and can be reopened or split). #5 stays merged.
+Replaced under the same constraint, and merged the same day: [#23](https://github.com/yuuki-kagura/rakuyomi/pull/23),
+the two-line `get_status_code` fix for
+[#51](https://github.com/yuuki-kagura/rakuyomi/issues/51) (`f634f7a`, +2 -2,
+merged 2026-12-12 as `03896eb`; `cargo fmt --all --check` / `cargo check -p shared` /
+`cargo test -p shared` 331 pass clean). Upstream itself is at 1.43.10 (`d1a98c4`), not the 1.43.8
+baseline above; the fork's own line is v1.45.7.
 
 Split of old PR8 (2026-11-17, user request): two independent PRs instead of one +937.
 `pr/p1a-backend-liveness` (platform layer, keeps upstream's isAlive API upgraded to
