@@ -1,3 +1,10 @@
+## [1.45.8](https://github.com/BaconDroid/rakuyomi/compare/v1.45.7...v1.45.8) (2026-12-14)
+
+
+### Bug Fixes
+
+* **net:** return the HTTP status code instead of a store handle ([8cb70d9](https://github.com/BaconDroid/rakuyomi/commit/8cb70d9e7a246505576e54fd4b4971505b4e9ef7))
+
 ## [1.45.7](https://github.com/BaconDroid/rakuyomi/compare/v1.45.6...v1.45.7) (2026-12-11)
 
 
