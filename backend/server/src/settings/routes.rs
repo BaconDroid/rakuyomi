@@ -47,7 +47,15 @@ async fn update_settings(
 
     // Accept the new directory before persisting anything: writing the path to
     // disk first leaves the backend on the old directory until restart.
-    let requested_path = updateable_settings.storage_path().cloned();
+    //
+    // A cleared `storage_path` means the default folder, which is what startup
+    // resolves it to; skipping the update would leave the runtime on the old
+    // custom path until the next restart.
+    let default_path = settings_path.parent().map(|home| home.join("downloads"));
+    let requested_path = updateable_settings
+        .storage_path()
+        .cloned()
+        .or_else(|| default_path.clone());
     let previous_path = chapter_storage.downloads_path();
     if let Some(storage_path) = requested_path.as_ref() {
         chapter_storage
