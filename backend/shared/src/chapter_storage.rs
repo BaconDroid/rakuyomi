@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{Cursor, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -665,15 +665,36 @@ impl ChapterStorage {
     /// The temporary file is created next to the destination, so the rename is
     /// same-filesystem unless the storage path changed under the job. In that
     /// case the rename fails with `EXDEV`; copy instead.
+    ///
+    /// The copy goes through a second temporary file in the destination
+    /// directory and is published with a rename, so a failed or interrupted
+    /// copy never leaves a partial file at the final path, and a symlink at the
+    /// final name cannot redirect the write.
     fn persist_into(temporary_file: NamedTempFile, path: &Path) -> Result<()> {
+        let destination_dir = path
+            .parent()
+            .ok_or_else(|| anyhow!("destination {} has no parent", path.display()))?;
+
         match temporary_file.persist(path) {
             Ok(_) => Ok(()),
             Err(err) if err.error.kind() == std::io::ErrorKind::CrossesDevices => {
                 let mut source = err.file;
-                let mut destination = fs::File::create(path)
-                    .with_context(|| format!("while creating {}", path.display()))?;
-                std::io::copy(&mut source, &mut destination)
+                // The CBZ writer leaves the cursor at the end of the file.
+                source
+                    .as_file_mut()
+                    .seek(std::io::SeekFrom::Start(0))
+                    .with_context(|| "while rewinding the staged chapter")?;
+
+                let mut staged = NamedTempFile::new_in(destination_dir).with_context(|| {
+                    format!("while staging a copy in {}", destination_dir.display())
+                })?;
+                std::io::copy(&mut source, &mut staged)
                     .with_context(|| format!("while copying into {}", path.display()))?;
+                staged
+                    .persist(path)
+                    .map_err(|err| err.error)
+                    .with_context(|| format!("while publishing {}", path.display()))?;
+
                 Ok(())
             }
             Err(err) => {
@@ -856,6 +877,7 @@ fn tmpfs_sibling(downloads_folder_path: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use size::Size;
+    use std::io::{Seek as _, Write as _};
     use tempfile::tempdir;
 
     #[test]
@@ -964,5 +986,46 @@ mod tests {
         let output = ChapterStorage::convert_image_data_to_jpeg(&input).unwrap();
         let (w, h) = output_dimensions(&output);
         assert_eq!((w, h), (200, 300));
+    }
+
+    /// The cross-device fallback is the only branch that reads the staged file,
+    /// so it has to cope with a cursor the writer left at the end.
+    #[test]
+    fn persist_into_copies_the_whole_file_across_filesystems() {
+        // The rename only crosses a device when the two live on different
+        // filesystems; skip where that is not available.
+        let Some(staging) = tempdir_in_different_device() else {
+            return;
+        };
+        let destination_dir = tempdir().unwrap();
+        if stat_device(staging.path()) == stat_device(destination_dir.path()) {
+            return;
+        }
+
+        let contents = b"chapter bytes that must arrive intact";
+        let temporary_file = NamedTempFile::new_in(staging.path()).unwrap();
+        {
+            let mut writer = temporary_file.as_file();
+            writer.write_all(contents).unwrap();
+            // Leave the cursor at the end, as the CBZ writer does.
+            writer.seek(std::io::SeekFrom::End(0)).unwrap();
+        }
+
+        let destination = destination_dir.path().join("chapter.cbz");
+        ChapterStorage::persist_into(temporary_file, &destination).unwrap();
+
+        assert_eq!(fs::read(&destination).unwrap(), contents);
+    }
+
+    fn tempdir_in_different_device() -> Option<tempfile::TempDir> {
+        tempfile::Builder::new()
+            .prefix("rakuyomi-crossdev")
+            .tempdir_in("/dev/shm")
+            .ok()
+    }
+
+    fn stat_device(path: &Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(path).unwrap().dev()
     }
 }
