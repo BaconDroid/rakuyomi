@@ -44,12 +44,12 @@ async fn update_settings(
 ) -> Result<Json<UpdateableSettings>, AppError> {
     let mut chapter_storage = chapter_storage.lock().await;
     let mut settings = settings.lock().await;
-    usecases::update_settings(&mut settings, &settings_path, updateable_settings)?;
 
-    shared::tls::set_proxy_url(settings.proxy_url.clone());
-
-    // Update the chapter storage for the new storage path
-    if let Some(storage_path) = settings.storage_path.as_ref() {
+    // Accept the new directory before persisting anything: writing the path to
+    // disk first leaves the backend on the old directory until restart.
+    let requested_path = updateable_settings.storage_path().cloned();
+    let previous_path = chapter_storage.downloads_path();
+    if let Some(storage_path) = requested_path.as_ref() {
         chapter_storage
             .set_downloads_folder_path(storage_path.clone())
             .with_context(|| {
@@ -59,6 +59,19 @@ async fn update_settings(
                 )
             })?;
     }
+
+    if let Err(err) = usecases::update_settings(&mut settings, &settings_path, updateable_settings)
+    {
+        // Nothing was persisted, so the running backend must not keep the new
+        // directory either.
+        if requested_path.is_some() {
+            let _ = chapter_storage.set_downloads_folder_path(previous_path);
+        }
+
+        return Err(err.into());
+    }
+
+    shared::tls::set_proxy_url(settings.proxy_url.clone());
 
     Ok(Json(UpdateableSettings::from(&*settings)))
 }
