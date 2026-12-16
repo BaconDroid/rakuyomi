@@ -541,12 +541,12 @@ fn handle_request(
         }
     };
     result.map_err(|e| {
-        // `describe_error` returns the raw JVM form for a resolution failure, which is
-        // what the reader's error panel shows. Add what it means.
+        // `describe_error` returns the raw JVM form, which is what the reader's error
+        // panel shows. A resolution failure has two causes, so do not name one.
         let described = engine.ext.describe_error(&e);
         let hint = if matches!(e, dexvm::vm::error::JvmError::Resolution(_)) {
-            " - this extension needs a JVM feature the bundled interpreter does not implement, \
-             so the source cannot be used until it is supported or the extension is replaced"
+            " - the extension called something the bundled JVM interpreter could not resolve; \
+             the source is unusable until that is supported or the extension is replaced"
         } else {
             ""
         };
