@@ -1,3 +1,10 @@
+## [1.45.11](https://github.com/BaconDroid/rakuyomi/compare/v1.45.10...v1.45.11) (2026-12-16)
+
+
+### Bug Fixes
+
+* **storage:** share the downloads path so running jobs follow a path change ([#57](https://github.com/BaconDroid/rakuyomi/issues/57)) ([3790f4f](https://github.com/BaconDroid/rakuyomi/commit/3790f4fb3df3020554602f712835613f02e19257))
+
 ## [1.45.10](https://github.com/BaconDroid/rakuyomi/compare/v1.45.9...v1.45.10) (2026-12-16)
 
 
