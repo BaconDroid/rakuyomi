@@ -40,6 +40,99 @@ local function permissive_stub()
   })
 end
 
+local function loading_dialog_stub()
+  local function run(_, _, runnable)
+    record('dialog')
+    captured_runnable = runnable
+
+    return runnable(function() end), false
+  end
+
+  return { showAndRunWithProgress = run, showAndRun = run }
+end
+
+local inert_modules = {
+  'Backend',
+  'DownloadUnreadChaptersJobDialog',
+  'Icons',
+  'MangaInfoWidget',
+  'MangaReader',
+  'TrackingMenu',
+  'jobs/DownloadChapter',
+  'jobs/DownloadSpecificChapters',
+  'jobs/DownloadUnreadChapters',
+  'luasettings',
+  'testing',
+  'ui/bidi',
+  'ui/widget/button',
+  'ui/widget/buttondialog',
+  'ui/widget/confirmbox',
+  'ui/widget/horizontalgroup',
+  'ui/widget/iconbutton',
+  'ui/widget/infomessage',
+  'ui/widget/inputdialog',
+  'widgets/Menu',
+  'widgets/TitleBarButtonHeight',
+}
+
+local behaviour_modules = {
+  ['CheckboxDialog'] = function() return { fetchAndShow = function() end } end,
+  ['ErrorDialog'] = function()
+    return {
+      show = function(_, message)
+        record('error:' .. tostring(message))
+      end,
+    }
+  end,
+  ['LoadingDialog'] = loading_dialog_stub,
+  ['datastorage'] = function() return { getDataDir = function() return '/tmp' end } end,
+  ['device'] = function() return { screen = permissive_stub() } end,
+  ['ffi/sha2'] = permissive_stub,
+  ['ffi/util'] = function()
+    return { realpath = function(path) return path end, sleep = function() end }
+  end,
+  ['gettext+'] = function() return function(text) return text end end,
+  ['logger'] = function()
+    return {
+      info = function() end,
+      warn = function() end,
+      err = function() end,
+      dbg = function() end,
+    }
+  end,
+  ['ui/font'] = function() return { getFace = function() return {} end } end,
+  ['ui/network/manager'] = function() return { isConnected = function() return true end } end,
+  ['ui/time'] = function()
+    return {
+      now = function() return 0 end,
+      since = function() return 0 end,
+      to_ms = function(value) return value end,
+    }
+  end,
+  ['ui/trapper'] = function()
+    return {
+      wrap = function(_, fn)
+        return (fn or _)()
+      end,
+      isWrapped = function() return true end,
+    }
+  end,
+  ['ui/uimanager'] = function()
+    return {
+      show = function() end,
+      close = function() end,
+      setDirty = function() end,
+    }
+  end,
+  ['utils/calcLastReadText'] = function() return function() return '' end end,
+  ['utils/filterChaptersByLang'] = function() return function(chapters) return chapters end end,
+  ['utils/findLastRead'] = function() return function() return nil end end,
+  ['utils/getChapterDisplayName'] = function() return function(chapter) return chapter end end,
+  ['utils/isBeforeChapter'] = function() return function() return false end end,
+  ['chapters/findNextChapter'] = function() return function() return nil end end,
+  ['chapters/findPreviousChapter'] = function() return function() return nil end end,
+}
+
 local function install_stubs()
   _G.G_defaults = { readSetting = function() return 100 end }
   _G.G_reader_settings = {
@@ -47,87 +140,14 @@ local function install_stubs()
     readSetting = function() return nil end,
     nilOrReadSetting = function() return nil end,
   }
-  stub_module('Backend', permissive_stub())
-  stub_module('CheckboxDialog', { fetchAndShow = function() end })
-  stub_module('DownloadUnreadChaptersJobDialog', permissive_stub())
-  stub_module('ErrorDialog', {
-    show = function(_, message)
-      record('error:' .. tostring(message))
-    end,
-  })
-  stub_module('Icons', permissive_stub())
-  stub_module('LoadingDialog', {
-    showAndRunWithProgress = function(_, _, runnable)
-      record('dialog')
-      captured_runnable = runnable
 
-      return runnable(function() end), false
-    end,
-    showAndRun = function(_, _, runnable)
-      record('dialog')
-      captured_runnable = runnable
+  for _, name in ipairs(inert_modules) do
+    stub_module(name, permissive_stub())
+  end
 
-      return runnable(function() end), false
-    end,
-  })
-  stub_module('MangaInfoWidget', permissive_stub())
-  stub_module('MangaReader', permissive_stub())
-  stub_module('TrackingMenu', permissive_stub())
-  stub_module('datastorage', { getDataDir = function() return '/tmp' end })
-  stub_module('device', { screen = permissive_stub() })
-  stub_module('ffi/sha2', permissive_stub())
-  stub_module('ffi/util', { realpath = function(path) return path end, sleep = function() end })
-  stub_module('gettext+', function(text) return text end)
-  stub_module('jobs/DownloadChapter', permissive_stub())
-  stub_module('jobs/DownloadSpecificChapters', permissive_stub())
-  stub_module('jobs/DownloadUnreadChapters', permissive_stub())
-  stub_module('logger', {
-    info = function() end,
-    warn = function() end,
-    err = function() end,
-    dbg = function() end,
-  })
-  stub_module('luasettings', permissive_stub())
-  stub_module('testing', permissive_stub())
-  stub_module('ui/bidi', permissive_stub())
-  stub_module('ui/font', {
-    getFace = function() return {} end,
-  })
-  stub_module('ui/network/manager', {
-    isConnected = function() return true end,
-  })
-  stub_module('ui/time', {
-    now = function() return 0 end,
-    since = function() return 0 end,
-    to_ms = function(value) return value end,
-  })
-  stub_module('ui/trapper', {
-    wrap = function(_, fn)
-      return (fn or _)()
-    end,
-    isWrapped = function() return true end,
-  })
-  stub_module('ui/uimanager', {
-    show = function() end,
-    close = function() end,
-    setDirty = function() end,
-  })
-  stub_module('ui/widget/button', permissive_stub())
-  stub_module('ui/widget/buttondialog', permissive_stub())
-  stub_module('ui/widget/confirmbox', permissive_stub())
-  stub_module('ui/widget/horizontalgroup', permissive_stub())
-  stub_module('ui/widget/iconbutton', permissive_stub())
-  stub_module('ui/widget/infomessage', permissive_stub())
-  stub_module('ui/widget/inputdialog', permissive_stub())
-  stub_module('utils/calcLastReadText', function() return '' end)
-  stub_module('utils/filterChaptersByLang', function(chapters) return chapters end)
-  stub_module('utils/findLastRead', function() return nil end)
-  stub_module('utils/getChapterDisplayName', function(chapter) return chapter end)
-  stub_module('utils/isBeforeChapter', function() return false end)
-  stub_module('widgets/Menu', permissive_stub())
-  stub_module('widgets/TitleBarButtonHeight', permissive_stub())
-  stub_module('chapters/findNextChapter', function() return nil end)
-  stub_module('chapters/findPreviousChapter', function() return nil end)
+  for name, factory in pairs(behaviour_modules) do
+    stub_module(name, factory())
+  end
 end
 
 local function make_job(start_result)
