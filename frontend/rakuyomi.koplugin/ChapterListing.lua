@@ -835,13 +835,9 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
         .. '\nCh.' .. (chapter.chapter_num or _('unknown'))
         .. ' '
         .. (chapter.title or '')
+
     local runnable, onCancel, onConfirmCancel =
         function(onProgress)
-          local response_start = download_job:start()
-          if response_start.type == 'ERROR' then
-            return response_start
-          end
-
           return download_job:runUntilCompletion(onProgress)
         end,
         function()
@@ -864,17 +860,24 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
 
     local show_progress = G_reader_settings:isTrue("rakuyomi_show_download_progress", true)
 
+    -- Created in the parent, not the worker: `onCancel` runs in the parent, and a
+    -- job id created inside the runnable never leaves the worker's table.
+    local start_response = download_job:start()
     local response, cancelled
-    if show_progress then
-      response, cancelled = LoadingDialog:showAndRunWithProgress(
-        message, runnable, onCancel, onConfirmCancel)
+    if start_response.type == 'ERROR' then
+      response = start_response
     else
-      response, cancelled = LoadingDialog:showAndRun(
-        message, runnable, onCancel, onConfirmCancel)
-    end
+      if show_progress then
+        response, cancelled = LoadingDialog:showAndRunWithProgress(
+          message, runnable, onCancel, onConfirmCancel)
+      else
+        response, cancelled = LoadingDialog:showAndRun(
+          message, runnable, onCancel, onConfirmCancel)
+      end
 
-    if cancelled or response == nil then
-      return
+      if cancelled or response == nil then
+        return
+      end
     end
 
     if response.type == 'ERROR' then
