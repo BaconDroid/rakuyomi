@@ -27,6 +27,9 @@ pub struct ChapterStorage {
     /// follows a settings change instead of finishing into the old directory.
     downloads_folder_path: Arc<RwLock<PathBuf>>,
     ram_enabled: bool,
+    /// Size of the tmpfs mount, kept so a path change can remount it in the
+    /// new location.
+    ram_size_mb: Option<usize>,
     tmpfs_mount_error: Option<String>,
     storage_size_limit: Size,
     cached_storage_size: Arc<AtomicU64>,
@@ -37,6 +40,7 @@ impl Clone for ChapterStorage {
         Self {
             downloads_folder_path: Arc::clone(&self.downloads_folder_path),
             ram_enabled: self.ram_enabled,
+            ram_size_mb: self.ram_size_mb,
             tmpfs_mount_error: self.tmpfs_mount_error.clone(),
             storage_size_limit: self.storage_size_limit,
             cached_storage_size: Arc::clone(&self.cached_storage_size),
@@ -81,6 +85,7 @@ impl ChapterStorage {
         let storage = Self {
             downloads_folder_path: Arc::new(RwLock::new(downloads_folder_path)),
             ram_enabled,
+            ram_size_mb: None,
             tmpfs_mount_error: None,
             storage_size_limit,
             cached_storage_size: Arc::new(AtomicU64::new(0)),
@@ -164,6 +169,7 @@ impl ChapterStorage {
                 info!("mounted tmpfs at {}", ram_path.display());
                 self.tmpfs_mount_error = None;
                 self.ram_enabled = true;
+                self.ram_size_mb = Some(size_mb);
                 Ok(())
             }
 
@@ -180,6 +186,7 @@ impl ChapterStorage {
                         info!("remounted tmpfs at {}", ram_path.display());
                         self.tmpfs_mount_error = None;
                         self.ram_enabled = true;
+                        self.ram_size_mb = Some(size_mb);
                         Ok(())
                     }
                     Err(e) => {
@@ -707,19 +714,54 @@ impl ChapterStorage {
         fs::create_dir_all(&path)
             .with_context(|| "while trying to ensure chapter storage exists")?;
 
+        let previous_parent = self
+            .downloads_folder()
+            .parent()
+            .map(std::path::Path::to_path_buf);
+
         let mut current = self
             .downloads_folder_path
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        if *current != path {
-            *current = path;
-            drop(current);
-            let size = self.calculate_storage_size().bytes() as u64;
-            self.cached_storage_size = Arc::new(AtomicU64::new(size));
+        if *current == path {
+            return Ok(());
+        }
+
+        *current = path;
+        drop(current);
+
+        // Update the shared counter in place: replacing the Arc would leave
+        // running jobs counting into an orphaned one.
+        let size = self.calculate_storage_size().bytes() as u64;
+        self.cached_storage_size.store(size, Ordering::Relaxed);
+
+        // tmpfs is mounted beside the downloads folder, so a change of parent
+        // leaves the existing mount behind. Remount it at the new location.
+        #[cfg(target_os = "linux")]
+        let new_parent = self
+            .downloads_folder()
+            .parent()
+            .map(std::path::Path::to_path_buf);
+
+        if self.ram_size_mb.is_some() && previous_parent != new_parent {
+            self.remount_tmpfs_after_path_change()?;
         }
 
         Ok(())
+    }
+
+    /// Remounts RAM storage beside the new downloads folder.
+    ///
+    /// The old mount point stays mounted until the process exits; only the new
+    /// location is mounted here, which is what RAM-backed writes use.
+    #[cfg(target_os = "linux")]
+    fn remount_tmpfs_after_path_change(&mut self) -> Result<()> {
+        let Some(size_mb) = self.ram_size_mb else {
+            return Ok(());
+        };
+
+        self.enable_ram(size_mb)
     }
 
     // cache this function
@@ -1027,5 +1069,39 @@ mod tests {
     fn stat_device(path: &Path) -> u64 {
         use std::os::unix::fs::MetadataExt;
         fs::metadata(path).unwrap().dev()
+    }
+
+    #[tokio::test]
+    async fn a_path_change_keeps_the_job_counter_shared() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let storage = ChapterStorage::new(
+            first.path().to_path_buf(),
+            Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+
+        let job_storage = storage.clone();
+        let mut shared = storage;
+        shared
+            .set_downloads_folder_path(second.path().to_path_buf())
+            .unwrap();
+
+        let chapter_id = ChapterId::from_strings("source".into(), "manga".into(), "chapter".into());
+        let staging = tempdir().unwrap();
+        let temporary_file = NamedTempFile::new_in(staging.path()).unwrap();
+        fs::write(temporary_file.path(), b"12345").unwrap();
+
+        job_storage
+            .persist_chapter(&chapter_id, false, temporary_file, &vec![], false)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            shared.stored_size_bytes(),
+            5,
+            "a job cloned before the change must still update the shared counter"
+        );
     }
 }
