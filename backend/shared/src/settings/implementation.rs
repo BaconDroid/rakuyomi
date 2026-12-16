@@ -30,9 +30,10 @@ impl Settings {
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
-        let file = File::create(path)?;
-
-        Ok(serde_json_lenient::to_writer_pretty(file, self)?)
+        // Serialise before touching the file: truncating first would destroy
+        // the previous settings whenever the write fails.
+        let serialized = serde_json_lenient::to_string_pretty(self)?;
+        atomic_write(path, serialized.as_bytes())
     }
 
     /// Drops the Deno Deploy URL in favour of the current default. Only the
@@ -59,4 +60,24 @@ fn same_origin(url: &str, legacy: &str) -> bool {
         value.trim_end_matches('/')
     }
     !url.is_empty() && strip_slash(url) == strip_slash(legacy)
+}
+
+/// Replaces `path` with `contents` without ever leaving it truncated.
+///
+/// The new contents are written to a sibling file and renamed over the target,
+/// so a failure part-way leaves the previous file intact instead of empty.
+fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    let directory = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("{} has no parent directory", path.display()))?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    staged.write_all(contents)?;
+    staged
+        .persist(path)
+        .map_err(|err| err.error)
+        .map_err(anyhow::Error::from)?;
+
+    Ok(())
 }

@@ -114,6 +114,14 @@ fn clean_opt(s: Option<String>) -> Option<String> {
 }
 
 impl UpdateableSettings {
+    /// The storage path this update is asking for, before it is applied.
+    ///
+    /// Callers that must prepare the directory first need it ahead of
+    /// `update_settings`, without persisting anything.
+    pub fn storage_path(&self) -> Option<&PathBuf> {
+        self.storage_path.as_ref()
+    }
+
     pub fn apply_updates(self, settings: &mut Settings) {
         settings.chapter_sorting_mode = self.chapter_sorting_mode;
         settings.library_sorting_mode = self.library_sorting_mode;
@@ -322,5 +330,17 @@ mod tests {
 
         let deserialized: UpdateableSettings = serde_json::from_value(value).unwrap();
         assert_eq!(deserialized.cookie_sync_chat_id, Some(i64::MIN));
+    }
+
+    #[test]
+    fn the_requested_storage_path_is_readable_before_the_update_is_applied() {
+        let requested = std::path::PathBuf::from("/chosen/by/the/client");
+        let mut body =
+            serde_json::to_value(UpdateableSettings::from(&Settings::default())).unwrap();
+        body["storage_path"] = serde_json::json!(requested);
+
+        let update: UpdateableSettings = serde_json::from_value(body).unwrap();
+
+        assert_eq!(update.storage_path(), Some(&requested));
     }
 }
