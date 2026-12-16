@@ -1,3 +1,10 @@
+## [1.45.10](https://github.com/BaconDroid/rakuyomi/compare/v1.45.9...v1.45.10) (2026-12-16)
+
+
+### Bug Fixes
+
+* **frontend:** create the download job in the parent so cancel reaches it ([#55](https://github.com/BaconDroid/rakuyomi/issues/55)) ([f5adcef](https://github.com/BaconDroid/rakuyomi/commit/f5adcefc0939d15d8035b47dc9094c2fcf488145))
+
 ## [1.45.9](https://github.com/BaconDroid/rakuyomi/compare/v1.45.8...v1.45.9) (2026-12-16)
 
 
