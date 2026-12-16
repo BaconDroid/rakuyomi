@@ -87,4 +87,16 @@ describe('ChapterListing:downloadChapter', function()
 
     assert.are.equal('cancel:job-1', Stubs.events[#Stubs.events])
   end)
+
+  it('cancels the started job when dialog setup raises', function()
+    local listing = make_listing()
+    local job = make_job({ type = 'SUCCESS', body = 'job-1' })
+
+    Stubs.force_dialog_error = true
+    assert.has_error(function()
+      listing:downloadChapter(chapter, job, function() end)
+    end, 'shared memory exhausted')
+
+    assert.are.equal('cancel:job-1', Stubs.events[#Stubs.events])
+  end)
 end)

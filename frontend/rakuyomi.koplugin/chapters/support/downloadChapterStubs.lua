@@ -8,6 +8,7 @@ Stubs.events = {}
 Stubs.captured_runnable = nil
 Stubs.captured_on_cancel = nil
 Stubs.force_no_response = false
+Stubs.force_dialog_error = false
 
 local function record(event)
   table.insert(Stubs.events, event)
@@ -78,6 +79,10 @@ local function loading_dialog_stub()
     record('dialog')
     Stubs.captured_runnable = runnable
     Stubs.captured_on_cancel = onCancel
+
+    if Stubs.force_dialog_error then
+      error('shared memory exhausted')
+    end
 
     if Stubs.force_no_response then
       return nil, false
@@ -163,6 +168,7 @@ function Stubs.install()
   Stubs.captured_runnable = nil
   Stubs.captured_on_cancel = nil
   Stubs.force_no_response = false
+  Stubs.force_dialog_error = false
 
   _G.G_defaults = { readSetting = function() return 100 end }
   _G.G_reader_settings = {

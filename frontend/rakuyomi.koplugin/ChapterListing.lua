@@ -870,12 +870,22 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
     end
 
     local response, cancelled
-    if show_progress then
-      response, cancelled = LoadingDialog:showAndRunWithProgress(
-        message, runnable, onCancel, onConfirmCancel)
-    else
-      response, cancelled = LoadingDialog:showAndRun(
-        message, runnable, onCancel, onConfirmCancel)
+    local dialog_ok, dialog_err = pcall(function()
+      if show_progress then
+        response, cancelled = LoadingDialog:showAndRunWithProgress(
+          message, runnable, onCancel, onConfirmCancel)
+      else
+        response, cancelled = LoadingDialog:showAndRun(
+          message, runnable, onCancel, onConfirmCancel)
+      end
+    end)
+
+    if not dialog_ok then
+      -- Dialog setup can raise before the worker exists, leaving the job
+      -- started above unclaimed.
+      download_job:requestCancellation()
+
+      error(dialog_err, 0)
     end
 
     if cancelled then
