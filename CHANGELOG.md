@@ -1,3 +1,10 @@
+## [1.45.9](https://github.com/BaconDroid/rakuyomi/compare/v1.45.8...v1.45.9) (2026-12-16)
+
+
+### Bug Fixes
+
+* **frontend:** keep a stored false setting value on reopen ([#54](https://github.com/BaconDroid/rakuyomi/issues/54)) ([b911d6f](https://github.com/BaconDroid/rakuyomi/commit/b911d6f321f43b689331f7662c980a7b4e620d91))
+
 ## [1.45.8](https://github.com/BaconDroid/rakuyomi/compare/v1.45.7...v1.45.8) (2026-12-14)
 
 
