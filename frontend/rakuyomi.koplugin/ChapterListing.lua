@@ -835,13 +835,9 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
         .. '\nCh.' .. (chapter.chapter_num or _('unknown'))
         .. ' '
         .. (chapter.title or '')
+
     local runnable, onCancel, onConfirmCancel =
         function(onProgress)
-          local response_start = download_job:start()
-          if response_start.type == 'ERROR' then
-            return response_start
-          end
-
           return download_job:runUntilCompletion(onProgress)
         end,
         function()
@@ -864,16 +860,43 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
 
     local show_progress = G_reader_settings:isTrue("rakuyomi_show_download_progress", true)
 
-    local response, cancelled
-    if show_progress then
-      response, cancelled = LoadingDialog:showAndRunWithProgress(
-        message, runnable, onCancel, onConfirmCancel)
-    else
-      response, cancelled = LoadingDialog:showAndRun(
-        message, runnable, onCancel, onConfirmCancel)
+    -- Created in the parent, not the worker: `onCancel` runs in the parent, and a
+    -- job id created inside the runnable never leaves the worker's table.
+    local start_response = download_job:start()
+    if start_response.type == 'ERROR' then
+      ErrorDialog:show(start_response.message or _("Could not download chapter."))
+
+      return
     end
 
-    if cancelled or response == nil then
+    local response, cancelled
+    local dialog_ok, dialog_err = pcall(function()
+      if show_progress then
+        response, cancelled = LoadingDialog:showAndRunWithProgress(
+          message, runnable, onCancel, onConfirmCancel)
+      else
+        response, cancelled = LoadingDialog:showAndRun(
+          message, runnable, onCancel, onConfirmCancel)
+      end
+    end)
+
+    if not dialog_ok then
+      -- Dialog setup can raise before the worker exists, leaving the job
+      -- started above unclaimed.
+      download_job:requestCancellation()
+
+      error(dialog_err, 0)
+    end
+
+    if cancelled then
+      return
+    end
+
+    if response == nil then
+      -- The worker died before returning, so `onCancel` never ran and the job
+      -- this function started is still downloading.
+      download_job:requestCancellation()
+
       return
     end
 
