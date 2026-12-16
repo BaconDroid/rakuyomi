@@ -1,3 +1,10 @@
+## [1.45.12](https://github.com/BaconDroid/rakuyomi/compare/v1.45.11...v1.45.12) (2026-12-16)
+
+
+### Bug Fixes
+
+* **settings:** apply the storage path before persisting it ([#59](https://github.com/BaconDroid/rakuyomi/issues/59)) ([daa4b9d](https://github.com/BaconDroid/rakuyomi/commit/daa4b9d5bc56f24d2579e9b84038dd5a3f76be02))
+
 ## [1.45.11](https://github.com/BaconDroid/rakuyomi/compare/v1.45.10...v1.45.11) (2026-12-16)
 
 
