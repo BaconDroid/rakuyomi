@@ -1,7 +1,7 @@
-use std::io::Cursor;
+use std::io::{Cursor, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::{fs, future::Future};
 
 use anyhow::{anyhow, Context, Result};
@@ -23,9 +23,13 @@ use crate::source::decode_image::{decode_argb_to_rgb, decode_image_fast};
 const CHAPTER_FILE_EXTENSION: [&str; 2] = ["cbz", "epub"];
 
 pub struct ChapterStorage {
-    /// Always the persistent download path — never changes.
-    downloads_folder_path: PathBuf,
+    /// Persistent download path. Copies share it, so an in-flight download job
+    /// follows a settings change instead of finishing into the old directory.
+    downloads_folder_path: Arc<RwLock<PathBuf>>,
     ram_enabled: bool,
+    /// Size of the tmpfs mount, kept so a path change can remount it in the
+    /// new location.
+    ram_size_mb: Option<usize>,
     tmpfs_mount_error: Option<String>,
     storage_size_limit: Size,
     cached_storage_size: Arc<AtomicU64>,
@@ -34,8 +38,9 @@ pub struct ChapterStorage {
 impl Clone for ChapterStorage {
     fn clone(&self) -> Self {
         Self {
-            downloads_folder_path: self.downloads_folder_path.clone(),
+            downloads_folder_path: Arc::clone(&self.downloads_folder_path),
             ram_enabled: self.ram_enabled,
+            ram_size_mb: self.ram_size_mb,
             tmpfs_mount_error: self.tmpfs_mount_error.clone(),
             storage_size_limit: self.storage_size_limit,
             cached_storage_size: Arc::clone(&self.cached_storage_size),
@@ -44,6 +49,17 @@ impl Clone for ChapterStorage {
 }
 
 impl ChapterStorage {
+    /// Current persistent downloads directory.
+    fn downloads_folder(&self) -> PathBuf {
+        // A poisoned lock means another thread panicked while writing the path,
+        // not that the path is invalid, so recover the value instead of
+        // propagating the panic into every download.
+        self.downloads_folder_path
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
     pub fn new(
         downloads_folder_path: PathBuf,
         storage_size_limit: Size,
@@ -67,8 +83,9 @@ impl ChapterStorage {
         }
 
         let storage = Self {
-            downloads_folder_path,
+            downloads_folder_path: Arc::new(RwLock::new(downloads_folder_path)),
             ram_enabled,
+            ram_size_mb: None,
             tmpfs_mount_error: None,
             storage_size_limit,
             cached_storage_size: Arc::new(AtomicU64::new(0)),
@@ -152,6 +169,7 @@ impl ChapterStorage {
                 info!("mounted tmpfs at {}", ram_path.display());
                 self.tmpfs_mount_error = None;
                 self.ram_enabled = true;
+                self.ram_size_mb = Some(size_mb);
                 Ok(())
             }
 
@@ -168,6 +186,7 @@ impl ChapterStorage {
                         info!("remounted tmpfs at {}", ram_path.display());
                         self.tmpfs_mount_error = None;
                         self.ram_enabled = true;
+                        self.ram_size_mb = Some(size_mb);
                         Ok(())
                     }
                     Err(e) => {
@@ -322,19 +341,17 @@ impl ChapterStorage {
 
     /// tmpfs mount path — sibling of `downloads_folder_path`.
     pub fn tmpfs_path(&self) -> PathBuf {
-        self.downloads_folder_path
-            .parent()
-            .unwrap_or(&self.downloads_folder_path)
-            .join("tmpfs")
+        let current = self.downloads_folder();
+        current.parent().unwrap_or(&current).join("tmpfs")
     }
 
     /// Persistent downloads storage path.
-    pub fn downloads_path(&self) -> &PathBuf {
-        &self.downloads_folder_path
+    pub fn downloads_path(&self) -> PathBuf {
+        self.downloads_folder()
     }
 
     pub fn collect_all_files(&self, depth: usize) -> std::collections::HashSet<PathBuf> {
-        WalkDir::new(&self.downloads_folder_path)
+        WalkDir::new(self.downloads_folder().as_path())
             .max_depth(depth)
             .into_iter()
             .filter_map(Result::ok)
@@ -361,7 +378,7 @@ impl ChapterStorage {
                 ));
             }
         } else {
-            self.downloads_folder_path.clone()
+            self.downloads_folder()
         };
 
         let file_path = parent.join(&filename);
@@ -402,7 +419,7 @@ impl ChapterStorage {
 
         let encoded_hash = URL_SAFE_NO_PAD.encode(hasher.finalize());
 
-        let poster_dir = self.downloads_folder_path.join(".posters");
+        let poster_dir = self.downloads_folder().join(".posters");
 
         let file = poster_dir.join(format!("{}.jpg", encoded_hash));
 
@@ -429,7 +446,7 @@ impl ChapterStorage {
         F: Fn() -> Fut,
         Fut: Future<Output = Result<Request>>,
     {
-        let poster_dir = self.downloads_folder_path.join(".posters");
+        let poster_dir = self.downloads_folder().join(".posters");
         tokio::fs::create_dir_all(&poster_dir).await?;
 
         let file = self.path_for_poster(manga_id);
@@ -630,7 +647,7 @@ impl ChapterStorage {
 
         // Persist using the new path format
         let path = self.path_for_chapter(id, is_novel, use_ram);
-        temporary_file.persist(&path)?;
+        Self::persist_into(temporary_file, &path)?;
 
         // Update cache with new file size
         if let Ok(metadata) = std::fs::metadata(&path) {
@@ -650,17 +667,101 @@ impl ChapterStorage {
         Ok(path)
     }
 
+    /// Moves a finished download into place.
+    ///
+    /// The temporary file is created next to the destination, so the rename is
+    /// same-filesystem unless the storage path changed under the job. In that
+    /// case the rename fails with `EXDEV`; copy instead.
+    ///
+    /// The copy goes through a second temporary file in the destination
+    /// directory and is published with a rename, so a failed or interrupted
+    /// copy never leaves a partial file at the final path, and a symlink at the
+    /// final name cannot redirect the write.
+    fn persist_into(temporary_file: NamedTempFile, path: &Path) -> Result<()> {
+        let destination_dir = path
+            .parent()
+            .ok_or_else(|| anyhow!("destination {} has no parent", path.display()))?;
+
+        match temporary_file.persist(path) {
+            Ok(_) => Ok(()),
+            Err(err) if err.error.kind() == std::io::ErrorKind::CrossesDevices => {
+                let mut source = err.file;
+                // The CBZ writer leaves the cursor at the end of the file.
+                source
+                    .as_file_mut()
+                    .seek(std::io::SeekFrom::Start(0))
+                    .with_context(|| "while rewinding the staged chapter")?;
+
+                let mut staged = NamedTempFile::new_in(destination_dir).with_context(|| {
+                    format!("while staging a copy in {}", destination_dir.display())
+                })?;
+                std::io::copy(&mut source, &mut staged)
+                    .with_context(|| format!("while copying into {}", path.display()))?;
+                staged
+                    .persist(path)
+                    .map_err(|err| err.error)
+                    .with_context(|| format!("while publishing {}", path.display()))?;
+
+                Ok(())
+            }
+            Err(err) => {
+                Err(err.error).with_context(|| format!("while persisting {}", path.display()))
+            }
+        }
+    }
+
     pub fn set_downloads_folder_path(&mut self, path: PathBuf) -> Result<()> {
         fs::create_dir_all(&path)
             .with_context(|| "while trying to ensure chapter storage exists")?;
 
-        if self.downloads_folder_path != path {
-            self.downloads_folder_path = path;
-            let size = self.calculate_storage_size().bytes() as u64;
-            self.cached_storage_size = Arc::new(AtomicU64::new(size));
+        let previous_parent = self
+            .downloads_folder()
+            .parent()
+            .map(std::path::Path::to_path_buf);
+
+        let mut current = self
+            .downloads_folder_path
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if *current == path {
+            return Ok(());
+        }
+
+        *current = path;
+        drop(current);
+
+        // Update the shared counter in place: replacing the Arc would leave
+        // running jobs counting into an orphaned one.
+        let size = self.calculate_storage_size().bytes() as u64;
+        self.cached_storage_size.store(size, Ordering::Relaxed);
+
+        // tmpfs is mounted beside the downloads folder, so a change of parent
+        // leaves the existing mount behind. Remount it at the new location.
+        #[cfg(target_os = "linux")]
+        let new_parent = self
+            .downloads_folder()
+            .parent()
+            .map(std::path::Path::to_path_buf);
+
+        if self.ram_size_mb.is_some() && previous_parent != new_parent {
+            self.remount_tmpfs_after_path_change()?;
         }
 
         Ok(())
+    }
+
+    /// Remounts RAM storage beside the new downloads folder.
+    ///
+    /// The old mount point stays mounted until the process exits; only the new
+    /// location is mounted here, which is what RAM-backed writes use.
+    #[cfg(target_os = "linux")]
+    fn remount_tmpfs_after_path_change(&mut self) -> Result<()> {
+        let Some(size_mb) = self.ram_size_mb else {
+            return Ok(());
+        };
+
+        self.enable_ram(size_mb)
     }
 
     // cache this function
@@ -741,7 +842,7 @@ impl ChapterStorage {
     }
 
     fn chapter_files_iterator(&self) -> impl Iterator<Item = DirEntry> {
-        WalkDir::new(&self.downloads_folder_path)
+        WalkDir::new(self.downloads_folder().as_path())
             .into_iter()
             .filter_map(|entry| {
                 let entry = entry.ok()?;
@@ -768,7 +869,7 @@ impl ChapterStorage {
             if is_novel { "epub" } else { "cbz" }
         ));
 
-        self.downloads_folder_path.join(output_filename)
+        self.downloads_folder().join(output_filename)
     }
 
     fn path_for_chapter(&self, chapter_id: &ChapterId, is_novel: bool, use_ram: bool) -> PathBuf {
@@ -786,7 +887,7 @@ impl ChapterStorage {
         if use_ram && self.ram_enabled {
             self.tmpfs_path().join(output_filename)
         } else {
-            self.downloads_folder_path.join(output_filename)
+            self.downloads_folder().join(output_filename)
         }
     }
 }
@@ -818,6 +919,7 @@ fn tmpfs_sibling(downloads_folder_path: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use size::Size;
+    use std::io::{Seek as _, Write as _};
     use tempfile::tempdir;
 
     #[test]
@@ -878,6 +980,47 @@ mod tests {
         (img.width(), img.height())
     }
 
+    #[tokio::test]
+    async fn a_job_cloned_before_a_path_change_persists_into_the_new_path() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let storage = ChapterStorage::new(
+            first.path().to_path_buf(),
+            Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+
+        // A download job takes a copy when it is created, then the user moves
+        // the storage folder while the download is still running.
+        let job_storage = storage.clone();
+        let chapter_id = ChapterId::from_strings(
+            "source".to_string(),
+            "manga".to_string(),
+            "chapter".to_string(),
+        );
+
+        let staging = tempdir().unwrap();
+        let temporary_file = NamedTempFile::new_in(staging.path()).unwrap();
+        fs::write(temporary_file.path(), b"chapter bytes").unwrap();
+
+        let mut shared = storage;
+        shared
+            .set_downloads_folder_path(second.path().to_path_buf())
+            .unwrap();
+
+        let persisted = job_storage
+            .persist_chapter(&chapter_id, false, temporary_file, &vec![], false)
+            .await
+            .unwrap();
+
+        assert!(
+            persisted.starts_with(second.path()),
+            "a copy that outlives the change must persist into the new path, got {}",
+            persisted.display()
+        );
+    }
+
     #[test]
     fn image_is_transcoded_to_jpeg() {
         let _storage = make_storage();
@@ -885,5 +1028,80 @@ mod tests {
         let output = ChapterStorage::convert_image_data_to_jpeg(&input).unwrap();
         let (w, h) = output_dimensions(&output);
         assert_eq!((w, h), (200, 300));
+    }
+
+    /// The cross-device fallback is the only branch that reads the staged file,
+    /// so it has to cope with a cursor the writer left at the end.
+    #[test]
+    fn persist_into_copies_the_whole_file_across_filesystems() {
+        // The rename only crosses a device when the two live on different
+        // filesystems; skip where that is not available.
+        let Some(staging) = tempdir_in_different_device() else {
+            return;
+        };
+        let destination_dir = tempdir().unwrap();
+        if stat_device(staging.path()) == stat_device(destination_dir.path()) {
+            return;
+        }
+
+        let contents = b"chapter bytes that must arrive intact";
+        let temporary_file = NamedTempFile::new_in(staging.path()).unwrap();
+        {
+            let mut writer = temporary_file.as_file();
+            writer.write_all(contents).unwrap();
+            // Leave the cursor at the end, as the CBZ writer does.
+            writer.seek(std::io::SeekFrom::End(0)).unwrap();
+        }
+
+        let destination = destination_dir.path().join("chapter.cbz");
+        ChapterStorage::persist_into(temporary_file, &destination).unwrap();
+
+        assert_eq!(fs::read(&destination).unwrap(), contents);
+    }
+
+    fn tempdir_in_different_device() -> Option<tempfile::TempDir> {
+        tempfile::Builder::new()
+            .prefix("rakuyomi-crossdev")
+            .tempdir_in("/dev/shm")
+            .ok()
+    }
+
+    fn stat_device(path: &Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(path).unwrap().dev()
+    }
+
+    #[tokio::test]
+    async fn a_path_change_keeps_the_job_counter_shared() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let storage = ChapterStorage::new(
+            first.path().to_path_buf(),
+            Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+
+        let job_storage = storage.clone();
+        let mut shared = storage;
+        shared
+            .set_downloads_folder_path(second.path().to_path_buf())
+            .unwrap();
+
+        let chapter_id = ChapterId::from_strings("source".into(), "manga".into(), "chapter".into());
+        let staging = tempdir().unwrap();
+        let temporary_file = NamedTempFile::new_in(staging.path()).unwrap();
+        fs::write(temporary_file.path(), b"12345").unwrap();
+
+        job_storage
+            .persist_chapter(&chapter_id, false, temporary_file, &vec![], false)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            shared.stored_size_bytes(),
+            5,
+            "a job cloned before the change must still update the shared counter"
+        );
     }
 }

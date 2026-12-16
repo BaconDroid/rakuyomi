@@ -171,7 +171,9 @@ pub async fn ensure_chapter_is_in_storage(
 
     // If we succeeded downloading all the chapter pages, persist our temporary
     // file into the chapter storage definitively.
-    chapter_storage
+    // Use the path `persist_chapter` actually wrote to: the storage path can
+    // change while the pages download, and `output_path` was captured before.
+    let persisted_path = chapter_storage
         .persist_chapter(&chapter.id, is_novel, temporary_file, &errors, use_ram)
         .await
         .with_context(|| {
@@ -182,7 +184,7 @@ pub async fn ensure_chapter_is_in_storage(
         })
         .map_err(Error::Other)?;
 
-    Ok((output_path, errors))
+    Ok((persisted_path, errors))
 }
 
 #[derive(thiserror::Error, Debug)]
