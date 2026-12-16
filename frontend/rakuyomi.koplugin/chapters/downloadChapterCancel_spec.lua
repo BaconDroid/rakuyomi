@@ -58,7 +58,7 @@ describe('ChapterListing:downloadChapter', function()
     assert.are.equal('job-1', job.job_id)
   end)
 
-  it('does not open the dialog when the job cannot be created', function()
+  it('does not open the dialog or retry when the job cannot be created', function()
     local listing = make_listing()
     local job = make_job({ type = 'ERROR', message = 'backend is down' })
 
@@ -68,12 +68,22 @@ describe('ChapterListing:downloadChapter', function()
     assert.is_nil(Stubs.captured_runnable)
   end)
 
-  it('lets the cancel callback reach the job id from the parent', function()
+  it('cancels the started job through the dialog cancel callback', function()
     local listing = make_listing()
     local job = make_job({ type = 'SUCCESS', body = 'job-1' })
 
     listing:downloadChapter(chapter, job, function() end)
-    job:requestCancellation()
+    Stubs.captured_on_cancel()
+
+    assert.are.equal('cancel:job-1', Stubs.events[#Stubs.events])
+  end)
+
+  it('cancels the started job when the worker returns no response', function()
+    local listing = make_listing()
+    local job = make_job({ type = 'SUCCESS', body = 'job-1' })
+
+    Stubs.force_no_response = true
+    listing:downloadChapter(chapter, job, function() end)
 
     assert.are.equal('cancel:job-1', Stubs.events[#Stubs.events])
   end)

@@ -6,6 +6,8 @@ local Stubs = {}
 
 Stubs.events = {}
 Stubs.captured_runnable = nil
+Stubs.captured_on_cancel = nil
+Stubs.force_no_response = false
 
 local function record(event)
   table.insert(Stubs.events, event)
@@ -72,9 +74,14 @@ local inert_modules = {
 }
 
 local function loading_dialog_stub()
-  local function run(_, _, runnable)
+  local function run(_, _, runnable, onCancel)
     record('dialog')
     Stubs.captured_runnable = runnable
+    Stubs.captured_on_cancel = onCancel
+
+    if Stubs.force_no_response then
+      return nil, false
+    end
 
     return runnable(function() end), false
   end
@@ -154,6 +161,8 @@ local behaviour_modules = {
 function Stubs.install()
   Stubs.events = {}
   Stubs.captured_runnable = nil
+  Stubs.captured_on_cancel = nil
+  Stubs.force_no_response = false
 
   _G.G_defaults = { readSetting = function() return 100 end }
   _G.G_reader_settings = {

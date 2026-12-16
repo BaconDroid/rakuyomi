@@ -863,21 +863,31 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
     -- Created in the parent, not the worker: `onCancel` runs in the parent, and a
     -- job id created inside the runnable never leaves the worker's table.
     local start_response = download_job:start()
-    local response, cancelled
     if start_response.type == 'ERROR' then
-      response = start_response
-    else
-      if show_progress then
-        response, cancelled = LoadingDialog:showAndRunWithProgress(
-          message, runnable, onCancel, onConfirmCancel)
-      else
-        response, cancelled = LoadingDialog:showAndRun(
-          message, runnable, onCancel, onConfirmCancel)
-      end
+      ErrorDialog:show(start_response.message or _("Could not download chapter."))
 
-      if cancelled or response == nil then
-        return
-      end
+      return
+    end
+
+    local response, cancelled
+    if show_progress then
+      response, cancelled = LoadingDialog:showAndRunWithProgress(
+        message, runnable, onCancel, onConfirmCancel)
+    else
+      response, cancelled = LoadingDialog:showAndRun(
+        message, runnable, onCancel, onConfirmCancel)
+    end
+
+    if cancelled then
+      return
+    end
+
+    if response == nil then
+      -- The worker died before returning, so `onCancel` never ran and the job
+      -- this function started is still downloading.
+      download_job:requestCancellation()
+
+      return
     end
 
     if response.type == 'ERROR' then
