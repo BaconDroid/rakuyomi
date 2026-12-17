@@ -1,3 +1,13 @@
+## [1.45.15](https://github.com/BaconDroid/rakuyomi/compare/v1.45.14...v1.45.15) (2026-12-17)
+
+
+### Bug Fixes
+
+* **keiyoushi:** lead with the meaning instead of echoing JVM descriptors ([#67](https://github.com/BaconDroid/rakuyomi/issues/67)) ([fea51de](https://github.com/BaconDroid/rakuyomi/commit/fea51debc781f587836030c7cbb8cd9b94688192)), closes [#60](https://github.com/BaconDroid/rakuyomi/issues/60)
+* **search:** ignore a second "Next page" tap while the page is loading ([#62](https://github.com/BaconDroid/rakuyomi/issues/62)) ([7e91bd5](https://github.com/BaconDroid/rakuyomi/commit/7e91bd5f8876e864d88fe17208d48d117dddc06b))
+* **server:** take the storage lock before settings everywhere ([#66](https://github.com/BaconDroid/rakuyomi/issues/66)) ([fc08c61](https://github.com/BaconDroid/rakuyomi/commit/fc08c61231ed0229204faf32e0c6d003958541b4))
+* **storage:** publish the downloads path only after the remount succeeds ([#65](https://github.com/BaconDroid/rakuyomi/issues/65)) ([e07b913](https://github.com/BaconDroid/rakuyomi/commit/e07b9133761aa26dece09f1776d7ee47b80d0f8a))
+
 ## [1.45.14](https://github.com/BaconDroid/rakuyomi/compare/v1.45.13...v1.45.14) (2026-12-17)
 
 
