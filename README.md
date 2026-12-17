@@ -18,7 +18,7 @@ Releases are built for Kindle, Kobo, PocketBook, reMarkable, desktop Linux and A
 
 ### Android: not supported
 
-Android needs the **Rakuyomi Bridge** companion app to load the Rust server through JNI, and that app went with the upstream account: nothing publishes `RakuyomiBridge.apk` anymore. The Android target is gone from CI for the same reason, so no `rakuyomi-android.zip` is released. Only the plugin zip was ever produced there, without the server it needs.
+Android needs the **Rakuyomi Bridge** companion app to load the Rust server through JNI, and that app went with the original maintainer's account ([Tachibana Shin](https://github.com/tachibana-shin), the upstream this fork succeeded, not [yuuki-kagura](https://github.com/yuuki-kagura)): nothing publishes `RakuyomiBridge.apk` anymore. The Android target is gone from CI for the same reason, so no `rakuyomi-android.zip` is released. Only the plugin zip was ever produced there, without the server it needs.
 
 > [!TIP]
 > If you want to run Rakuyomi as soon as you open Koreader, use this plugin: https://github.com/mgrimace/startrakuyomi.koplugin
