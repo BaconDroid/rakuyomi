@@ -94,11 +94,14 @@ jobs:
         path: build/rakuyomi-${{ matrix.target }}.zip
 
   # Separate from the matrix above because release must not depend on it: a
-  # macOS runner is not always assigned, and a cancelled job would skip the
-  # release for every other target.
+  # cancelled job would skip the release for every other target.
+  #
+  # `macos-14` was retired on 2026-11-02, which is why this job was cancelled
+  # before any step started and no `rakuyomi-macos.zip` has been attached to a
+  # release since. `macos-15` is arm64, so `aarch64-apple-darwin` builds natively.
   build-macos:
     needs: [ci]
-    runs-on: macos-14
+    runs-on: macos-15
     continue-on-error: true
     steps:
     - uses: actions/checkout@v5
