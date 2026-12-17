@@ -276,53 +276,76 @@ end
 --- Loads the next page of search results.
 --- @private
 function MangaSearchResults:loadNextPage()
-  Trapper:wrap(function()
-    local search_text = self.search_text
-    if not search_text or search_text == "" then
-      return
-    end
+  -- The "Next page" row stays tappable while the request runs, so a second tap
+  -- would append the same page twice.
+  if self.loading_next_page then
+    return
+  end
+  self.loading_next_page = true
 
-    local cancel_id = Backend.createCancelId()
-    local next_page = self.result_page + 1
-    local response, cancelled = LoadingDialog:showAndRun(
-      _("Searching for") .. " \"" .. search_text .. "\"",
-      function() return Backend.searchMangas(cancel_id, search_text, self.exclude, next_page) end,
-      function()
-        Backend.cancel(cancel_id)
-
-        local cancelledMessage = InfoMessage:new {
-          text = _("Search cancelled."),
-        }
-        UIManager:show(cancelledMessage)
-      end
-    )
-
-    if cancelled then
-      return
-    end
-
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-      return
-    end
-
-    local results = response.body[1]
-    self.has_next_page = response.body[3] == true
-
-    for __, manga in ipairs(results) do
-      table.insert(self.results, manga)
-    end
-    self.result_page = next_page
-    self:updateItems()
-
-    if #response.body[2] > 0 then
-      UIManager:show(InfoMessage:new {
-        text = formatSearchErrors(response.body[2])
-      })
-    end
-
-    Testing:emitEvent("manga_search_results_shown")
+  local ok, err = pcall(function()
+    Trapper:wrap(function()
+      self:fetchNextPage()
+    end)
   end)
+
+  -- Released in every case, including a raise inside the request, otherwise one
+  -- failure locks "Next page" out for the rest of the session.
+  self.loading_next_page = false
+
+  if not ok then
+    error(err, 0)
+  end
+end
+
+--- Fetches the next page and appends it. Must run while `loading_next_page` is set.
+--- @private
+function MangaSearchResults:fetchNextPage()
+  local search_text = self.search_text
+  if not search_text or search_text == "" then
+    return
+  end
+
+  local cancel_id = Backend.createCancelId()
+  local next_page = self.result_page + 1
+  local response, cancelled = LoadingDialog:showAndRun(
+    _("Searching for") .. " \"" .. search_text .. "\"",
+    function() return Backend.searchMangas(cancel_id, search_text, self.exclude, next_page) end,
+    function()
+      Backend.cancel(cancel_id)
+
+      local cancelledMessage = InfoMessage:new {
+        text = _("Search cancelled."),
+      }
+      UIManager:show(cancelledMessage)
+    end
+  )
+
+  if cancelled then
+    return
+  end
+
+  if response.type == 'ERROR' then
+    ErrorDialog:show(response.message)
+    return
+  end
+
+  local results = response.body[1]
+  self.has_next_page = response.body[3] == true
+
+  for __, manga in ipairs(results) do
+    table.insert(self.results, manga)
+  end
+  self.result_page = next_page
+  self:updateItems()
+
+  if #response.body[2] > 0 then
+    UIManager:show(InfoMessage:new {
+      text = formatSearchErrors(response.body[2])
+    })
+  end
+
+  Testing:emitEvent("manga_search_results_shown")
 end
 
 --- @private
@@ -343,6 +366,9 @@ function MangaSearchResults:onPrimaryMenuChoice(item)
         exclude = self.exclude,
         result_page = self.result_page,
         has_next_page = self.has_next_page,
+        -- A pending next-page request appends to the shared `results` table and
+        -- advances `self.result_page`, so this view must not start its own.
+        loading_next_page = self.loading_next_page,
         on_return_callback = self.on_return_callback,
         covers_fullscreen = true, -- hint for UIManager:_repaint()
         page = self.page
@@ -469,6 +495,7 @@ function MangaSearchResults:onContextMenuChoice(item)
                 exclude = self.exclude,
                 result_page = self.result_page,
                 has_next_page = self.has_next_page,
+                loading_next_page = self.loading_next_page,
                 on_return_callback = self.on_return_callback,
                 covers_fullscreen = true, -- hint for UIManager:_repaint()
                 page = self.page
