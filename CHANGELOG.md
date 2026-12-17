@@ -1,3 +1,10 @@
+## [1.45.13](https://github.com/BaconDroid/rakuyomi/compare/v1.45.12...v1.45.13) (2026-12-17)
+
+
+### Bug Fixes
+
+* **keiyoushi:** explain a resolution failure instead of echoing JVM descriptors ([#60](https://github.com/BaconDroid/rakuyomi/issues/60)) ([29fd750](https://github.com/BaconDroid/rakuyomi/commit/29fd750b993ecce82275bfac1a330bc6a47df6f3))
+
 ## [1.45.12](https://github.com/BaconDroid/rakuyomi/compare/v1.45.11...v1.45.12) (2026-12-16)
 
 
