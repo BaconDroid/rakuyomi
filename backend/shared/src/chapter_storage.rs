@@ -163,9 +163,21 @@ impl ChapterStorage {
     /// transactional can propagate the error with nothing changed.
     #[cfg(target_os = "linux")]
     fn mount_ram_at(&mut self, ram_path: &Path, size_mb: usize) -> Result<()> {
-        use log::{info, warn};
+        Self::mount_or_remount(ram_path, size_mb)?;
+
+        self.tmpfs_mount_error = None;
+        self.ram_enabled = true;
+        self.ram_size_mb = Some(size_mb);
+
+        Ok(())
+    }
+
+    /// Mounts tmpfs at `ram_path`, remounting when something is already there.
+    #[cfg(target_os = "linux")]
+    fn mount_or_remount(ram_path: &Path, size_mb: usize) -> Result<()> {
+        use log::info;
         use nix::errno::Errno;
-        use nix::mount::{mount, MsFlags};
+        use nix::mount::MsFlags;
 
         fs::create_dir_all(ram_path).with_context(|| {
             format!(
@@ -174,57 +186,47 @@ impl ChapterStorage {
             )
         })?;
 
-        let mount_opts = format!("size={size_mb}M");
+        let mounted = match Self::try_mount(ram_path, size_mb, MsFlags::empty()) {
+            Ok(()) => {
+                info!("mounted tmpfs at {}", ram_path.display());
 
-        let result = match mount(
+                Ok(())
+            }
+            Err(Errno::EBUSY) => {
+                info!("tmpfs already mounted, attempting remount instead...");
+                Self::try_mount(ram_path, size_mb, MsFlags::MS_REMOUNT)
+                    .map(|()| {
+                        info!("remounted tmpfs at {}", ram_path.display());
+                    })
+                    .map_err(|e| anyhow::anyhow!("remount failed: {e}"))
+            }
+            Err(e) => Err(anyhow::anyhow!("mount failed: {e}")),
+        };
+
+        if let Err(err) = &mounted {
+            log::warn!("failed to mount tmpfs at {}: {err}", ram_path.display());
+        }
+
+        mounted
+    }
+
+    /// A single `mount(2)` attempt; `EBUSY` is reported back to the caller.
+    #[cfg(target_os = "linux")]
+    fn try_mount(
+        ram_path: &Path,
+        size_mb: usize,
+        flags: nix::mount::MsFlags,
+    ) -> Result<(), nix::errno::Errno> {
+        use nix::mount::mount;
+
+        let mount_opts = format!("size={size_mb}M");
+        mount(
             Some("tmpfs"),
             ram_path,
             Some("tmpfs"),
-            MsFlags::empty(),
+            flags,
             Some(mount_opts.as_str()),
-        ) {
-            Ok(_) => {
-                info!("mounted tmpfs at {}", ram_path.display());
-                self.tmpfs_mount_error = None;
-                self.ram_enabled = true;
-                self.ram_size_mb = Some(size_mb);
-                Ok(())
-            }
-
-            Err(Errno::EBUSY) => {
-                info!("tmpfs already mounted, attempting remount instead...");
-                match mount(
-                    Some("tmpfs"),
-                    ram_path,
-                    Some("tmpfs"),
-                    MsFlags::MS_REMOUNT,
-                    Some(mount_opts.as_str()),
-                ) {
-                    Ok(_) => {
-                        info!("remounted tmpfs at {}", ram_path.display());
-                        self.tmpfs_mount_error = None;
-                        self.ram_enabled = true;
-                        self.ram_size_mb = Some(size_mb);
-                        Ok(())
-                    }
-                    Err(e) => {
-                        let msg = format!("remount failed: {e}");
-                        warn!("failed to remount tmpfs at {}: {e}", ram_path.display());
-
-                        Err(anyhow::anyhow!(msg))
-                    }
-                }
-            }
-
-            Err(e) => {
-                let msg = format!("mount failed: {e}");
-                warn!("failed to mount tmpfs at {}: {e}", ram_path.display());
-
-                Err(anyhow::anyhow!(msg))
-            }
-        };
-
-        result
+        )
     }
 
     #[cfg(target_os = "android")]
