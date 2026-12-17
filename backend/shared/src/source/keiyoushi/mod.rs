@@ -547,7 +547,9 @@ fn handle_request(
         // form is the interpreter's internal wording: readable to nobody. Keep it
         // for the log, where a bug report can find it, and lead with the meaning.
         if matches!(e, dexvm::vm::error::JvmError::Resolution(_)) {
-            log::debug!("keiyoushi resolution failure: {described}");
+            // warn, not debug: the default logging configuration filters debug,
+            // and this descriptor is the only record of which method failed.
+            log::warn!("keiyoushi resolution failure: {described}");
 
             return "keiyoushi extension call failed: the extension called something the bundled \
                     JVM interpreter could not resolve. Not every extension can run here; try an \
