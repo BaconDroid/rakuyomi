@@ -76,10 +76,18 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
         shutil.copytree(project_path, project_copy_target, ignore=lambda src, names: ['.luarc.json'] if '.luarc.json' in names else [])
         shutil.copy(luarc_ci_path, luarc_copy_target)
 
+        # Resolve the binary to an absolute path: a bare name would be looked up
+        # through PATH at exec time, which is both a partial-executable-path
+        # warning and a way to run something unintended.
+        lua_language_server = shutil.which('lua-language-server')
+        if lua_language_server is None:
+            print(' lua-language-server is not installed or not on PATH', file=sys.stderr)
+            sys.exit(1)
+
         # `--check_format=json` is what makes the report land in <logpath>/check.json;
         # without it only the human-readable log is written and the report is lost.
         result = subprocess.run([
-            'lua-language-server',
+            lua_language_server,
             '--check', str(project_copy_target),
             '--logpath', str(temporary_dir_path),
             '--check_format=json',
