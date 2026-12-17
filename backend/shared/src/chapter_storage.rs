@@ -1145,11 +1145,6 @@ mod tests {
         );
     }
 
-    /// A remount that cannot complete must not publish the new path: callers
-    /// treat an error here as "nothing changed".
-    ///
-    /// Linux only: elsewhere `remount_tmpfs_if_moved` is a no-op, so no error is
-    /// raised and there is nothing to assert.
     /// Disabling RAM must be sticky: a later storage-path change ran the
     /// remount whenever a size was still remembered, silently turning RAM back
     /// on behind the user's back.
@@ -1157,8 +1152,12 @@ mod tests {
     fn changing_the_path_does_not_re_enable_disabled_ram() {
         let first = tempdir().unwrap();
         let second = tempdir().unwrap();
+        // Use a nested folder so the tmpfs sibling stays inside each tempdir:
+        // `tmpfs_path` is the parent of the downloads folder, and pointing it at
+        // the tempdir root would put the mount point in the system temp folder
+        // where `disable_ram` could remove an unrelated directory.
         let mut storage = ChapterStorage::new(
-            first.path().to_path_buf(),
+            first.path().join("downloads"),
             Size::from_mebibytes(100.0),
             false,
         )
@@ -1172,7 +1171,7 @@ mod tests {
         assert!(!storage.is_ram_enabled());
 
         storage
-            .set_downloads_folder_path(second.path().to_path_buf())
+            .set_downloads_folder_path(second.path().join("downloads"))
             .unwrap();
 
         assert!(
@@ -1181,6 +1180,11 @@ mod tests {
         );
     }
 
+    /// A remount that cannot complete must not publish the new path: callers
+    /// treat an error here as "nothing changed".
+    ///
+    /// Linux only: elsewhere `remount_tmpfs_if_moved` is a no-op, so no error is
+    /// raised and there is nothing to assert.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_remount_leaves_the_downloads_path_untouched() {
