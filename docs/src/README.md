@@ -6,7 +6,7 @@
 >
 > This is a maintained fork of rakuyomi, the continuation of [@hanatsumi](https://github.com/hanatsumi)'s original project that Tachibana Shin took over when she stopped using e-readers. Credit for both belongs to them.
 >
-> The upstream repositories were deleted in 2026, so this fork hosts the releases, the update channel and this guide.
+> Upstream is [yuuki-kagura/rakuyomi](https://github.com/yuuki-kagura/rakuyomi), which carries the project forward. [@hanatsumi](https://github.com/hanatsumi)'s original repository is archived. This fork hosts its own releases, update channel and this guide.
 >
 > `rakuyomi` currently supports all [Aidoku](https://github.com/Aidoku) sources including sources written with legacy SDK or next SDK ([Aidoku Community Sources](https://github.com/Aidoku-Community/sources)...)
 >
@@ -18,7 +18,7 @@ Releases are built for Kindle, Kobo, PocketBook, reMarkable, desktop Linux and A
 
 ### Android: not supported
 
-Android needs the **Rakuyomi Bridge** companion app to load the Rust server through JNI, and that app went with the upstream account: nothing publishes `RakuyomiBridge.apk` anymore. The Android target is gone from CI for the same reason, so no `rakuyomi-android.zip` is released. Only the plugin zip was ever produced there, without the server it needs.
+Android needs the **Rakuyomi Bridge** companion app to load the Rust server through JNI, and that app went with the original maintainer's account ([Tachibana Shin](https://github.com/tachibana-shin), the upstream this fork succeeded, not [yuuki-kagura](https://github.com/yuuki-kagura)): nothing publishes `RakuyomiBridge.apk` anymore. The Android target is gone from CI for the same reason, so no `rakuyomi-android.zip` is released. Only the plugin zip was ever produced there, without the server it needs.
 
 > [!TIP]
 > If you want to run Rakuyomi as soon as you open KOReader, use this plugin: https://github.com/mgrimace/startrakuyomi.koplugin
