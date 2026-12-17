@@ -146,15 +146,12 @@ impl ChapterStorage {
     pub fn enable_ram(&mut self, size_mb: usize) -> Result<()> {
         let ram_path = self.tmpfs_path();
 
-        match self.mount_ram_at(&ram_path, size_mb) {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                self.tmpfs_mount_error = Some(format!("{err:#}"));
-                self.ram_enabled = false;
-
-                Err(err)
-            }
+        let result = self.mount_ram_at(&ram_path, size_mb);
+        if result.is_err() {
+            self.ram_enabled = false;
         }
+
+        result
     }
 
     /// Mounts (or remounts) RAM storage at `ram_path`.
@@ -163,13 +160,20 @@ impl ChapterStorage {
     /// transactional can propagate the error with nothing changed.
     #[cfg(target_os = "linux")]
     fn mount_ram_at(&mut self, ram_path: &Path, size_mb: usize) -> Result<()> {
-        Self::mount_or_remount(ram_path, size_mb)?;
+        match Self::mount_or_remount(ram_path, size_mb) {
+            Ok(()) => {
+                self.tmpfs_mount_error = None;
+                self.ram_enabled = true;
+                self.ram_size_mb = Some(size_mb);
 
-        self.tmpfs_mount_error = None;
-        self.ram_enabled = true;
-        self.ram_size_mb = Some(size_mb);
+                Ok(())
+            }
+            Err(err) => {
+                self.tmpfs_mount_error = Some(format!("{err:#}"));
 
-        Ok(())
+                Err(err)
+            }
+        }
     }
 
     /// Mounts tmpfs at `ram_path`, remounting when something is already there.
@@ -259,12 +263,14 @@ impl ChapterStorage {
         }
         let _ = fs::remove_dir(&ram_path);
         self.ram_enabled = false;
+        self.ram_size_mb = None;
         self.tmpfs_mount_error = None;
     }
 
     #[cfg(not(target_os = "linux"))]
     pub fn disable_ram(&mut self) {
         self.ram_enabled = false;
+        self.ram_size_mb = None;
         self.tmpfs_mount_error = None;
     }
 
@@ -768,6 +774,9 @@ impl ChapterStorage {
         previous_parent: Option<PathBuf>,
         requested_path: &Path,
     ) -> Result<()> {
+        if !self.ram_enabled {
+            return Ok(());
+        }
         let Some(size_mb) = self.ram_size_mb else {
             return Ok(());
         };
@@ -1138,6 +1147,41 @@ mod tests {
 
     /// A remount that cannot complete must not publish the new path: callers
     /// treat an error here as "nothing changed".
+    ///
+    /// Linux only: elsewhere `remount_tmpfs_if_moved` is a no-op, so no error is
+    /// raised and there is nothing to assert.
+    /// Disabling RAM must be sticky: a later storage-path change ran the
+    /// remount whenever a size was still remembered, silently turning RAM back
+    /// on behind the user's back.
+    #[test]
+    fn changing_the_path_does_not_re_enable_disabled_ram() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let mut storage = ChapterStorage::new(
+            first.path().to_path_buf(),
+            Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+
+        // RAM was on once and the user turned it off; the remembered size is
+        // what a later path change must not act on.
+        storage.ram_enabled = true;
+        storage.ram_size_mb = Some(64);
+        storage.disable_ram();
+        assert!(!storage.is_ram_enabled());
+
+        storage
+            .set_downloads_folder_path(second.path().to_path_buf())
+            .unwrap();
+
+        assert!(
+            !storage.is_ram_enabled(),
+            "a path change must not re-enable RAM storage"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_remount_leaves_the_downloads_path_untouched() {
         let first = tempdir().unwrap();
@@ -1151,6 +1195,7 @@ mod tests {
 
         // Pretend RAM storage is on, and make its mount point impossible to
         // create by occupying the name with a regular file.
+        storage.ram_enabled = true;
         storage.ram_size_mb = Some(64);
         fs::write(second.path().join("tmpfs"), b"not a directory").unwrap();
 
@@ -1164,7 +1209,7 @@ mod tests {
             "a failed remount must not move the storage path"
         );
         assert!(
-            storage.ram_size_mb.is_some(),
+            storage.is_ram_enabled() && storage.ram_size_mb.is_some(),
             "a failed remount must not clear the RAM flags"
         );
     }
