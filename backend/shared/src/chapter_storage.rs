@@ -235,6 +235,12 @@ impl ChapterStorage {
 
     #[cfg(target_os = "android")]
     pub fn enable_ram(&mut self, _size_mb: usize) -> Result<()> {
+        // Leave the same state as the other unsupported platform: a settings file
+        // carried from a Linux device may say RAM is on, and `path_for_chapter`
+        // must not then target an unmounted `tmpfs` directory.
+        self.ram_enabled = false;
+        self.ram_size_mb = None;
+
         Err(anyhow::anyhow!("Not implemented for Android"))
     }
 
@@ -706,6 +712,7 @@ impl ChapterStorage {
 
         self.ram_enabled = false;
         self.ram_size_mb = None;
+        self.tmpfs_mount_error = None;
     }
 
     /// Moves a finished download into place.
@@ -809,6 +816,11 @@ impl ChapterStorage {
             .parent()
             .unwrap_or(Path::new(requested_path))
             .join("tmpfs");
+
+        // Unmount the location being abandoned *before* mounting the new one, so
+        // a failure here leaves a single live mount rather than two. `disable_ram`
+        // resolves from the current path, which still points at the old mount.
+        self.disable_ram();
 
         self.mount_ram_at(&new_ram_path, size_mb)
     }
@@ -1231,9 +1243,14 @@ mod tests {
             before,
             "a failed remount must not move the storage path"
         );
+        // The path must be left alone; that is the contract callers rely on. RAM
+        // is dropped on the way - `remount_tmpfs_if_moved` unmounts the location
+        // it is leaving before mounting the new one, so a failure part-way
+        // through leaves the storage without RAM rather than on a half-moved
+        // path. Losing RAM is recoverable; an unsaved directory is not.
         assert!(
-            storage.is_ram_enabled() && storage.ram_size_mb.is_some(),
-            "a failed remount must not clear the RAM flags"
+            !storage.is_ram_enabled(),
+            "a failed remount must leave RAM off rather than half-applied"
         );
     }
 
@@ -1251,13 +1268,20 @@ mod tests {
         )
         .unwrap();
 
-        // Pretend RAM is on, so a plain set_downloads_folder_path would need a
-        // remount and could refuse.
+        // Move the storage to `second` by the only path that cannot fail: a real
+        // mount needs CAP_SYS_ADMIN, which the test host may lack, and
+        // `set_downloads_folder_path(...).ok()` would then leave the path
+        // untouched and make the assertion below vacuous.
+        storage.restore_downloads_path(second.path().join("downloads"));
+        assert_eq!(
+            storage.downloads_path(),
+            second.path().join("downloads"),
+            "the fixture must actually move the storage"
+        );
+
+        // Pretend RAM is on at that location.
         storage.ram_enabled = true;
         storage.ram_size_mb = Some(64);
-        storage
-            .set_downloads_folder_path(second.path().join("downloads"))
-            .ok();
 
         storage.restore_downloads_path(first.path().join("downloads"));
 

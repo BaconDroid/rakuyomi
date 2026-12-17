@@ -4,7 +4,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, NoReturn, Tuple
 import json
 import os
 import shutil
@@ -105,15 +105,31 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
             print(f' lua-language-server failed with exit status {result.returncode}', file=sys.stderr)
             sys.exit(1)
 
+        # A missing or unreadable report after a run that reported findings means
+        # the result was lost, not that the tree is clean. Failing open here would
+        # turn a broken tool into a passing gate.
+        def report_lost(reason: str) -> 'NoReturn':
+            print(f' lua-language-server produced no usable report: {reason}', file=sys.stderr)
+            sys.exit(1)
+
+        if result.returncode == 1 and not log_path.exists():
+            report_lost(f'{log_path} was not written')
+
         if not log_path.exists():
             return {}
 
         with open(log_path) as log:
-            reported = json.load(log)
+            try:
+                reported = json.load(log)
+            except json.JSONDecodeError as err:
+                report_lost(f'{log_path} is not valid JSON: {err}')
 
         # An empty run is written as a JSON array, not an object, so normalise it
         # before treating the report as a mapping of file to diagnostics.
         if not isinstance(reported, dict):
+            if result.returncode == 1 and reported:
+                report_lost(f'unexpected report shape {type(reported).__name__}')
+
             return {}
 
         diagnostics: Dict[Path, List[Diagnostic]] = {}
