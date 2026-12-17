@@ -689,6 +689,25 @@ impl ChapterStorage {
         Ok(path)
     }
 
+    /// Publishes `path` without attempting to remount RAM storage.
+    ///
+    /// For a rollback: the running backend must end up on the directory the
+    /// settings file still names, even when the RAM remount for it fails. RAM is
+    /// dropped for the session rather than leaving the storage on an unsaved
+    /// directory, which would strand every chapter written until restart.
+    pub fn restore_downloads_path(&mut self, path: PathBuf) {
+        *self
+            .downloads_folder_path
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = path;
+
+        let size = self.calculate_storage_size().bytes() as u64;
+        self.cached_storage_size.store(size, Ordering::Relaxed);
+
+        self.ram_enabled = false;
+        self.ram_size_mb = None;
+    }
+
     /// Moves a finished download into place.
     ///
     /// The temporary file is created next to the destination, so the rename is
@@ -1215,6 +1234,37 @@ mod tests {
         assert!(
             storage.is_ram_enabled() && storage.ram_size_mb.is_some(),
             "a failed remount must not clear the RAM flags"
+        );
+    }
+
+    /// A rollback must land on the persisted directory even when the RAM
+    /// remount for it cannot succeed, otherwise chapters keep going somewhere
+    /// the settings file does not name.
+    #[test]
+    fn restore_downloads_path_publishes_the_path_even_with_ram_enabled() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let mut storage = ChapterStorage::new(
+            first.path().join("downloads"),
+            Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+
+        // Pretend RAM is on, so a plain set_downloads_folder_path would need a
+        // remount and could refuse.
+        storage.ram_enabled = true;
+        storage.ram_size_mb = Some(64);
+        storage
+            .set_downloads_folder_path(second.path().join("downloads"))
+            .ok();
+
+        storage.restore_downloads_path(first.path().join("downloads"));
+
+        assert_eq!(storage.downloads_path(), first.path().join("downloads"));
+        assert!(
+            !storage.is_ram_enabled(),
+            "restoring without a remount must drop RAM rather than lie about it"
         );
     }
 }

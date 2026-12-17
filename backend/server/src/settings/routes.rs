@@ -71,9 +71,17 @@ async fn update_settings(
     if let Err(err) = usecases::update_settings(&mut settings, &settings_path, updateable_settings)
     {
         // Nothing was persisted, so the running backend must not keep the new
-        // directory either.
+        // directory either. Restoring the path must not depend on its RAM
+        // remount succeeding: an unsaved directory strands every chapter written
+        // before the restart, while losing RAM only costs a remount.
         if requested_path.is_some() {
-            let _ = chapter_storage.set_downloads_folder_path(previous_path);
+            let mut restored = previous_path;
+            if let Err(remount) = chapter_storage.set_downloads_folder_path(restored.clone()) {
+                log::error!(
+                    "could not restore the previous storage path with RAM storage: {remount:#};                      keeping the directory without RAM"
+                );
+                chapter_storage.restore_downloads_path(std::mem::take(&mut restored));
+            }
         }
 
         return Err(err.into());
