@@ -196,123 +196,74 @@ impl Database {
             .collect())
     }
 
-    /// The stored chapter numbers of `ids`, restricted to `manga_id`.
-    pub async fn chapter_numbers_for_ids(
+    /// Marks `sibling`'s chapters read where their number equals the stored
+    /// number of one of `source_chapter_ids` on `source`.
+    ///
+    /// One statement, so eligibility is decided at write time: the numbers the
+    /// origin currently has, the chapters the sibling currently has and their
+    /// current read state are all read inside the same statement. A source
+    /// refresh that renumbers a chapter between the read and the write cannot
+    /// leave the wrong chapter marked. Already-read chapters are not rewritten,
+    /// and their `last_read` is left alone.
+    ///
+    /// Returns the chapter ids actually marked, which is what a caller needs to
+    /// invalidate cached counts for.
+    pub async fn mark_chapters_read_matching_numbers(
         &self,
-        manga_id: &MangaId,
-        ids: &[ChapterId],
-    ) -> Result<Vec<f64>> {
-        let mut numbers: Vec<f64> = Vec::new();
+        source: &MangaId,
+        source_chapter_ids: &[ChapterId],
+        sibling: &MangaId,
+    ) -> Result<Vec<ChapterId>> {
+        let mut marked = Vec::new();
+        // Two parameters per row in the subquery, plus the sibling and source
+        // ids outside it.
+        let chunk_size = (BIND_LIMIT.saturating_sub(6)) / 2;
 
-        // One query per chunk, not one per chapter: mirroring a whole series
-        // would otherwise issue hundreds of round trips for a single mark.
-        for chunk in ids.chunks(BIND_LIMIT.saturating_sub(2)) {
+        for chunk in source_chapter_ids.chunks(chunk_size.max(1)) {
             let mut builder = QueryBuilder::new(
-                "SELECT DISTINCT chapter_number FROM chapter_informations WHERE ",
+                "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
+                 SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
+                 FROM chapter_informations AS ci \
+                 WHERE ci.source_id = ",
             );
             builder
-                .push("source_id = ")
-                .push_bind(manga_id.source_id().value())
-                .push(" AND manga_id = ")
-                .push_bind(manga_id.value())
-                .push(" AND chapter_number IS NOT NULL AND chapter_id IN ")
+                .push_bind(sibling.source_id().value())
+                .push(" AND ci.manga_id = ")
+                .push_bind(sibling.value())
+                .push(" AND ci.chapter_number IS NOT NULL AND ci.chapter_number IN (")
+                .push("SELECT src.chapter_number FROM chapter_informations AS src WHERE src.source_id = ")
+                .push_bind(source.source_id().value())
+                .push(" AND src.manga_id = ")
+                .push_bind(source.value())
+                .push(" AND src.chapter_number IS NOT NULL AND src.chapter_id IN ")
                 .push_tuples(chunk, |mut b, id| {
                     b.push_bind(id.value());
-                });
+                })
+                .push(") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE ")
+                .push("cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id ")
+                .push("AND cs.chapter_id = ci.chapter_id AND cs.read = 1)")
+                .push(
+                    " ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1 \
+                     RETURNING chapter_id",
+                );
 
-            let rows: Vec<(f64,)> = builder
+            let rows: Vec<(String,)> = builder
                 .build_query_as()
                 .fetch_all(&*self.pool.read().await)
                 .await?;
 
-            for (number,) in rows {
-                if !numbers.contains(&number) {
-                    numbers.push(number);
-                }
-            }
-        }
-
-        Ok(numbers)
-    }
-
-    /// Chapter ids of `manga_id` whose chapter number equals one of `numbers`.
-    pub async fn chapter_ids_by_number(
-        &self,
-        manga_id: &MangaId,
-        numbers: &[f64],
-    ) -> Result<Vec<ChapterId>> {
-        if numbers.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let source_id = manga_id.source_id().value().clone();
-        let manga_id_value = manga_id.value().clone();
-        let mut found = Vec::new();
-
-        for chunk in numbers.chunks(BIND_LIMIT.saturating_sub(2)) {
-            let mut builder = QueryBuilder::new(
-                "SELECT chapter_number, chapter_id FROM chapter_informations WHERE ",
-            );
-            builder
-                .push("source_id = ")
-                .push_bind(&source_id)
-                .push(" AND manga_id = ")
-                .push_bind(&manga_id_value)
-                .push(" AND chapter_number IN ")
-                .push_tuples(chunk, |mut b, number| {
-                    b.push_bind(*number);
-                });
-
-            let rows: Vec<(Option<f64>, String)> = builder
-                .build_query_as()
-                .fetch_all(&*self.pool.read().await)
-                .await?;
-
-            for (number, chapter_id) in rows {
-                // A `NULL` number never equals a requested one, so it cannot
-                // have been matched by the `IN`; skip it rather than guess.
-                let Some(number) = number else { continue };
-                if !numbers.contains(&number) {
-                    continue;
-                }
-
-                found.push(ChapterId::from_strings(
-                    source_id.clone(),
-                    manga_id_value.clone(),
+            let sibling_source = sibling.source_id().value().clone();
+            let sibling_id = sibling.value().clone();
+            for (chapter_id,) in rows {
+                marked.push(ChapterId::from_strings(
+                    sibling_source.clone(),
+                    sibling_id.clone(),
                     chapter_id,
                 ));
             }
         }
 
-        Ok(found)
-    }
-
-    /// Chapter ids of `manga_id` whose chapter number equals one of `numbers`
-    /// and which are not already read.
-    ///
-    /// The read filter lives here so a mirror pass only touches what it changes:
-    /// writing `read = true` over an already-read chapter would also move its
-    /// `last_read` handling and rewrite rows for nothing.
-    pub async fn unread_chapter_ids_by_number(
-        &self,
-        manga_id: &MangaId,
-        numbers: &[f64],
-    ) -> Result<Vec<ChapterId>> {
-        let candidates = self.chapter_ids_by_number(manga_id, numbers).await?;
-        if candidates.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let states = self.find_chapter_states_for_manga(manga_id).await?;
-
-        Ok(candidates
-            .into_iter()
-            .filter(|id| {
-                !states
-                    .get(id.value().as_str())
-                    .is_some_and(|state| state.read)
-            })
-            .collect())
+        Ok(marked)
     }
 
     pub async fn get_manga_library_and_status(&self) -> Result<Vec<(MangaId, PublishingStatus)>> {

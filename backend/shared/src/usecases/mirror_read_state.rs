@@ -10,10 +10,16 @@ use crate::{
 ///
 /// Only `read = true` is mirrored, and only for chapter numbers that exist on
 /// the sibling: a chapter absent from one source must never unmark progress made
-/// on the other. The remote reading status is deliberately left alone, so this
-/// cannot change what a tracking service sees.
+/// on the other. The sibling's reading status row is not touched, so an entry the
+/// user was not reading does not appear to move.
 ///
-/// Returns the chapter ids it marked, for logging and for tests.
+/// A tracking service is not contacted here, but the sibling's own progress
+/// snapshot does count mirrored rows, so a later push for that entry reports
+/// them. There is no per-chapter record of where a `read` flag came from, so the
+/// two cannot be told apart later.
+///
+/// Returns the chapter ids it marked, which is what a caller needs to invalidate
+/// a cached unread count.
 pub async fn mirror_read_state_to_same_title(
     db: &Database,
     manga_id: &MangaId,
@@ -28,33 +34,15 @@ pub async fn mirror_read_state_to_same_title(
         return Ok(Vec::new());
     }
 
-    let numbers = chapter_numbers_of(db, manga_id, read_chapter_ids).await?;
-    if numbers.is_empty() {
-        return Ok(Vec::new());
-    }
-
     let mut marked = Vec::new();
     for sibling in &siblings {
-        let sibling_chapters = db.unread_chapter_ids_by_number(sibling, &numbers).await?;
-        if sibling_chapters.is_empty() {
-            continue;
-        }
-
-        db.set_chapters_read_state_without_status_sync(sibling, &sibling_chapters, true)
+        let sibling_marked = db
+            .mark_chapters_read_matching_numbers(manga_id, read_chapter_ids, sibling)
             .await?;
-        marked.extend(sibling_chapters);
+        marked.extend(sibling_marked);
     }
 
     Ok(marked)
-}
-
-/// The chapter numbers of `ids` that belong to `manga_id`, as stored.
-async fn chapter_numbers_of(
-    db: &Database,
-    manga_id: &MangaId,
-    ids: &[ChapterId],
-) -> Result<Vec<f64>> {
-    db.chapter_numbers_for_ids(manga_id, ids).await
 }
 
 #[cfg(test)]
@@ -308,6 +296,74 @@ mod tests {
             db.find_manga_status_id(&buddy).await.unwrap(),
             Some(1),
             "mirroring a chapter must not move the other entry's reading status"
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_match_a_chapter_that_was_renumbered_after_the_lookup() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[5.0]).await;
+
+        // A source refresh renumbers the origin's chapter. The id stays, the
+        // number does not, so the number it used to carry is no longer eligible.
+        db.upsert_cached_chapter_informations(
+            &chikari,
+            &[crate::model::ChapterInformation {
+                id: ChapterId::new(chikari.clone(), "ch-5".to_owned()),
+                title: Some("Chapter 5".to_owned()),
+                scanlator: None,
+                chapter_number: Some(6.0),
+                volume_number: None,
+                last_updated: None,
+                thumbnail: None,
+                lang: None,
+                url: None,
+                locked: None,
+            }],
+        )
+        .await
+        .unwrap();
+
+        mirror_read_state_to_same_title(&db, &chikari, &[chapter_of(&chikari, 5.0)])
+            .await
+            .unwrap();
+
+        assert!(
+            !is_read(&db, &buddy, "ch-5").await,
+            "eligibility is decided from the numbers the origin has now, not the ones it had"
+        );
+    }
+
+    #[tokio::test]
+    async fn returns_only_the_chapters_it_actually_marked() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        let already = ChapterId::new(buddy.clone(), "ch-1".to_owned());
+        db.upsert_chapter_state(
+            &already,
+            crate::model::ChapterState {
+                read: true,
+                last_read: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let marked = mirror_read_state_to_same_title(
+            &db,
+            &chikari,
+            &[chapter_of(&chikari, 1.0), chapter_of(&chikari, 2.0)],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            marked,
+            vec![ChapterId::new(buddy.clone(), "ch-2".to_owned())],
+            "an already-read chapter is not reported as newly marked, so a caller can invalidate only what changed"
         );
     }
 }
