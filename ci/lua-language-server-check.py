@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 from dataclasses import dataclass
 from tempfile import TemporaryDirectory
+from urllib.parse import unquote
 from typing import Any, Dict, List, Tuple
 import json
 import os
@@ -97,10 +98,12 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
         ], stdout=subprocess.DEVNULL)
 
         # LuaLS exits 1 when it finds diagnostics, so that status is a normal
-        # outcome here, not a failure. Anything above it is a real crash.
-        if result.returncode > 1:
+        # outcome here, not a failure. Anything else is a crash - including a
+        # negative status, which is how a signal-terminated child reports and
+        # would otherwise fall through to "no problems found".
+        if result.returncode not in (0, 1):
             print(f' lua-language-server failed with exit status {result.returncode}', file=sys.stderr)
-            sys.exit(result.returncode)
+            sys.exit(1)
 
         if not log_path.exists():
             return {}
@@ -118,7 +121,10 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
             # Keys are absolute `file://` URIs. Stripping the scheme has to happen
             # before the containment check, otherwise every path still starts with
             # `file:` and looks foreign to the temporary tree.
-            source_path = Path(source_uri.removeprefix('file://'))
+            # The URI is percent-encoded, so a temporary directory containing a
+            # space or other reserved character arrives as %20 and would not match
+            # the real path.
+            source_path = Path(unquote(source_uri.removeprefix('file://')))
 
             # LuaLS also reports its own internal files, so drop anything outside
             # the project tree.
