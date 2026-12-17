@@ -541,10 +541,17 @@ fn handle_request(
         }
     };
     result.map_err(|e| {
-        format!(
-            "keiyoushi extension call failed: {}",
-            engine.ext.describe_error(&e)
-        )
+        // `describe_error` returns the raw JVM form, which is what the reader's error
+        // panel shows. A resolution failure has two causes, so do not name one.
+        let described = engine.ext.describe_error(&e);
+        let hint = if matches!(e, dexvm::vm::error::JvmError::Resolution(_)) {
+            " - the extension called something the bundled JVM interpreter could not resolve; \
+             the source is unusable until that is supported or the extension is replaced"
+        } else {
+            ""
+        };
+
+        format!("keiyoushi extension call failed: {described}{hint}")
     })
 }
 
