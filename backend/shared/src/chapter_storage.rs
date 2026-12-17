@@ -144,12 +144,30 @@ impl ChapterStorage {
     /// Returns an error (e.g. `EPERM` — need root) on failure.
     #[cfg(target_os = "linux")]
     pub fn enable_ram(&mut self, size_mb: usize) -> Result<()> {
+        let ram_path = self.tmpfs_path();
+
+        match self.mount_ram_at(&ram_path, size_mb) {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                self.tmpfs_mount_error = Some(format!("{err:#}"));
+                self.ram_enabled = false;
+
+                Err(err)
+            }
+        }
+    }
+
+    /// Mounts (or remounts) RAM storage at `ram_path`.
+    ///
+    /// Sets the RAM flags only on success, so a caller that must stay
+    /// transactional can propagate the error with nothing changed.
+    #[cfg(target_os = "linux")]
+    fn mount_ram_at(&mut self, ram_path: &Path, size_mb: usize) -> Result<()> {
         use log::{info, warn};
         use nix::errno::Errno;
         use nix::mount::{mount, MsFlags};
 
-        let ram_path = self.tmpfs_path();
-        fs::create_dir_all(&ram_path).with_context(|| {
+        fs::create_dir_all(ram_path).with_context(|| {
             format!(
                 "failed to create tmpfs mount point at {}",
                 ram_path.display()
@@ -160,7 +178,7 @@ impl ChapterStorage {
 
         let result = match mount(
             Some("tmpfs"),
-            &ram_path,
+            ram_path,
             Some("tmpfs"),
             MsFlags::empty(),
             Some(mount_opts.as_str()),
@@ -177,7 +195,7 @@ impl ChapterStorage {
                 info!("tmpfs already mounted, attempting remount instead...");
                 match mount(
                     Some("tmpfs"),
-                    &ram_path,
+                    ram_path,
                     Some("tmpfs"),
                     MsFlags::MS_REMOUNT,
                     Some(mount_opts.as_str()),
@@ -192,8 +210,6 @@ impl ChapterStorage {
                     Err(e) => {
                         let msg = format!("remount failed: {e}");
                         warn!("failed to remount tmpfs at {}: {e}", ram_path.display());
-                        self.tmpfs_mount_error = Some(msg.clone());
-                        self.ram_enabled = false;
 
                         Err(anyhow::anyhow!(msg))
                     }
@@ -203,8 +219,6 @@ impl ChapterStorage {
             Err(e) => {
                 let msg = format!("mount failed: {e}");
                 warn!("failed to mount tmpfs at {}: {e}", ram_path.display());
-                self.tmpfs_mount_error = Some(msg.clone());
-                self.ram_enabled = false;
 
                 Err(anyhow::anyhow!(msg))
             }
@@ -719,24 +733,24 @@ impl ChapterStorage {
             .parent()
             .map(std::path::Path::to_path_buf);
 
-        let mut current = self
-            .downloads_folder_path
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-
-        if *current == path {
+        if self.downloads_folder() == path {
             return Ok(());
         }
 
-        *current = path;
-        drop(current);
+        // Prepare the new location before publishing the path. A remount that
+        // fails here must leave the storage exactly as it was, including the RAM
+        // flags, so callers can treat an error as "nothing changed".
+        self.remount_tmpfs_if_moved(previous_parent, &path)?;
+
+        *self
+            .downloads_folder_path
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = path;
 
         // Update the shared counter in place: replacing the Arc would leave
         // running jobs counting into an orphaned one.
         let size = self.calculate_storage_size().bytes() as u64;
         self.cached_storage_size.store(size, Ordering::Relaxed);
-
-        self.remount_tmpfs_if_moved(previous_parent)?;
 
         Ok(())
     }
@@ -747,24 +761,35 @@ impl ChapterStorage {
     /// leaves the existing mount behind. Split out so the non-Linux build does
     /// not have to cfg out half of an expression.
     #[cfg(target_os = "linux")]
-    fn remount_tmpfs_if_moved(&mut self, previous_parent: Option<PathBuf>) -> Result<()> {
-        let current_parent = self
-            .downloads_folder()
-            .parent()
-            .map(std::path::Path::to_path_buf);
+    fn remount_tmpfs_if_moved(
+        &mut self,
+        previous_parent: Option<PathBuf>,
+        requested_path: &Path,
+    ) -> Result<()> {
+        let Some(size_mb) = self.ram_size_mb else {
+            return Ok(());
+        };
 
-        if self.ram_size_mb.is_some() && previous_parent != current_parent {
-            if let Some(size_mb) = self.ram_size_mb {
-                self.enable_ram(size_mb)?;
-            }
+        let requested_parent = requested_path.parent().map(std::path::Path::to_path_buf);
+        if previous_parent == requested_parent {
+            return Ok(());
         }
 
-        Ok(())
+        let new_ram_path = Path::new(requested_path)
+            .parent()
+            .unwrap_or(Path::new(requested_path))
+            .join("tmpfs");
+
+        self.mount_ram_at(&new_ram_path, size_mb)
     }
 
     /// RAM storage is Linux-only, so there is nothing to remount elsewhere.
     #[cfg(not(target_os = "linux"))]
-    fn remount_tmpfs_if_moved(&mut self, _previous_parent: Option<PathBuf>) -> Result<()> {
+    fn remount_tmpfs_if_moved(
+        &mut self,
+        _previous_parent: Option<PathBuf>,
+        _requested_path: &Path,
+    ) -> Result<()> {
         Ok(())
     }
 
@@ -923,7 +948,7 @@ fn tmpfs_sibling(downloads_folder_path: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use size::Size;
-    use std::io::{Seek as _, Write as _};
+    use std::io::Write as _;
     use tempfile::tempdir;
 
     #[test]
@@ -1106,6 +1131,39 @@ mod tests {
             shared.stored_size_bytes(),
             5,
             "a job cloned before the change must still update the shared counter"
+        );
+    }
+
+    /// A remount that cannot complete must not publish the new path: callers
+    /// treat an error here as "nothing changed".
+    #[test]
+    fn a_failed_remount_leaves_the_downloads_path_untouched() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let mut storage = ChapterStorage::new(
+            first.path().to_path_buf(),
+            Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+
+        // Pretend RAM storage is on, and make its mount point impossible to
+        // create by occupying the name with a regular file.
+        storage.ram_size_mb = Some(64);
+        fs::write(second.path().join("tmpfs"), b"not a directory").unwrap();
+
+        let before = storage.downloads_path();
+        let result = storage.set_downloads_folder_path(second.path().join("downloads"));
+
+        assert!(result.is_err(), "the remount must fail here");
+        assert_eq!(
+            storage.downloads_path(),
+            before,
+            "a failed remount must not move the storage path"
+        );
+        assert!(
+            storage.ram_size_mb.is_some(),
+            "a failed remount must not clear the RAM flags"
         );
     }
 }
