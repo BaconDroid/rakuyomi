@@ -1,3 +1,11 @@
+## [1.45.17](https://github.com/BaconDroid/rakuyomi/compare/v1.45.16...v1.45.17) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ci:** validate the checked path, and unmount the abandoned tmpfs on rollback ([#73](https://github.com/BaconDroid/rakuyomi/issues/73)) ([8fb718d](https://github.com/BaconDroid/rakuyomi/commit/8fb718dd210cc17f4cc005dfc7cf65450fbb3e23))
+* **storage:** unmount the old tmpfs before mounting the new one ([#74](https://github.com/BaconDroid/rakuyomi/issues/74)) ([4cc5f93](https://github.com/BaconDroid/rakuyomi/commit/4cc5f9322b27b207b3c9c8219e0822e3b2c9cc3f))
+
 ## [1.45.16](https://github.com/BaconDroid/rakuyomi/compare/v1.45.15...v1.45.16) (2026-12-17)
 
 
