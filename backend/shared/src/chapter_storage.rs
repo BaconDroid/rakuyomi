@@ -1277,6 +1277,10 @@ mod tests {
 
     /// A rollback must not leave a tmpfs mounted for the directory it abandons:
     /// `ram_enabled` is cleared, so no later call would ever unmount it.
+    ///
+    /// Linux only: elsewhere `disable_ram` only clears the flags and never
+    /// touches the directory, so there is nothing to assert.
+    #[cfg(target_os = "linux")]
     #[test]
     fn restore_downloads_path_unmounts_the_abandoned_location() {
         let first = tempdir().unwrap();
