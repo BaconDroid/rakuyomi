@@ -276,9 +276,18 @@ end
 --- Loads the next page of search results.
 --- @private
 function MangaSearchResults:loadNextPage()
+  -- The "Next page" row stays tappable while the request runs, so a second tap
+  -- would append the same page twice.
+  if self.loading_next_page then
+    return
+  end
+  self.loading_next_page = true
+
   Trapper:wrap(function()
     local search_text = self.search_text
     if not search_text or search_text == "" then
+      self.loading_next_page = false
+
       return
     end
 
@@ -296,6 +305,8 @@ function MangaSearchResults:loadNextPage()
         UIManager:show(cancelledMessage)
       end
     )
+
+    self.loading_next_page = false
 
     if cancelled then
       return
