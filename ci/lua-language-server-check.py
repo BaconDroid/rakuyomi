@@ -71,31 +71,54 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
         luarc_ci_path = project_path / '.luarc.ci.json'
 
         project_copy_target = temporary_dir_path / project_path.name
-        luarc_copy_target = temporary_dir_path / project_path.name / '.luarc.json'
+        luarc_copy_target = project_copy_target / '.luarc.json'
 
         shutil.copytree(project_path, project_copy_target, ignore=lambda src, names: ['.luarc.json'] if '.luarc.json' in names else [])
         shutil.copy(luarc_ci_path, luarc_copy_target)
 
-        subprocess.check_call([
+        # `--check_format=json` is what makes the report land in <logpath>/check.json;
+        # without it only the human-readable log is written and the report is lost.
+        result = subprocess.run([
             'lua-language-server',
-            '--check', project_copy_target,
-            '--logpath', str(temporary_dir_path)
+            '--check', str(project_copy_target),
+            '--logpath', str(temporary_dir_path),
+            '--check_format=json',
         ], stdout=subprocess.DEVNULL)
 
-        # No diagnostics found, everything is OK.
+        # LuaLS exits 1 when it finds diagnostics, so that status is a normal
+        # outcome here, not a failure. Anything above it is a real crash.
+        if result.returncode > 1:
+            print(f' lua-language-server failed with exit status {result.returncode}', file=sys.stderr)
+            sys.exit(result.returncode)
+
         if not log_path.exists():
             return {}
 
         with open(log_path) as log:
-            json_file_diagnostics: Dict[str, Dict[Any, Any]] = json.load(log)
-            
-            return {
-                Path(source_path.removeprefix('file://')).relative_to(temporary_dir_path): [Diagnostic.from_json(json_diagnostic) for json_diagnostic in json_diagnostics]
-                for source_path, json_diagnostics in json_file_diagnostics.items()
-                # Sometimes LuaLS generate diagnostics for some internal files,
-                # so we filter out diagnostics that don't belong to our project.
-                if Path(source_path).is_relative_to(temporary_dir)
-            }
+            reported = json.load(log)
+
+        # An empty run is written as a JSON array, not an object, so normalise it
+        # before treating the report as a mapping of file to diagnostics.
+        if not isinstance(reported, dict):
+            return {}
+
+        diagnostics: Dict[Path, List[Diagnostic]] = {}
+        for source_uri, entries in reported.items():
+            # Keys are absolute `file://` URIs. Stripping the scheme has to happen
+            # before the containment check, otherwise every path still starts with
+            # `file:` and looks foreign to the temporary tree.
+            source_path = Path(source_uri.removeprefix('file://'))
+
+            # LuaLS also reports its own internal files, so drop anything outside
+            # the project tree.
+            if not source_path.is_relative_to(temporary_dir_path):
+                continue
+
+            diagnostics[source_path.relative_to(temporary_dir_path)] = [
+                Diagnostic.from_json(entry) for entry in entries
+            ]
+
+        return diagnostics
 
 def create_argument_parser() -> ArgumentParser:
     parser = ArgumentParser()
