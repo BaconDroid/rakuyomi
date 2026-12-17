@@ -387,15 +387,18 @@ async fn add_manga_to_library(
 ) -> Result<Json<()>, AppError> {
     let manga_id = MangaId::from(params);
 
-    let settings = settings.lock().await;
+    // Snapshot the flag instead of holding the guard: this handler needs
+    // chapter_storage below, and holding settings while taking storage is the
+    // half of the cycle the other handlers avoid.
+    let cron_check_enabled = settings.lock().await.enabled_cron_check_mangas_update;
 
     usecases::add_manga_to_library(&database, manga_id).await?;
 
-    if settings.enabled_cron_check_mangas_update {
+    if cron_check_enabled {
         let db = database.clone();
         let cs = chapter_storage.lock().await.clone();
         let sm = source_manager.lock().await.clone();
-        let settings = settings.clone();
+        let settings = settings.lock().await.clone();
 
         tokio::spawn(async move {
             shared::usecases::run_manga_cron(&db, &cs, &sm, &settings).await;
