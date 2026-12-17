@@ -37,8 +37,11 @@ jobs:
       - name: Install Lua and busted
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.1 luarocks
+          sudo apt-get install -y luajit luarocks
           sudo luarocks install busted
 
+      # LuaJIT, not lua5.1: the plugin uses `goto continue`, which is Lua 5.2+
+      # syntax that KOReader's LuaJIT accepts and plain 5.1 rejects with
+      # "'=' expected near 'continue'".
       - name: Run frontend specs
-        run: busted -C frontend/rakuyomi.koplugin .
+        run: busted --lua=luajit -C frontend/rakuyomi.koplugin .
