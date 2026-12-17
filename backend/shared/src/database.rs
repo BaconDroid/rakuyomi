@@ -215,55 +215,69 @@ impl Database {
         sibling: &MangaId,
     ) -> Result<Vec<ChapterId>> {
         let mut marked = Vec::new();
-        // Two parameters per row in the subquery, plus the sibling and source
-        // ids outside it.
+        // Two bound parameters per row inside the subquery, plus the sibling and
+        // source ids outside it.
         let chunk_size = (BIND_LIMIT.saturating_sub(6)) / 2;
 
         for chunk in source_chapter_ids.chunks(chunk_size.max(1)) {
-            let mut builder = QueryBuilder::new(
-                "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
-                 SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
-                 FROM chapter_informations AS ci \
-                 WHERE ci.source_id = ",
-            );
-            builder
-                .push_bind(sibling.source_id().value())
-                .push(" AND ci.manga_id = ")
-                .push_bind(sibling.value())
-                .push(" AND ci.chapter_number IS NOT NULL AND ci.chapter_number IN (")
-                .push("SELECT src.chapter_number FROM chapter_informations AS src WHERE src.source_id = ")
-                .push_bind(source.source_id().value())
-                .push(" AND src.manga_id = ")
-                .push_bind(source.value())
-                .push(" AND src.chapter_number IS NOT NULL AND src.chapter_id IN ")
-                .push_tuples(chunk, |mut b, id| {
-                    b.push_bind(id.value());
-                })
-                .push(") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE ")
-                .push("cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id ")
-                .push("AND cs.chapter_id = ci.chapter_id AND cs.read = 1)")
-                .push(
-                    " ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1 \
-                     RETURNING chapter_id",
-                );
+            let rows = self.mark_one_chunk_read(source, chunk, sibling).await?;
 
-            let rows: Vec<(String,)> = builder
-                .build_query_as()
-                .fetch_all(&*self.pool.read().await)
-                .await?;
-
-            let sibling_source = sibling.source_id().value().clone();
-            let sibling_id = sibling.value().clone();
-            for (chapter_id,) in rows {
-                marked.push(ChapterId::from_strings(
-                    sibling_source.clone(),
-                    sibling_id.clone(),
+            marked.extend(rows.into_iter().map(|(chapter_id,)| {
+                ChapterId::from_strings(
+                    sibling.source_id().value().clone(),
+                    sibling.value().clone(),
                     chapter_id,
-                ));
-            }
+                )
+            }));
         }
 
         Ok(marked)
+    }
+
+    /// The write half of [`Self::mark_chapters_read_matching_numbers`], for one
+    /// parameter chunk. Eligibility is decided by this statement, not read
+    /// beforehand: the origin's current numbers, the sibling's current chapters
+    /// and their current read state are all read inside the statement that
+    /// writes, so a source refresh cannot land between a check and the write.
+    async fn mark_one_chunk_read(
+        &self,
+        source: &MangaId,
+        source_chapter_ids: &[ChapterId],
+        sibling: &MangaId,
+    ) -> Result<Vec<(String,)>> {
+        let mut builder = QueryBuilder::new(
+            "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
+             SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
+             FROM chapter_informations AS ci \
+             WHERE ci.source_id = ",
+        );
+        builder
+            .push_bind(sibling.source_id().value())
+            .push(" AND ci.manga_id = ")
+            .push_bind(sibling.value())
+            .push(" AND ci.chapter_number IS NOT NULL AND ci.chapter_number IN (")
+            .push(
+                "SELECT src.chapter_number FROM chapter_informations AS src WHERE src.source_id = ",
+            )
+            .push_bind(source.source_id().value())
+            .push(" AND src.manga_id = ")
+            .push_bind(source.value())
+            .push(" AND src.chapter_number IS NOT NULL AND src.chapter_id IN ")
+            .push_tuples(source_chapter_ids, |mut b, id| {
+                b.push_bind(id.value());
+            })
+            .push(") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE ")
+            .push("cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id ")
+            .push("AND cs.chapter_id = ci.chapter_id AND cs.read = 1)")
+            .push(
+                " ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1 \
+                 RETURNING chapter_id",
+            );
+
+        Ok(builder
+            .build_query_as()
+            .fetch_all(&*self.pool.read().await)
+            .await?)
     }
 
     pub async fn get_manga_library_and_status(&self) -> Result<Vec<(MangaId, PublishingStatus)>> {
