@@ -696,6 +696,13 @@ impl ChapterStorage {
     /// dropped for the session rather than leaving the storage on an unsaved
     /// directory, which would strand every chapter written until restart.
     pub fn restore_downloads_path(&mut self, path: PathBuf) {
+        // Unmount anything that was mounted for the directory being abandoned.
+        // `disable_ram` resolves the mount point from the current path, so this
+        // has to run before the path is republished; otherwise the mount stays
+        // in the namespace with nothing referencing it, and `ram_enabled` false
+        // means no later call will clean it up.
+        self.disable_ram();
+
         *self
             .downloads_folder_path
             .write()
@@ -1265,6 +1272,42 @@ mod tests {
         assert!(
             !storage.is_ram_enabled(),
             "restoring without a remount must drop RAM rather than lie about it"
+        );
+    }
+
+    /// A rollback must not leave a tmpfs mounted for the directory it abandons:
+    /// `ram_enabled` is cleared, so no later call would ever unmount it.
+    #[test]
+    fn restore_downloads_path_unmounts_the_abandoned_location() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        let mut storage = ChapterStorage::new(
+            first.path().join("downloads"),
+            Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+
+        // Simulate "the path was published to `second` and a tmpfs was mounted
+        // there": a real mount needs CAP_SYS_ADMIN, which the test host may lack,
+        // so put the runtime in that state directly and create the mount point.
+        storage.restore_downloads_path(second.path().join("downloads"));
+        let abandoned_mount = second.path().join("tmpfs");
+        fs::create_dir_all(&abandoned_mount).unwrap();
+        storage.ram_enabled = true;
+        storage.ram_size_mb = Some(64);
+
+        storage.restore_downloads_path(first.path().join("downloads"));
+
+        assert_eq!(storage.downloads_path(), first.path().join("downloads"));
+        assert!(
+            !storage.is_ram_enabled(),
+            "RAM must be off after a bare restore"
+        );
+        assert!(
+            !abandoned_mount.exists(),
+            "the abandoned mount point must not be left behind, got {}",
+            abandoned_mount.display()
         );
     }
 }
