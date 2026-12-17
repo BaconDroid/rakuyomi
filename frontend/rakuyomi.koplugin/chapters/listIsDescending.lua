@@ -8,12 +8,18 @@
 --- list, `false` when they increase, `nil` when nothing in the list can tell.
 --- @private
 local function listIsDescending(chapters)
-  for i = 2, #chapters do
-    local previous = chapters[i - 1].chapter_num
-    local current = chapters[i].chapter_num
+  -- Track the last numbered entry rather than the immediate predecessor, so a
+  -- gap such as [1, ?, 2] still answers instead of giving up on the first pair.
+  local previous = nil
 
-    if previous ~= nil and current ~= nil and previous ~= current then
-      return previous > current
+  for _, chapter in ipairs(chapters) do
+    local current = chapter.chapter_num
+    if current ~= nil then
+      if previous ~= nil and current ~= previous then
+        return current < previous
+      end
+
+      previous = current
     end
   end
 
