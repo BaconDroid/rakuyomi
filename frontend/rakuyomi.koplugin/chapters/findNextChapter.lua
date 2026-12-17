@@ -3,8 +3,6 @@
 --- @param haystack Chapter[] The chapter listing.
 --- @param needle Chapter The chapter being looked for.
 --- @return number|nil The index of the chapter on the listing, or nil, if it could not be found.
-local listIsDescending = require('chapters/listIsDescending')
-
 --- @private
 local function findChapterIndex(haystack, needle)
   local function isSameChapter(a, b)
