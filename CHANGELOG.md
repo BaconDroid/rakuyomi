@@ -1,3 +1,10 @@
+## [1.45.14](https://github.com/BaconDroid/rakuyomi/compare/v1.45.13...v1.45.14) (2026-12-17)
+
+
+### Bug Fixes
+
+* **storage:** give the non-Linux build a remount arm instead of cfg-ing half an expression ([#64](https://github.com/BaconDroid/rakuyomi/issues/64)) ([9883863](https://github.com/BaconDroid/rakuyomi/commit/9883863a8a0d0fcdb526d61463855e22dd0e0f9d))
+
 ## [1.45.13](https://github.com/BaconDroid/rakuyomi/compare/v1.45.12...v1.45.13) (2026-12-17)
 
 
