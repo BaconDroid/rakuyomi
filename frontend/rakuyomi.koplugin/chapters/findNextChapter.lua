@@ -1,3 +1,5 @@
+local listIsDescending = require('chapters/listIsDescending')
+
 --- Finds the index of the given chapter on the chapter listing.
 ---
 --- @param haystack Chapter[] The chapter listing.
@@ -73,6 +75,12 @@ local function findNextChapter(chapters, current_chapter, is_desc)
   -- sits right after it.
   local index = findChapterIndex(chapters, current_chapter)
   assert(index ~= nil)
+
+  -- The positional fallback depends on which way *this list* runs, which the
+  -- backend decides; a caller that does not know should not have to guess.
+  if is_desc == nil then
+    is_desc = listIsDescending(chapters)
+  end
 
   if is_desc == false then
     if index < #chapters then
