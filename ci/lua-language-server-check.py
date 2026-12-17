@@ -86,6 +86,9 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
 
         # `--check_format=json` is what makes the report land in <logpath>/check.json;
         # without it only the human-readable log is written and the report is lost.
+        # nosec B603 - the executable is the binary resolved above and every
+        # argument is a path this function created; nothing comes from the caller
+        # beyond the project directory, which is validated by containment below.
         result = subprocess.run([
             lua_language_server,
             '--check', str(project_copy_target),
