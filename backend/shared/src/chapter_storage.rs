@@ -736,32 +736,36 @@ impl ChapterStorage {
         let size = self.calculate_storage_size().bytes() as u64;
         self.cached_storage_size.store(size, Ordering::Relaxed);
 
-        // tmpfs is mounted beside the downloads folder, so a change of parent
-        // leaves the existing mount behind. Remount it at the new location.
-        #[cfg(target_os = "linux")]
-        let new_parent = self
+        self.remount_tmpfs_if_moved(previous_parent)?;
+
+        Ok(())
+    }
+
+    /// Remounts RAM storage when the downloads folder moved to a new parent.
+    ///
+    /// tmpfs is mounted beside the downloads folder, so a change of parent
+    /// leaves the existing mount behind. Split out so the non-Linux build does
+    /// not have to cfg out half of an expression.
+    #[cfg(target_os = "linux")]
+    fn remount_tmpfs_if_moved(&mut self, previous_parent: Option<PathBuf>) -> Result<()> {
+        let current_parent = self
             .downloads_folder()
             .parent()
             .map(std::path::Path::to_path_buf);
 
-        if self.ram_size_mb.is_some() && previous_parent != new_parent {
-            self.remount_tmpfs_after_path_change()?;
+        if self.ram_size_mb.is_some() && previous_parent != current_parent {
+            if let Some(size_mb) = self.ram_size_mb {
+                self.enable_ram(size_mb)?;
+            }
         }
 
         Ok(())
     }
 
-    /// Remounts RAM storage beside the new downloads folder.
-    ///
-    /// The old mount point stays mounted until the process exits; only the new
-    /// location is mounted here, which is what RAM-backed writes use.
-    #[cfg(target_os = "linux")]
-    fn remount_tmpfs_after_path_change(&mut self) -> Result<()> {
-        let Some(size_mb) = self.ram_size_mb else {
-            return Ok(());
-        };
-
-        self.enable_ram(size_mb)
+    /// RAM storage is Linux-only, so there is nothing to remount elsewhere.
+    #[cfg(not(target_os = "linux"))]
+    fn remount_tmpfs_if_moved(&mut self, _previous_parent: Option<PathBuf>) -> Result<()> {
+        Ok(())
     }
 
     // cache this function
