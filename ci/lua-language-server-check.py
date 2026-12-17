@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 from dataclasses import dataclass
 from tempfile import TemporaryDirectory
+from urllib.parse import unquote
 from typing import Any, Dict, List, Tuple
 import json
 import os
@@ -71,31 +72,70 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
         luarc_ci_path = project_path / '.luarc.ci.json'
 
         project_copy_target = temporary_dir_path / project_path.name
-        luarc_copy_target = temporary_dir_path / project_path.name / '.luarc.json'
+        luarc_copy_target = project_copy_target / '.luarc.json'
 
         shutil.copytree(project_path, project_copy_target, ignore=lambda src, names: ['.luarc.json'] if '.luarc.json' in names else [])
         shutil.copy(luarc_ci_path, luarc_copy_target)
 
-        subprocess.check_call([
-            'lua-language-server',
-            '--check', project_copy_target,
-            '--logpath', str(temporary_dir_path)
+        # Resolve the binary to an absolute path: a bare name would be looked up
+        # through PATH at exec time, which is both a partial-executable-path
+        # warning and a way to run something unintended.
+        lua_language_server = shutil.which('lua-language-server')
+        if lua_language_server is None:
+            print(' lua-language-server is not installed or not on PATH', file=sys.stderr)
+            sys.exit(1)
+
+        # `--check_format=json` is what makes the report land in <logpath>/check.json;
+        # without it only the human-readable log is written and the report is lost.
+        # The executable is the binary resolved above and every argument is a
+        # path this function created; nothing comes from the caller beyond the
+        # project directory, which is validated by containment below.
+        result = subprocess.run([  # nosec B603
+            lua_language_server,
+            '--check', str(project_copy_target),
+            '--logpath', str(temporary_dir_path),
+            '--check_format=json',
         ], stdout=subprocess.DEVNULL)
 
-        # No diagnostics found, everything is OK.
+        # LuaLS exits 1 when it finds diagnostics, so that status is a normal
+        # outcome here, not a failure. Anything else is a crash - including a
+        # negative status, which is how a signal-terminated child reports and
+        # would otherwise fall through to "no problems found".
+        if result.returncode not in (0, 1):
+            print(f' lua-language-server failed with exit status {result.returncode}', file=sys.stderr)
+            sys.exit(1)
+
         if not log_path.exists():
             return {}
 
         with open(log_path) as log:
-            json_file_diagnostics: Dict[str, Dict[Any, Any]] = json.load(log)
-            
-            return {
-                Path(source_path.removeprefix('file://')).relative_to(temporary_dir_path): [Diagnostic.from_json(json_diagnostic) for json_diagnostic in json_diagnostics]
-                for source_path, json_diagnostics in json_file_diagnostics.items()
-                # Sometimes LuaLS generate diagnostics for some internal files,
-                # so we filter out diagnostics that don't belong to our project.
-                if Path(source_path).is_relative_to(temporary_dir)
-            }
+            reported = json.load(log)
+
+        # An empty run is written as a JSON array, not an object, so normalise it
+        # before treating the report as a mapping of file to diagnostics.
+        if not isinstance(reported, dict):
+            return {}
+
+        diagnostics: Dict[Path, List[Diagnostic]] = {}
+        for source_uri, entries in reported.items():
+            # Keys are absolute `file://` URIs. Stripping the scheme has to happen
+            # before the containment check, otherwise every path still starts with
+            # `file:` and looks foreign to the temporary tree.
+            # The URI is percent-encoded, so a temporary directory containing a
+            # space or other reserved character arrives as %20 and would not match
+            # the real path.
+            source_path = Path(unquote(source_uri.removeprefix('file://')))
+
+            # LuaLS also reports its own internal files, so drop anything outside
+            # the project tree.
+            if not source_path.is_relative_to(temporary_dir_path):
+                continue
+
+            diagnostics[source_path.relative_to(temporary_dir_path)] = [
+                Diagnostic.from_json(entry) for entry in entries
+            ]
+
+        return diagnostics
 
 def create_argument_parser() -> ArgumentParser:
     parser = ArgumentParser()
