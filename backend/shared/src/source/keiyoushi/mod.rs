@@ -541,17 +541,21 @@ fn handle_request(
         }
     };
     result.map_err(|e| {
-        // `describe_error` returns the raw JVM form, which is what the reader's error
-        // panel shows. A resolution failure has two causes, so do not name one.
         let described = engine.ext.describe_error(&e);
-        let hint = if matches!(e, dexvm::vm::error::JvmError::Resolution(_)) {
-            " - the extension called something the bundled JVM interpreter could not resolve; \
-             the source is unusable until that is supported or the extension is replaced"
-        } else {
-            ""
-        };
 
-        format!("keiyoushi extension call failed: {described}{hint}")
+        // A resolution failure is the common case worth explaining, and its raw
+        // form is the interpreter's internal wording: readable to nobody. Keep it
+        // for the log, where a bug report can find it, and lead with the meaning.
+        if matches!(e, dexvm::vm::error::JvmError::Resolution(_)) {
+            log::debug!("keiyoushi resolution failure: {described}");
+
+            return "keiyoushi extension call failed: the extension called something the bundled \
+                    JVM interpreter could not resolve. Not every extension can run here; try an \
+                    Aidoku, LNReader or MangaYomi source for the same site"
+                .to_string();
+        }
+
+        format!("keiyoushi extension call failed: {described}")
     })
 }
 
