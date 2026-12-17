@@ -24,5 +24,17 @@ pub async fn mark_chapter_as_read(
         let _ = revoke_manga_chapter(chapter_storage, id, false).await;
     }
 
+    if marking_as_read {
+        if let Err(err) = super::mirror_read_state::mirror_read_state_to_same_title(
+            db,
+            id.manga_id(),
+            std::slice::from_ref(id),
+        )
+        .await
+        {
+            log::warn!("could not mirror read state to the same title: {err:#}");
+        }
+    }
+
     Ok(())
 }

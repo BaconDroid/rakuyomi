@@ -164,6 +164,134 @@ impl Database {
         Ok(rows.into_iter().map(|row| row.manga_id()).collect())
     }
 
+    /// Other library entries whose title is exactly equal to `manga_id`'s.
+    ///
+    /// Exact equality, deliberately: no case folding, no punctuation stripping.
+    /// A near-match that silently marks the wrong work read is worse than a miss.
+    pub async fn get_library_siblings_by_title(&self, manga_id: &MangaId) -> Result<Vec<MangaId>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            r#"
+            SELECT sibling.source_id, sibling.manga_id
+            FROM manga_library AS sibling
+            JOIN manga_informations AS sibling_info
+                ON sibling_info.source_id = sibling.source_id
+                AND sibling_info.manga_id = sibling.manga_id
+            JOIN manga_informations AS self_info
+                ON self_info.source_id = ?1
+                AND self_info.manga_id = ?2
+            WHERE sibling_info.title IS NOT NULL
+                AND self_info.title IS NOT NULL
+                AND sibling_info.title = self_info.title
+                AND NOT (sibling.source_id = ?1 AND sibling.manga_id = ?2)
+            "#,
+        )
+        .bind(manga_id.source_id().value())
+        .bind(manga_id.value())
+        .fetch_all(&*self.pool.read().await)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|(source_id, manga_id)| MangaId::from_strings(source_id, manga_id))
+            .collect())
+    }
+
+    /// The stored chapter numbers of `ids`, restricted to `manga_id`.
+    pub async fn chapter_numbers_for_ids(
+        &self,
+        manga_id: &MangaId,
+        ids: &[ChapterId],
+    ) -> Result<Vec<f64>> {
+        let mut numbers: Vec<f64> = Vec::new();
+
+        for id in ids {
+            let row: Option<(Option<f64>,)> = sqlx::query_as(
+                r#"
+                SELECT chapter_number
+                FROM chapter_informations
+                WHERE source_id = ?1 AND manga_id = ?2 AND chapter_id = ?3
+                "#,
+            )
+            .bind(manga_id.source_id().value())
+            .bind(manga_id.value())
+            .bind(id.value())
+            .fetch_optional(&*self.pool.read().await)
+            .await?;
+
+            if let Some((Some(number),)) = row {
+                if !numbers.contains(&number) {
+                    numbers.push(number);
+                }
+            }
+        }
+
+        Ok(numbers)
+    }
+
+    /// Chapter ids of `manga_id` whose chapter number equals one of `numbers`
+    /// and which are not already read.
+    ///
+    /// The read filter lives here so a mirror pass only touches what it changes:
+    /// writing `read = true` over an already-read chapter would also move its
+    /// `last_read` handling and rewrite rows for nothing.
+    pub async fn unread_chapter_ids_by_number(
+        &self,
+        manga_id: &MangaId,
+        numbers: &[f64],
+    ) -> Result<Vec<ChapterId>> {
+        let candidates = self.chapter_ids_by_number(manga_id, numbers).await?;
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let states = self.find_chapter_states_for_manga(manga_id).await?;
+
+        Ok(candidates
+            .into_iter()
+            .filter(|id| {
+                !states
+                    .get(id.value().as_str())
+                    .is_some_and(|state| state.read)
+            })
+            .collect())
+    }
+
+    /// Chapter ids of `manga_id` whose chapter number equals one of `numbers`.
+    pub async fn chapter_ids_by_number(
+        &self,
+        manga_id: &MangaId,
+        numbers: &[f64],
+    ) -> Result<Vec<ChapterId>> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut found = Vec::new();
+        for number in numbers {
+            let rows: Vec<(String, String, String)> = sqlx::query_as(
+                r#"
+                SELECT source_id, manga_id, chapter_id
+                FROM chapter_informations
+                WHERE source_id = ?1 AND manga_id = ?2 AND chapter_number = ?3
+                "#,
+            )
+            .bind(manga_id.source_id().value())
+            .bind(manga_id.value())
+            .bind(number)
+            .fetch_all(&*self.pool.read().await)
+            .await?;
+
+            found.extend(rows);
+        }
+
+        Ok(found
+            .into_iter()
+            .map(|(source_id, manga_id, chapter_id)| {
+                ChapterId::from_strings(source_id, manga_id, chapter_id)
+            })
+            .collect())
+    }
+
     pub async fn get_manga_library_and_status(&self) -> Result<Vec<(MangaId, PublishingStatus)>> {
         let rows = sqlx::query!(
             r#"

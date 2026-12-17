@@ -32,6 +32,7 @@ pub mod list_installed_sources;
 pub mod list_tracking_bindings;
 pub mod mark_chapter_as_read;
 pub mod mark_chapters_as_read;
+pub mod mirror_read_state;
 pub mod oauth_bridge;
 pub mod refresh_manga_chapters;
 pub mod refresh_manga_details;

@@ -36,6 +36,18 @@ pub async fn mark_chapters_as_read(
         }
     }
 
+    // Mirror to library entries with the same title. Best effort: a failure here
+    // must not fail the write the caller asked for, since the local chapter is
+    // already marked.
+    if state {
+        if let Err(err) =
+            super::mirror_read_state::mirror_read_state_to_same_title(db, manga_id, &selected_ids)
+                .await
+        {
+            log::warn!("could not mirror read state to the same title: {err:#}");
+        }
+    }
+
     Ok(unread_count)
 }
 
