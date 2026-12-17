@@ -40,7 +40,11 @@ class Diagnostic:
             range=(range_start, range_end),
         )
 
-def main(project_path: Path) -> None: 
+def main(project_path: Path) -> None:
+    if not project_path.is_dir():
+        print(f' {project_path} is not a directory', file=sys.stderr)
+        sys.exit(1)
+
     file_diagnostics = collect_diagnostics(project_path)
 
     if len(file_diagnostics) > 0:
@@ -87,9 +91,8 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
 
         # `--check_format=json` is what makes the report land in <logpath>/check.json;
         # without it only the human-readable log is written and the report is lost.
-        # The executable is the binary resolved above and every argument is a
-        # path this function created; nothing comes from the caller beyond the
-        # project directory, which is validated by containment below.
+        # The executable is the one resolved above and each argument is a path
+        # built here; the caller's own `project_path` only reached `copytree`.
         result = subprocess.run([  # nosec B603
             lua_language_server,
             '--check', str(project_copy_target),
@@ -128,7 +131,9 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
 
             # LuaLS also reports its own internal files, so drop anything outside
             # the project tree.
-            if not source_path.is_relative_to(temporary_dir_path):
+            # Compare resolved paths: `..` is not normalised by `is_relative_to`,
+            # so a lexical check would accept `/tmp/x/../etc/passwd`.
+            if not source_path.resolve().is_relative_to(temporary_dir_path.resolve()):
                 continue
 
             diagnostics[source_path.relative_to(temporary_dir_path)] = [
