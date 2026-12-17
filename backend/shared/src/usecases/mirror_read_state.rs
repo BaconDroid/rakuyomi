@@ -40,7 +40,7 @@ pub async fn mirror_read_state_to_same_title(
             continue;
         }
 
-        db.set_chapters_read_state(sibling, &sibling_chapters, true)
+        db.set_chapters_read_state_without_status_sync(sibling, &sibling_chapters, true)
             .await?;
         marked.extend(sibling_chapters);
     }
@@ -285,6 +285,29 @@ mod tests {
         assert!(
             !is_read(&db, &buddy, "ch-5").await,
             "a search result the user never followed must not be touched"
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_move_the_siblings_reading_status() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        assert_eq!(
+            db.find_manga_status_id(&buddy).await.unwrap(),
+            Some(1),
+            "a fresh library entry starts unread"
+        );
+
+        mirror_read_state_to_same_title(&db, &chikari, &[chapter_of(&chikari, 1.0)])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            db.find_manga_status_id(&buddy).await.unwrap(),
+            Some(1),
+            "mirroring a chapter must not move the other entry's reading status"
         );
     }
 }

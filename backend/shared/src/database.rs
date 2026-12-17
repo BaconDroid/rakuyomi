@@ -204,21 +204,28 @@ impl Database {
     ) -> Result<Vec<f64>> {
         let mut numbers: Vec<f64> = Vec::new();
 
-        for id in ids {
-            let row: Option<(Option<f64>,)> = sqlx::query_as(
-                r#"
-                SELECT chapter_number
-                FROM chapter_informations
-                WHERE source_id = ?1 AND manga_id = ?2 AND chapter_id = ?3
-                "#,
-            )
-            .bind(manga_id.source_id().value())
-            .bind(manga_id.value())
-            .bind(id.value())
-            .fetch_optional(&*self.pool.read().await)
-            .await?;
+        // One query per chunk, not one per chapter: mirroring a whole series
+        // would otherwise issue hundreds of round trips for a single mark.
+        for chunk in ids.chunks(BIND_LIMIT.saturating_sub(2)) {
+            let mut builder = QueryBuilder::new(
+                "SELECT DISTINCT chapter_number FROM chapter_informations WHERE ",
+            );
+            builder
+                .push("source_id = ")
+                .push_bind(manga_id.source_id().value())
+                .push(" AND manga_id = ")
+                .push_bind(manga_id.value())
+                .push(" AND chapter_number IS NOT NULL AND chapter_id IN ")
+                .push_tuples(chunk, |mut b, id| {
+                    b.push_bind(id.value());
+                });
 
-            if let Some((Some(number),)) = row {
+            let rows: Vec<(f64,)> = builder
+                .build_query_as()
+                .fetch_all(&*self.pool.read().await)
+                .await?;
+
+            for (number,) in rows {
                 if !numbers.contains(&number) {
                     numbers.push(number);
                 }
@@ -226,6 +233,58 @@ impl Database {
         }
 
         Ok(numbers)
+    }
+
+    /// Chapter ids of `manga_id` whose chapter number equals one of `numbers`.
+    pub async fn chapter_ids_by_number(
+        &self,
+        manga_id: &MangaId,
+        numbers: &[f64],
+    ) -> Result<Vec<ChapterId>> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let source_id = manga_id.source_id().value().clone();
+        let manga_id_value = manga_id.value().clone();
+        let mut found = Vec::new();
+
+        for chunk in numbers.chunks(BIND_LIMIT.saturating_sub(2)) {
+            let mut builder = QueryBuilder::new(
+                "SELECT chapter_number, chapter_id FROM chapter_informations WHERE ",
+            );
+            builder
+                .push("source_id = ")
+                .push_bind(&source_id)
+                .push(" AND manga_id = ")
+                .push_bind(&manga_id_value)
+                .push(" AND chapter_number IN ")
+                .push_tuples(chunk, |mut b, number| {
+                    b.push_bind(*number);
+                });
+
+            let rows: Vec<(Option<f64>, String)> = builder
+                .build_query_as()
+                .fetch_all(&*self.pool.read().await)
+                .await?;
+
+            for (number, chapter_id) in rows {
+                // A `NULL` number never equals a requested one, so it cannot
+                // have been matched by the `IN`; skip it rather than guess.
+                let Some(number) = number else { continue };
+                if !numbers.contains(&number) {
+                    continue;
+                }
+
+                found.push(ChapterId::from_strings(
+                    source_id.clone(),
+                    manga_id_value.clone(),
+                    chapter_id,
+                ));
+            }
+        }
+
+        Ok(found)
     }
 
     /// Chapter ids of `manga_id` whose chapter number equals one of `numbers`
@@ -252,42 +311,6 @@ impl Database {
                 !states
                     .get(id.value().as_str())
                     .is_some_and(|state| state.read)
-            })
-            .collect())
-    }
-
-    /// Chapter ids of `manga_id` whose chapter number equals one of `numbers`.
-    pub async fn chapter_ids_by_number(
-        &self,
-        manga_id: &MangaId,
-        numbers: &[f64],
-    ) -> Result<Vec<ChapterId>> {
-        if numbers.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut found = Vec::new();
-        for number in numbers {
-            let rows: Vec<(String, String, String)> = sqlx::query_as(
-                r#"
-                SELECT source_id, manga_id, chapter_id
-                FROM chapter_informations
-                WHERE source_id = ?1 AND manga_id = ?2 AND chapter_number = ?3
-                "#,
-            )
-            .bind(manga_id.source_id().value())
-            .bind(manga_id.value())
-            .bind(number)
-            .fetch_all(&*self.pool.read().await)
-            .await?;
-
-            found.extend(rows);
-        }
-
-        Ok(found
-            .into_iter()
-            .map(|(source_id, manga_id, chapter_id)| {
-                ChapterId::from_strings(source_id, manga_id, chapter_id)
             })
             .collect())
     }
@@ -1705,7 +1728,39 @@ impl Database {
         Ok(())
     }
 
+    /// Marks chapters as read or unread, then recomputes the manga's reading
+    /// status from its progress.
     pub async fn set_chapters_read_state(
+        &self,
+        manga_id: &MangaId,
+        ids: &[ChapterId],
+        read: bool,
+    ) -> anyhow::Result<Option<usize>> {
+        let unread = self.write_chapters_read_state(manga_id, ids, read).await?;
+
+        if !ids.is_empty() {
+            self.sync_reading_status_with_progress(manga_id.source_id().value(), manga_id.value())
+                .await?;
+        }
+
+        Ok(unread)
+    }
+
+    /// Marks chapters as read or unread without recomputing the reading status.
+    ///
+    /// Mirroring a chapter onto another library entry must not move that
+    /// entry's status: the user marked a chapter on the entry they were
+    /// reading, and the status of a different entry is not implied by that.
+    pub async fn set_chapters_read_state_without_status_sync(
+        &self,
+        manga_id: &MangaId,
+        ids: &[ChapterId],
+        read: bool,
+    ) -> anyhow::Result<Option<usize>> {
+        self.write_chapters_read_state(manga_id, ids, read).await
+    }
+
+    async fn write_chapters_read_state(
         &self,
         manga_id: &MangaId,
         ids: &[ChapterId],
@@ -1754,11 +1809,6 @@ impl Database {
         }
 
         query.execute(&*self.pool.read().await).await?;
-
-        let source_id = manga_id.source_id().value();
-        let id = manga_id.value();
-        self.sync_reading_status_with_progress(source_id, id)
-            .await?;
 
         self.count_unread_chapters(manga_id).await
     }
@@ -2063,6 +2113,23 @@ impl Database {
         .await?;
 
         Ok(())
+    }
+
+    /// The stored reading status id, `None` when the manga has no row.
+    pub async fn find_manga_status_id(&self, manga_id: &MangaId) -> Result<Option<i64>> {
+        let row: Option<(i64,)> = sqlx::query_as(
+            r#"
+            SELECT status_id
+            FROM manga_reading_status
+            WHERE source_id = ?1 AND manga_id = ?2
+            "#,
+        )
+        .bind(manga_id.source_id().value())
+        .bind(manga_id.value())
+        .fetch_optional(&*self.pool.read().await)
+        .await?;
+
+        Ok(row.map(|(status_id,)| status_id))
     }
 
     /// Recomputes a manga's reading status from its read progress, moving

@@ -345,6 +345,15 @@ async fn apply_remote_progress(
     }
 
     db.set_chapters_read_state(manga_id, &ids, true).await?;
+
+    // Progress imported from a tracking service is the user marking chapters
+    // read, so it crosses entries the same way a manual mark does.
+    if let Err(err) =
+        super::mirror_read_state::mirror_read_state_to_same_title(db, manga_id, &ids).await
+    {
+        log::warn!("could not mirror tracking progress to the same title: {err:#}");
+    }
+
     Ok(())
 }
 
@@ -598,6 +607,109 @@ mod tests {
         assert_eq!(
             derive_link_push_status(Some(10), Some(TrackingStatus::Completed), None),
             Some(TrackingStatus::Completed),
+        );
+    }
+
+    async fn seed_library_entry(
+        db: &Database,
+        source: &str,
+        manga: &str,
+        title: &str,
+        numbers: &[f32],
+    ) -> MangaId {
+        let manga_id = MangaId::from_strings(source.to_owned(), manga.to_owned());
+
+        db.upsert_cached_manga_information(&[crate::model::MangaInformation {
+            id: manga_id.clone(),
+            title: Some(title.to_owned()),
+            author: None,
+            artist: None,
+            cover_url: None,
+            viewer: Default::default(),
+        }])
+        .await
+        .unwrap();
+
+        let chapters: Vec<_> = numbers
+            .iter()
+            .map(|number| ChapterInformation {
+                id: ChapterId::new(manga_id.clone(), format!("ch-{number}")),
+                title: Some(format!("Chapter {number}")),
+                scanlator: None,
+                chapter_number: Some(*number),
+                volume_number: None,
+                last_updated: None,
+                thumbnail: None,
+                lang: None,
+                url: None,
+                locked: None,
+            })
+            .collect();
+
+        db.upsert_cached_chapter_informations(&manga_id, &chapters)
+            .await
+            .unwrap();
+        db.add_manga_to_library(manga_id.clone()).await.unwrap();
+
+        manga_id
+    }
+
+    fn chapter_for(manga_id: &MangaId, number: f32) -> Chapter {
+        Chapter {
+            information: ChapterInformation {
+                id: ChapterId::new(manga_id.clone(), format!("ch-{number}")),
+                title: Some(format!("Chapter {number}")),
+                scanlator: None,
+                chapter_number: Some(number),
+                volume_number: None,
+                last_updated: None,
+                thumbnail: None,
+                lang: None,
+                url: None,
+                locked: None,
+            },
+            state: ChapterState::default(),
+            downloaded: false,
+            on_tmpfs: false,
+        }
+    }
+
+    async fn is_read(db: &Database, manga_id: &MangaId, chapter: &str) -> bool {
+        let id = ChapterId::new(manga_id.clone(), chapter.to_owned());
+        let state = db.find_chapter_state(&id).await.unwrap();
+
+        matches!(state, Some(state) if state.read)
+    }
+
+    #[tokio::test]
+    async fn mirrors_imported_tracking_progress_to_a_same_title_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.db")).await.unwrap();
+
+        let chikari = seed_library_entry(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed_library_entry(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        let chapters = [chapter_for(&chikari, 1.0), chapter_for(&chikari, 2.0)];
+        let remote = TrackingProgressSnapshot {
+            status: None,
+            chapter_progress: Some(1),
+            volume_progress: None,
+            updated_at: None,
+            started_at: None,
+            completed_at: None,
+        };
+
+        apply_remote_progress(&db, &chikari, &chapters, &remote)
+            .await
+            .unwrap();
+
+        assert!(
+            is_read(&db, &buddy, "ch-1").await,
+            "progress imported from a tracker marks the same chapter on a same-title entry"
+        );
+        assert!(
+            !is_read(&db, &buddy, "ch-2").await,
+            "chapters past the imported progress must stay unread"
         );
     }
 }
