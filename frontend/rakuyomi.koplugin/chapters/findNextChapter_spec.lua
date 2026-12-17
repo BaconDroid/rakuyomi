@@ -108,6 +108,27 @@ describe('findNextChapter', function()
     assert.equal(expected_next_chapter, next_chapter)
   end)
 
+  it('reads the direction from an ascending list when the caller passes none', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1 }),
+      makeChapter({ volume_num = 1, chapter_num = 2 }),
+      makeChapter({ volume_num = 1, chapter_num = 3 }),
+    }
+
+    -- Only an unnumbered chapter exercises the positional fallback, so put one
+    -- in and nothing else the number/date logic can use.
+    local unnumbered = makeChapter({ volume_num = 1, title = '?' })
+    unnumbered.chapter_num = nil
+    table.insert(chapters, 2, unnumbered)
+
+    -- The list climbs 1, ?, 2, 3: ascending, so the chapter after the
+    -- unnumbered entry is the one at the following index.
+    local next_chapter = findNextChapter(chapters, chapters[2])
+
+    assert.equal(chapters[3], next_chapter)
+  end)
+
   it('should pick the closest chapter published after the current one when numbers are unknown', function()
     --- @type Chapter[]
     local chapters = {

@@ -1,3 +1,5 @@
+local listIsDescending = require('chapters/listIsDescending')
+
 --- Finds the previous chapter (earlier in story) from the given chapter.
 --- This mirrors findNextChapter but in the opposite direction.
 ---
@@ -61,6 +63,10 @@ local function findPreviousChapter(chapters, current_chapter, is_desc)
   end
 
   if index ~= nil then
+    if is_desc == nil then
+      is_desc = listIsDescending(chapters)
+    end
+
     if is_desc == false then
       if index > 1 then
         return chapters[index - 1]
