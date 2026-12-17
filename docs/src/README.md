@@ -6,7 +6,7 @@
 >
 > This is a maintained fork of rakuyomi, the continuation of [@hanatsumi](https://github.com/hanatsumi)'s original project that Tachibana Shin took over when she stopped using e-readers. Credit for both belongs to them.
 >
-> The upstream repositories were deleted in 2026, so this fork hosts the releases, the update channel and this guide.
+> Upstream is [yuuki-kagura/rakuyomi](https://github.com/yuuki-kagura/rakuyomi), which carries the project forward. [@hanatsumi](https://github.com/hanatsumi)'s original repository is archived. This fork hosts its own releases, update channel and this guide.
 >
 > `rakuyomi` currently supports all [Aidoku](https://github.com/Aidoku) sources including sources written with legacy SDK or next SDK ([Aidoku Community Sources](https://github.com/Aidoku-Community/sources)...)
 >
