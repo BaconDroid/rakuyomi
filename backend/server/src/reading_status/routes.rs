@@ -72,22 +72,25 @@ async fn get_mangas_by_status(
     }): StateExtractor<State>,
     Query(query): Query<GetMangasByStatusQuery>,
 ) -> Result<Json<Vec<Manga>>, AppError> {
-    let settings = settings.lock().await;
+    // Snapshot the two settings values and release the guard before touching
+    // chapter_storage: the two are global tokio mutexes, and holding one while
+    // waiting for the other is what lets two requests deadlock.
+    let library_sorting_mode = settings.lock().await.library_sorting_mode;
+    let library_view_mode = settings.lock().await.library_view_mode;
 
     let chapter_storage = chapter_storage.lock().await;
-    let library_sorting_mode = &settings.library_sorting_mode;
 
     let mangas = usecases::get_mangas_by_status(
         &database,
         &query.status,
         &*source_manager.lock().await,
-        library_sorting_mode,
+        &library_sorting_mode,
     )
     .await?;
 
     Ok(listing_response(
         mangas,
-        settings.library_view_mode,
+        library_view_mode,
         &chapter_storage,
     ))
 }
