@@ -1,3 +1,10 @@
+## [1.45.16](https://github.com/BaconDroid/rakuyomi/compare/v1.45.15...v1.45.16) (2026-12-17)
+
+
+### Bug Fixes
+
+* **settings:** restore the path even when the rollback remount fails ([#71](https://github.com/BaconDroid/rakuyomi/issues/71)) ([0f1c9bf](https://github.com/BaconDroid/rakuyomi/commit/0f1c9bfbab598320e66b33e06dd25016c9947ff0))
+
 ## [1.45.15](https://github.com/BaconDroid/rakuyomi/compare/v1.45.14...v1.45.15) (2026-12-17)
 
 
