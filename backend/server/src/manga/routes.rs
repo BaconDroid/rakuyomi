@@ -984,8 +984,11 @@ async fn sync_tracking_bindings(
     Json(body): Json<SyncTrackingBindingsBody>,
 ) -> Result<Json<Vec<TrackingSyncResult>>, AppError> {
     let manga_id = MangaId::from(params);
-    let mut settings = settings.lock().await;
+    // chapter_storage before settings, the order every other handler uses: the
+    // two are global tokio mutexes held across await, and nesting them in both
+    // orders deadlocks two concurrent requests.
     let chapter_storage = chapter_storage.lock().await;
+    let mut settings = settings.lock().await;
 
     let results = usecases::sync_manga_tracking(
         &database,
