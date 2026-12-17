@@ -1,3 +1,10 @@
+## [1.45.18](https://github.com/BaconDroid/rakuyomi/compare/v1.45.17...v1.45.18) (2026-12-17)
+
+
+### Bug Fixes
+
+* **chapters:** read the list order instead of assuming newest-first ([#77](https://github.com/BaconDroid/rakuyomi/issues/77)) ([c61bf40](https://github.com/BaconDroid/rakuyomi/commit/c61bf40bb5816fe895fef446ea3237e1662f4d8f))
+
 ## [1.45.17](https://github.com/BaconDroid/rakuyomi/compare/v1.45.16...v1.45.17) (2026-12-17)
 
 
