@@ -209,7 +209,9 @@ impl Database {
         Ok(rows.into_iter().map(|row| row.manga_id()).collect())
     }
 
-    /// Other library entries whose title is exactly equal to `manga_id`'s.
+    /// Other library entries from a different source whose title is exactly
+    /// equal to `manga_id`'s, or an empty list when `manga_id` itself is not in
+    /// the library.
     ///
     /// Exact equality, deliberately: no case folding, no punctuation stripping.
     /// A near-match that silently marks the wrong work read is worse than a miss.

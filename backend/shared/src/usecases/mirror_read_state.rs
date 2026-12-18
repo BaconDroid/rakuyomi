@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(
             db.find_manga_status_id(&chikari).await.unwrap(),
             Some(3),
-            "all chapters read with no publishing status is the completed-by-progress status"
+            "all chapters read with no publishing status advances to status 3 (On Hold)"
         );
     }
 
