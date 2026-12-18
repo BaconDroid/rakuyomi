@@ -94,11 +94,32 @@ jobs:
         path: build/rakuyomi-${{ matrix.target }}.zip
 
   # Separate from the matrix above because release must not depend on it: a
-  # macOS runner is not always assigned, and a cancelled job would skip the
-  # release for every other target.
+  # cancelled job would skip the release for every other target.
+  #
+  # `macos-14` was retired on 2026-11-02; `macos-15` is arm64 and matches
+  # `aarch64-apple-darwin` in scripts/build-all.sh.
+  #
+  # Even so, the job is routinely dropped before its first step - no steps, and
+  # `started_at == completed_at`. The check-run annotation says why:
+  #
+  #   "The job was not acquired by Runner of type hosted even after multiple
+  #    attempts. Due to capacity constraints, jobs targeting macOS arm64 runners
+  #    may experience longer queue times."
+  #
+  # That is GitHub's arm64 macOS capacity, not something this workflow controls.
+  # `continue-on-error` keeps it from blocking a release for the other targets;
+  # the release simply carries no `rakuyomi-macos.zip` on runs where no runner is
+  # handed out.
+  #
+  # Runs on `main` only. A cancelled job turns the whole workflow run red even
+  # with `continue-on-error: true`, and pre-merge checks that can never be
+  # obtained are noise: no runner is handed out for arm64 macOS, so a PR check
+  # for this job can only ever fail or hang pending. On `main` it still tries,
+  # and the zip is produced the day a runner is actually granted.
   build-macos:
     needs: [ci]
-    runs-on: macos-14
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: macos-15
     continue-on-error: true
     steps:
     - uses: actions/checkout@v5
