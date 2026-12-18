@@ -198,55 +198,45 @@ impl Database {
     }
 
     /// Marks `sibling`'s chapters read where their number equals the stored
-    /// number of one of `source_chapter_ids` on `source`.
+    /// number of one of `source_chapter_ids` on `source`, and returns how many
+    /// chapter rows were newly marked.
     ///
     /// One statement per chunk of `BIND_LIMIT - 4` ids, so eligibility is
     /// decided at write time: the numbers the origin currently has, the chapters
     /// the sibling currently has and their current read state are all read in
     /// the same statement that writes. A source refresh that renumbers a chapter
     /// between the read and the write cannot leave the wrong chapter marked.
-    /// Already-read chapters are not rewritten, and their `last_read` is left
-    /// alone.
-    ///
-    /// Returns the chapter ids actually marked, for tests and for a caller that
-    /// wants to know what changed.
+    /// Already-read chapters are not matched, so they are not rewritten and
+    /// their `last_read` is left alone.
     pub async fn mark_chapters_read_matching_numbers(
         &self,
         source: &MangaId,
         source_chapter_ids: &[ChapterId],
         sibling: &MangaId,
-    ) -> Result<Vec<ChapterId>> {
-        let mut marked = Vec::new();
+    ) -> Result<u64> {
         // Four binds outside the tuple list (origin and sibling ids), one per
         // chapter id inside it, so a chunk of n ids binds 4 + n parameters.
-        let chunk_size = BIND_LIMIT.saturating_sub(4);
+        let chunk_size = BIND_LIMIT - 4;
+        let mut marked = 0;
 
-        for chunk in source_chapter_ids.chunks(chunk_size.max(1)) {
-            let rows = self.mark_one_chunk_read(source, chunk, sibling).await?;
-
-            marked.extend(rows.into_iter().map(|(chapter_id,)| {
-                ChapterId::from_strings(
-                    sibling.source_id().value().clone(),
-                    sibling.value().clone(),
-                    chapter_id,
-                )
-            }));
+        for chunk in source_chapter_ids.chunks(chunk_size) {
+            marked += self
+                .mark_chapters_read_for_chunk(source, chunk, sibling)
+                .await?;
         }
 
         Ok(marked)
     }
 
-    /// The write half of [`Self::mark_chapters_read_matching_numbers`], for one
-    /// parameter chunk. Eligibility is decided by this statement, not read
-    /// beforehand: the origin's current numbers, the sibling's current chapters
-    /// and their current read state are all read inside the statement that
-    /// writes, so a source refresh cannot land between a check and the write.
-    async fn mark_one_chunk_read(
+    /// One chunk of [`Self::mark_chapters_read_matching_numbers`]: eligibility
+    /// is decided by this statement, not read beforehand, so a source refresh
+    /// cannot land between a check and the write.
+    async fn mark_chapters_read_for_chunk(
         &self,
         source: &MangaId,
         source_chapter_ids: &[ChapterId],
         sibling: &MangaId,
-    ) -> Result<Vec<(String,)>> {
+    ) -> Result<u64> {
         let mut builder = QueryBuilder::new(
             "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
              SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
@@ -271,15 +261,11 @@ impl Database {
             .push(") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE ")
             .push("cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id ")
             .push("AND cs.chapter_id = ci.chapter_id AND cs.read = 1)")
-            .push(
-                " ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1 \
-                 RETURNING chapter_id",
-            );
+            .push(" ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1");
 
-        Ok(builder
-            .build_query_as()
-            .fetch_all(&*self.pool.read().await)
-            .await?)
+        let result = builder.build().execute(&*self.pool.read().await).await?;
+
+        Ok(result.rows_affected())
     }
 
     pub async fn get_manga_library_and_status(&self) -> Result<Vec<(MangaId, PublishingStatus)>> {

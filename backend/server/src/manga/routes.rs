@@ -596,7 +596,7 @@ async fn refresh_manga_details(
 async fn sync_read_state(
     StateExtractor(State { database, .. }): StateExtractor<State>,
     Path(params): Path<MangaChaptersPathParams>,
-) -> Result<Json<usize>, AppError> {
+) -> Result<Json<u64>, AppError> {
     let manga_id = MangaId::from(params);
 
     let marked = usecases::sync_read_state_with_same_title(&database, &manga_id).await?;
