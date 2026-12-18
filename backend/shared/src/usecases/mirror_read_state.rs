@@ -566,4 +566,21 @@ mod tests {
         assert_eq!(marked, 0);
         assert!(!is_read(&db, &buddy, "ch-5").await);
     }
+
+    #[tokio::test]
+    async fn ignores_a_same_title_entry_from_the_same_source() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
+        let same_source = seed(&db, "chikari", "b", "Love Letter", &[5.0]).await;
+
+        mark_read(&db, &chikari, 5.0).await;
+        sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert!(
+            !is_read(&db, &same_source, "ch-5").await,
+            "the sync only pairs entries from different sources"
+        );
+    }
 }

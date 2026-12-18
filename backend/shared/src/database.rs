@@ -69,6 +69,7 @@ const MARK_READ_BEFORE_IN: &str = " AND ci.chapter_number IS NOT NULL \
      AND sibling_info.title IS NOT NULL \
      AND source_info.title IS NOT NULL \
      AND sibling_info.title = source_info.title \
+     AND sibling_info.source_id <> source_info.source_id \
      AND EXISTS ( \
          SELECT 1 \
          FROM chapter_informations AS src \
@@ -231,7 +232,7 @@ impl Database {
             WHERE sibling_info.title IS NOT NULL
                 AND self_info.title IS NOT NULL
                 AND sibling_info.title = self_info.title
-                AND NOT (sibling.source_id = ?1 AND sibling.manga_id = ?2)
+                AND sibling.source_id <> ?1
             "#,
             manga_id.source_id().value(),
             manga_id.value()
