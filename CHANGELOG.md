@@ -1,3 +1,10 @@
+# [1.46.0](https://github.com/BaconDroid/rakuyomi/compare/v1.45.18...v1.46.0) (2026-12-18)
+
+
+### Features
+
+* **library:** mark the same chapter read across entries with an equal title ([#80](https://github.com/BaconDroid/rakuyomi/issues/80)) ([4b24fe0](https://github.com/BaconDroid/rakuyomi/commit/4b24fe0aa3b42dc528e6c651796e491b252bf9d6))
+
 ## [1.45.18](https://github.com/BaconDroid/rakuyomi/compare/v1.45.17...v1.45.18) (2026-12-17)
 
 
