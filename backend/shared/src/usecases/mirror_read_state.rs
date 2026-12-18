@@ -201,26 +201,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn never_unmarks_the_sibling() {
+    async fn an_empty_input_touches_nothing() {
         let (_dir, db) = db().await;
         let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
         let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[5.0]).await;
 
-        mirror_read_state_to_same_title(&db, &chikari, &[chapter_of(&chikari, 5.0)])
-            .await
-            .unwrap();
-        assert!(is_read(&db, &buddy, "ch-5").await);
-
-        // Marking unread locally must not call the mirror at all; and calling it
-        // with an empty set must change nothing.
-        mirror_read_state_to_same_title(&db, &chikari, &[])
+        let marked = mirror_read_state_to_same_title(&db, &chikari, &[])
             .await
             .unwrap();
 
-        assert!(
-            is_read(&db, &buddy, "ch-5").await,
-            "a mirror must never clear read state"
-        );
+        assert!(marked.is_empty());
+        assert!(!is_read(&db, &buddy, "ch-5").await);
     }
 
     #[tokio::test]

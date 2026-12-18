@@ -118,3 +118,126 @@ fn parse_chapter_ranges(chapters: &[Chapter], text: &str) -> Result<Vec<ChapterI
 
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::ChapterInformation, model::MangaInformation};
+    use size::Size;
+    use tempfile::tempdir;
+
+    fn storage() -> ChapterStorage {
+        let dir = tempdir().unwrap();
+        ChapterStorage::new(dir.keep(), Size::from_mebibytes(100.0), false).unwrap()
+    }
+
+    async fn seed(
+        db: &Database,
+        source: &str,
+        manga: &str,
+        title: &str,
+        numbers: &[f32],
+    ) -> MangaId {
+        let manga_id = MangaId::from_strings(source.to_owned(), manga.to_owned());
+        db.upsert_cached_manga_information(&[MangaInformation {
+            id: manga_id.clone(),
+            title: Some(title.to_owned()),
+            author: None,
+            artist: None,
+            cover_url: None,
+            viewer: Default::default(),
+        }])
+        .await
+        .unwrap();
+
+        let chapters: Vec<_> = numbers
+            .iter()
+            .map(|number| ChapterInformation {
+                id: ChapterId::new(manga_id.clone(), format!("ch-{number}")),
+                title: Some(format!("Chapter {number}")),
+                scanlator: None,
+                chapter_number: Some(*number),
+                volume_number: None,
+                last_updated: None,
+                thumbnail: None,
+                lang: None,
+                url: None,
+                locked: None,
+            })
+            .collect();
+        db.upsert_cached_chapter_informations(&manga_id, &chapters)
+            .await
+            .unwrap();
+        db.add_manga_to_library(manga_id.clone()).await.unwrap();
+        manga_id
+    }
+
+    async fn is_read(db: &Database, manga: &MangaId, chapter: &str) -> bool {
+        matches!(
+            db.find_chapter_state(&ChapterId::new(manga.clone(), chapter.to_owned()))
+                .await
+                .unwrap(),
+            Some(state) if state.read
+        )
+    }
+
+    #[tokio::test]
+    async fn mirrors_a_read_selection_to_a_same_title_entry() {
+        let dir = tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.db")).await.unwrap();
+        let storage = storage();
+
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        mark_chapters_as_read(&db, &storage, false, &chikari, "1", true)
+            .await
+            .unwrap();
+
+        assert!(is_read(&db, &buddy, "ch-1").await);
+        assert!(!is_read(&db, &buddy, "ch-2").await);
+    }
+
+    #[tokio::test]
+    async fn marking_unread_does_not_mirror_a_read() {
+        let dir = tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.db")).await.unwrap();
+        let storage = storage();
+
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        // Both start unread. Marking unread must leave the sibling unread: the
+        // mirror is read-only, so the guard is what keeps an unmark from
+        // flagging the twin as read.
+        mark_chapters_as_read(&db, &storage, false, &chikari, "1", false)
+            .await
+            .unwrap();
+
+        assert!(!is_read(&db, &chikari, "ch-1").await);
+        assert!(!is_read(&db, &buddy, "ch-1").await);
+    }
+
+    #[tokio::test]
+    async fn unmarking_a_chapter_leaves_a_read_sibling_alone() {
+        let dir = tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.db")).await.unwrap();
+        let storage = storage();
+
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        mark_chapters_as_read(&db, &storage, false, &chikari, "1", true)
+            .await
+            .unwrap();
+        mark_chapters_as_read(&db, &storage, false, &chikari, "1", false)
+            .await
+            .unwrap();
+
+        assert!(!is_read(&db, &chikari, "ch-1").await);
+        assert!(
+            is_read(&db, &buddy, "ch-1").await,
+            "unmarking on one entry must never unmark the sibling"
+        );
+    }
+}

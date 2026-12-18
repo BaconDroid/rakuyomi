@@ -169,7 +169,8 @@ impl Database {
     /// Exact equality, deliberately: no case folding, no punctuation stripping.
     /// A near-match that silently marks the wrong work read is worse than a miss.
     pub async fn get_library_siblings_by_title(&self, manga_id: &MangaId) -> Result<Vec<MangaId>> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
+        let rows: Vec<SiblingRow> = sqlx::query_as!(
+            SiblingRow,
             r#"
             SELECT sibling.source_id, sibling.manga_id
             FROM manga_library AS sibling
@@ -184,30 +185,31 @@ impl Database {
                 AND sibling_info.title = self_info.title
                 AND NOT (sibling.source_id = ?1 AND sibling.manga_id = ?2)
             "#,
+            manga_id.source_id().value(),
+            manga_id.value()
         )
-        .bind(manga_id.source_id().value())
-        .bind(manga_id.value())
         .fetch_all(&*self.pool.read().await)
         .await?;
 
         Ok(rows
             .into_iter()
-            .map(|(source_id, manga_id)| MangaId::from_strings(source_id, manga_id))
+            .map(|row| MangaId::from_strings(row.source_id, row.manga_id))
             .collect())
     }
 
     /// Marks `sibling`'s chapters read where their number equals the stored
     /// number of one of `source_chapter_ids` on `source`.
     ///
-    /// One statement, so eligibility is decided at write time: the numbers the
-    /// origin currently has, the chapters the sibling currently has and their
-    /// current read state are all read inside the same statement. A source
-    /// refresh that renumbers a chapter between the read and the write cannot
-    /// leave the wrong chapter marked. Already-read chapters are not rewritten,
-    /// and their `last_read` is left alone.
+    /// One statement per chunk of `BIND_LIMIT - 4` ids, so eligibility is
+    /// decided at write time: the numbers the origin currently has, the chapters
+    /// the sibling currently has and their current read state are all read in
+    /// the same statement that writes. A source refresh that renumbers a chapter
+    /// between the read and the write cannot leave the wrong chapter marked.
+    /// Already-read chapters are not rewritten, and their `last_read` is left
+    /// alone.
     ///
-    /// Returns the chapter ids actually marked, which is what a caller needs to
-    /// invalidate cached counts for.
+    /// Returns the chapter ids actually marked, for tests and for a caller that
+    /// wants to know what changed.
     pub async fn mark_chapters_read_matching_numbers(
         &self,
         source: &MangaId,
@@ -215,9 +217,9 @@ impl Database {
         sibling: &MangaId,
     ) -> Result<Vec<ChapterId>> {
         let mut marked = Vec::new();
-        // Two bound parameters per row inside the subquery, plus the sibling and
-        // source ids outside it.
-        let chunk_size = (BIND_LIMIT.saturating_sub(6)) / 2;
+        // Four binds outside the tuple list (origin and sibling ids), one per
+        // chapter id inside it, so a chunk of n ids binds 4 + n parameters.
+        let chunk_size = BIND_LIMIT.saturating_sub(4);
 
         for chunk in source_chapter_ids.chunks(chunk_size.max(1)) {
             let rows = self.mark_one_chunk_read(source, chunk, sibling).await?;
@@ -1693,39 +1695,7 @@ impl Database {
         Ok(())
     }
 
-    /// Marks chapters as read or unread, then recomputes the manga's reading
-    /// status from its progress.
     pub async fn set_chapters_read_state(
-        &self,
-        manga_id: &MangaId,
-        ids: &[ChapterId],
-        read: bool,
-    ) -> anyhow::Result<Option<usize>> {
-        let unread = self.write_chapters_read_state(manga_id, ids, read).await?;
-
-        if !ids.is_empty() {
-            self.sync_reading_status_with_progress(manga_id.source_id().value(), manga_id.value())
-                .await?;
-        }
-
-        Ok(unread)
-    }
-
-    /// Marks chapters as read or unread without recomputing the reading status.
-    ///
-    /// Mirroring a chapter onto another library entry must not move that
-    /// entry's status: the user marked a chapter on the entry they were
-    /// reading, and the status of a different entry is not implied by that.
-    pub async fn set_chapters_read_state_without_status_sync(
-        &self,
-        manga_id: &MangaId,
-        ids: &[ChapterId],
-        read: bool,
-    ) -> anyhow::Result<Option<usize>> {
-        self.write_chapters_read_state(manga_id, ids, read).await
-    }
-
-    async fn write_chapters_read_state(
         &self,
         manga_id: &MangaId,
         ids: &[ChapterId],
@@ -1774,6 +1744,11 @@ impl Database {
         }
 
         query.execute(&*self.pool.read().await).await?;
+
+        let source_id = manga_id.source_id().value();
+        let id = manga_id.value();
+        self.sync_reading_status_with_progress(source_id, id)
+            .await?;
 
         self.count_unread_chapters(manga_id).await
     }
@@ -2081,6 +2056,9 @@ impl Database {
     }
 
     /// The stored reading status id, `None` when the manga has no row.
+    ///
+    /// Test-only: nothing in production needs a single manga's status row back.
+    #[cfg(test)]
     pub async fn find_manga_status_id(&self, manga_id: &MangaId) -> Result<Option<i64>> {
         let row: Option<(i64,)> = sqlx::query_as(
             r#"
@@ -2494,6 +2472,11 @@ impl MangaLibraryRow {
     pub fn manga_id(self) -> MangaId {
         MangaId::from_strings(self.source_id, self.manga_id)
     }
+}
+
+struct SiblingRow {
+    source_id: String,
+    manga_id: String,
 }
 
 #[derive(sqlx::FromRow)]
