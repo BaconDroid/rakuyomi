@@ -31,26 +31,33 @@ pub async fn sync_read_state_with_same_title(db: &Database, manga_id: &MangaId) 
     let mut group = vec![manga_id.clone()];
     group.extend(siblings);
 
-    let mut marked: u64 = 0;
+    let mut marked = 0;
     for source in &group {
-        let read_ids = read_chapter_ids_of(db, source).await?;
-        if read_ids.is_empty() {
-            continue;
-        }
-
-        for sibling in &group {
-            if sibling == source {
-                continue;
-            }
-
-            marked += db
-                .mark_chapters_read_matching_numbers(source, &read_ids, sibling)
-                .await?;
-        }
+        marked += mark_from_source(db, source, &group).await?;
     }
 
     if marked > 0 {
         db.sync_reading_status_with_progress(manga_id.source_id().value(), manga_id.value())
+            .await?;
+    }
+
+    Ok(marked)
+}
+
+/// Marks on every other entry of `group` what `source` currently has read.
+async fn mark_from_source(db: &Database, source: &MangaId, group: &[MangaId]) -> Result<u64> {
+    let read_ids = read_chapter_ids_of(db, source).await?;
+    if read_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let mut marked = 0;
+    for sibling in group {
+        if sibling == source {
+            continue;
+        }
+        marked += db
+            .mark_chapters_read_matching_numbers(source, &read_ids, sibling)
             .await?;
     }
 
