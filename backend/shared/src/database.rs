@@ -65,7 +65,7 @@ const MARK_READ_BETWEEN: &str = " JOIN manga_library AS source_lib \
          AND source_lib.manga_id = source_info.manga_id \
      WHERE ci.source_id = ";
 
-const MARK_READ_BEFORE_IN: &str = " AND ci.chapter_number IS NOT NULL \
+const MARK_READ_BEFORE_SELECTOR: &str = " AND ci.chapter_number IS NOT NULL \
      AND sibling_info.title IS NOT NULL \
      AND sibling_info.title <> '' \
      AND source_info.title IS NOT NULL \
@@ -80,10 +80,11 @@ const MARK_READ_BEFORE_IN: &str = " AND ci.chapter_number IS NOT NULL \
           AND src_state.manga_id = src.manga_id \
           AND src_state.chapter_id = src.chapter_id \
           AND src_state.read = 1 \
-         WHERE src.source_id = source_info.source_id \
-           AND src.manga_id = source_info.manga_id \
-           AND src.chapter_number IS NOT NULL \
-           AND src.chapter_id IN ";
+         WHERE src.source_id = ";
+
+const MARK_READ_SELECTOR_REST: &str = " AND src.manga_id = ";
+
+const MARK_READ_SELECTOR_IDS: &str = " AND src.chapter_number IS NOT NULL AND src.chapter_id IN ";
 
 const MARK_READ_TAIL: &str = ") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE \
      cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id \
@@ -269,9 +270,10 @@ impl Database {
         source_chapter_ids: &[ChapterId],
         sibling: &MangaId,
     ) -> Result<u64> {
-        // Four binds outside the tuple list (origin and sibling ids), one per
-        // chapter id inside it, so a chunk of n ids binds 4 + n parameters.
-        let chunk_size = BIND_LIMIT - 4;
+        // Six binds outside the tuple list (origin ids twice, one pair for the
+        // origin join and one for the selector; sibling ids once), one per
+        // chapter id inside it, so a chunk of n ids binds 6 + n parameters.
+        let chunk_size = BIND_LIMIT - 6;
         let mut marked = 0;
 
         for chunk in source_chapter_ids.chunks(chunk_size) {
@@ -301,7 +303,11 @@ impl Database {
             .push_bind(sibling.source_id().value())
             .push(" AND ci.manga_id = ")
             .push_bind(sibling.value())
-            .push(MARK_READ_BEFORE_IN)
+            .push(MARK_READ_BEFORE_SELECTOR)
+            .push_bind(source.source_id().value())
+            .push(MARK_READ_SELECTOR_REST)
+            .push_bind(source.value())
+            .push(MARK_READ_SELECTOR_IDS)
             .push_tuples(source_chapter_ids, |mut b, id| {
                 b.push_bind(id.value());
             })
