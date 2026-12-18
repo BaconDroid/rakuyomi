@@ -6,13 +6,15 @@ use crate::{
 };
 
 /// Syncs the read state of `manga_id` with every other library entry that has
-/// an exactly equal title, in both directions.
+/// an exactly equal title and comes from a different source, in both
+/// directions.
 ///
 /// Triggered by the user from the entry's menu: what is marked read on this
 /// entry is marked read on each sibling, and what is already read on a sibling
 /// is marked read here. Only `read = true` ever propagates, and only to chapter
 /// numbers the destination currently has: a chapter absent on one side never
-/// unmarks progress made on the other.
+/// unmarks progress made on the other. Nothing happens when `manga_id` is not
+/// in the library.
 ///
 /// The siblings' reading status rows are not touched, so an entry the user was
 /// not reading does not appear to move. The triggered entry's own status is
@@ -24,20 +26,20 @@ use crate::{
 /// Returns how many chapter rows were newly marked.
 pub async fn sync_read_state_with_same_title(db: &Database, manga_id: &MangaId) -> Result<u64> {
     let siblings = db.get_library_siblings_by_title(manga_id).await?;
-    if siblings.is_empty() {
-        return Ok(0);
-    }
-
-    let mut group = vec![manga_id.clone()];
-    group.extend(siblings);
 
     let mut marked = 0;
-    for source in &group {
-        marked += mark_from_source(db, source, &group).await?;
+    if !siblings.is_empty() {
+        let mut group = vec![manga_id.clone()];
+        group.extend(siblings);
+
+        for source in &group {
+            marked += mark_from_source(db, source, &group).await?;
+        }
     }
 
     // Unconditional on purpose: a retry after a partial run can find no new
-    // row to mark while the triggered entry's status still needs to catch up.
+    // row to mark while the triggered entry's status still needs to catch up,
+    // including when its sibling has since been removed.
     db.sync_reading_status_with_progress(manga_id.source_id().value(), manga_id.value())
         .await?;
 
@@ -556,8 +558,19 @@ mod tests {
         let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
         let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[5.0]).await;
 
-        // Unread on the origin: a stale read id passed to the write must not
-        // copy the flag.
+        // The state row exists and is explicitly unread, as marking a chapter
+        // unread leaves it: the write must look at the flag, not just at the
+        // row's existence.
+        db.upsert_chapter_state(
+            &chapter_of(&chikari, 5.0),
+            crate::model::ChapterState {
+                read: false,
+                last_read: None,
+            },
+        )
+        .await
+        .unwrap();
+
         let marked = db
             .mark_chapters_read_matching_numbers(&chikari, &[chapter_of(&chikari, 5.0)], &buddy)
             .await
@@ -605,6 +618,62 @@ mod tests {
             db.find_manga_status_id(&chikari).await.unwrap(),
             Some(2),
             "a retry with nothing new to mark still repairs the entry's status"
+        );
+    }
+
+    #[tokio::test]
+    async fn pairs_across_sources_even_when_a_same_source_entry_shares_the_title() {
+        let (_dir, db) = db().await;
+        let a = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let c = seed(&db, "chikari", "c", "Love Letter", &[1.0, 2.0]).await;
+        let b = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        mark_read(&db, &b, 2.0).await;
+        sync_read_state_with_same_title(&db, &a).await.unwrap();
+
+        assert!(is_read(&db, &a, "ch-2").await);
+        assert!(
+            is_read(&db, &c, "ch-2").await,
+            "a same-source entry still pairs with the other source's entry"
+        );
+    }
+
+    #[tokio::test]
+    async fn recomputes_the_triggered_status_even_without_a_same_title_entry() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+
+        mark_read(&db, &chikari, 1.0).await;
+        db.set_manga_status(chikari.source_id().value(), chikari.value(), 1)
+            .await
+            .unwrap();
+
+        let marked = sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 0, "no sibling exists to mark");
+        assert_eq!(
+            db.find_manga_status_id(&chikari).await.unwrap(),
+            Some(2),
+            "the entry's status is repaired even when there is nobody to sync with"
+        );
+    }
+
+    #[tokio::test]
+    async fn ignores_empty_titles() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "", &[5.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "", &[5.0]).await;
+
+        mark_read(&db, &chikari, 5.0).await;
+        sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert!(
+            !is_read(&db, &buddy, "ch-5").await,
+            "two empty titles are not the same work"
         );
     }
 }

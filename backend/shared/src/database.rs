@@ -67,7 +67,9 @@ const MARK_READ_BETWEEN: &str = " JOIN manga_library AS source_lib \
 
 const MARK_READ_BEFORE_IN: &str = " AND ci.chapter_number IS NOT NULL \
      AND sibling_info.title IS NOT NULL \
+     AND sibling_info.title <> '' \
      AND source_info.title IS NOT NULL \
+     AND source_info.title <> '' \
      AND sibling_info.title = source_info.title \
      AND sibling_info.source_id <> source_info.source_id \
      AND ci.chapter_number IN ( \
@@ -209,12 +211,13 @@ impl Database {
         Ok(rows.into_iter().map(|row| row.manga_id()).collect())
     }
 
-    /// Other library entries from a different source whose title is exactly
-    /// equal to `manga_id`'s, or an empty list when `manga_id` itself is not in
-    /// the library.
+    /// Other library entries whose title is exactly equal to `manga_id`'s, or
+    /// an empty list when `manga_id` itself is not in the library.
     ///
     /// Exact equality, deliberately: no case folding, no punctuation stripping.
     /// A near-match that silently marks the wrong work read is worse than a miss.
+    /// The pair's sources are checked in [`Self::mark_chapters_read_matching_numbers`],
+    /// which only writes between entries from different sources.
     pub async fn get_library_siblings_by_title(&self, manga_id: &MangaId) -> Result<Vec<MangaId>> {
         let rows: Vec<SiblingRow> = sqlx::query_as!(
             SiblingRow,
@@ -231,9 +234,11 @@ impl Database {
                 ON self_info.source_id = ?1
                 AND self_info.manga_id = ?2
             WHERE sibling_info.title IS NOT NULL
+                AND sibling_info.title <> ''
                 AND self_info.title IS NOT NULL
+                AND self_info.title <> ''
                 AND sibling_info.title = self_info.title
-                AND sibling.source_id <> ?1
+                AND NOT (sibling.source_id = ?1 AND sibling.manga_id = ?2)
             "#,
             manga_id.source_id().value(),
             manga_id.value()

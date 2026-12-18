@@ -725,8 +725,8 @@ function ChapterListing:refreshChapters()
   end)
 end
 
---- Synchronises the read state of `manga` with the other library entries that
---- have the same title, in both directions.
+--- Synchronises the read state of `manga` with the other library entries from
+--- a different source that have the same title, in both directions.
 --- @param manga Manga
 --- @param callback nil|function
 function ChapterListing:syncReadState(manga, callback)
@@ -744,7 +744,7 @@ function ChapterListing:syncReadState(manga, callback)
       return
     end
 
-    local marked = response.body or 0
+    local marked = tonumber(response.body) or 0
     UIManager:show(InfoMessage:new {
       text = marked > 0
           and string.format(_("Synced %d chapters"), marked)
