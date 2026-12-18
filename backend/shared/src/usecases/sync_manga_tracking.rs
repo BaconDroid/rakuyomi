@@ -345,7 +345,6 @@ async fn apply_remote_progress(
     }
 
     db.set_chapters_read_state(manga_id, &ids, true).await?;
-
     Ok(())
 }
 
