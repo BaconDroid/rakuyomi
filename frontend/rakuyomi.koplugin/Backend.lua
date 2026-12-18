@@ -703,6 +703,16 @@ function Backend.markChaptersAsRead(source_id, manga_id, range, state)
   })
 end
 
+--- Synchronises the read state of this manga with the other library entries
+--- that share its title, in both directions.
+--- @return SuccessfulResponse<number>|ErrorResponse
+function Backend.syncReadState(source_id, manga_id)
+  return Backend.requestJson({
+    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/sync-read-state",
+    method = "POST",
+  })
+end
+
 --- Begins downloading all chapters from a given manga to the storage.
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.downloadAllChapters(source_id, manga_id)

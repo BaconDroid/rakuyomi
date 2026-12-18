@@ -43,6 +43,54 @@ impl Clone for Database {
 
 const BIND_LIMIT: usize = 32766;
 
+/// The write that marks a sibling's chapters read when the origin has the same
+/// chapter number marked read.
+///
+/// Membership and exact title equality are rechecked here rather than trusted
+/// from the lookup, so a removal or retitle between the two cannot land.
+const MARK_READ_HEAD: &str = "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
+     SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
+     FROM chapter_informations AS ci \
+     JOIN manga_library AS sibling_lib \
+         ON sibling_lib.source_id = ci.source_id \
+         AND sibling_lib.manga_id = ci.manga_id \
+     JOIN manga_informations AS sibling_info \
+         ON sibling_info.source_id = ci.source_id \
+         AND sibling_info.manga_id = ci.manga_id \
+     JOIN manga_informations AS source_info \
+         ON source_info.source_id = ";
+
+const MARK_READ_BETWEEN: &str = " JOIN manga_library AS source_lib \
+         ON source_lib.source_id = source_info.source_id \
+         AND source_lib.manga_id = source_info.manga_id \
+     WHERE ci.source_id = ";
+
+const MARK_READ_BEFORE_SELECTOR: &str = " AND ci.chapter_number IS NOT NULL \
+     AND sibling_info.title IS NOT NULL \
+     AND sibling_info.title <> '' \
+     AND source_info.title IS NOT NULL \
+     AND source_info.title <> '' \
+     AND sibling_info.title = source_info.title \
+     AND sibling_info.source_id <> source_info.source_id \
+     AND ci.chapter_number IN ( \
+         SELECT src.chapter_number \
+         FROM chapter_informations AS src \
+         JOIN chapter_state AS src_state \
+           ON src_state.source_id = src.source_id \
+          AND src_state.manga_id = src.manga_id \
+          AND src_state.chapter_id = src.chapter_id \
+          AND src_state.read = 1 \
+         WHERE src.source_id = ";
+
+const MARK_READ_SELECTOR_REST: &str = " AND src.manga_id = ";
+
+const MARK_READ_SELECTOR_IDS: &str = " AND src.chapter_number IS NOT NULL AND src.chapter_id IN ";
+
+const MARK_READ_TAIL: &str = ") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE \
+     cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id \
+     AND cs.chapter_id = ci.chapter_id AND cs.read = 1) \
+     ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1";
+
 // FIXME add proper error handling
 impl Database {
     pub async fn new(filename: &Path) -> Result<Self> {
@@ -162,6 +210,112 @@ impl Database {
         .await?;
 
         Ok(rows.into_iter().map(|row| row.manga_id()).collect())
+    }
+
+    /// Other library entries whose title is exactly equal to `manga_id`'s, or
+    /// an empty list when `manga_id` itself is not in the library.
+    ///
+    /// Exact equality, deliberately: no case folding, no punctuation stripping.
+    /// A near-match that silently marks the wrong work read is worse than a miss.
+    /// The pair's sources are checked in [`Self::mark_chapters_read_matching_numbers`],
+    /// which only writes between entries from different sources.
+    pub async fn get_library_siblings_by_title(&self, manga_id: &MangaId) -> Result<Vec<MangaId>> {
+        let rows: Vec<SiblingRow> = sqlx::query_as!(
+            SiblingRow,
+            r#"
+            SELECT sibling.source_id, sibling.manga_id
+            FROM manga_library AS sibling
+            JOIN manga_informations AS sibling_info
+                ON sibling_info.source_id = sibling.source_id
+                AND sibling_info.manga_id = sibling.manga_id
+            JOIN manga_library AS self_lib
+                ON self_lib.source_id = ?1
+                AND self_lib.manga_id = ?2
+            JOIN manga_informations AS self_info
+                ON self_info.source_id = ?1
+                AND self_info.manga_id = ?2
+            WHERE sibling_info.title IS NOT NULL
+                AND sibling_info.title <> ''
+                AND self_info.title IS NOT NULL
+                AND self_info.title <> ''
+                AND sibling_info.title = self_info.title
+                AND NOT (sibling.source_id = ?1 AND sibling.manga_id = ?2)
+            "#,
+            manga_id.source_id().value(),
+            manga_id.value()
+        )
+        .fetch_all(&*self.pool.read().await)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| MangaId::from_strings(row.source_id, row.manga_id))
+            .collect())
+    }
+
+    /// Marks `sibling`'s chapters read where their number equals the stored
+    /// number of one of `source_chapter_ids` on `source`, and returns how many
+    /// chapter rows were newly marked.
+    ///
+    /// One statement per chunk of `BIND_LIMIT - 6` ids, so eligibility is
+    /// decided at write time: the numbers the origin currently has, the chapters
+    /// the sibling currently has and their current read state are all read in
+    /// the same statement that writes. A source refresh that renumbers a chapter
+    /// between the read and the write cannot leave the wrong chapter marked.
+    /// Already-read chapters are not matched, so they are not rewritten and
+    /// their `last_read` is left alone.
+    pub async fn mark_chapters_read_matching_numbers(
+        &self,
+        source: &MangaId,
+        source_chapter_ids: &[ChapterId],
+        sibling: &MangaId,
+    ) -> Result<u64> {
+        // Six binds outside the tuple list (origin ids twice, one pair for the
+        // origin join and one for the selector; sibling ids once), one per
+        // chapter id inside it, so a chunk of n ids binds 6 + n parameters.
+        let chunk_size = BIND_LIMIT - 6;
+        let mut marked = 0;
+
+        for chunk in source_chapter_ids.chunks(chunk_size) {
+            marked += self
+                .mark_chapters_read_for_chunk(source, chunk, sibling)
+                .await?;
+        }
+
+        Ok(marked)
+    }
+
+    /// One chunk of [`Self::mark_chapters_read_matching_numbers`]: eligibility
+    /// is decided by this statement, not read beforehand, so a source refresh
+    /// cannot land between a check and the write.
+    async fn mark_chapters_read_for_chunk(
+        &self,
+        source: &MangaId,
+        source_chapter_ids: &[ChapterId],
+        sibling: &MangaId,
+    ) -> Result<u64> {
+        let mut builder = QueryBuilder::new(MARK_READ_HEAD);
+        builder
+            .push_bind(source.source_id().value())
+            .push(" AND source_info.manga_id = ")
+            .push_bind(source.value())
+            .push(MARK_READ_BETWEEN)
+            .push_bind(sibling.source_id().value())
+            .push(" AND ci.manga_id = ")
+            .push_bind(sibling.value())
+            .push(MARK_READ_BEFORE_SELECTOR)
+            .push_bind(source.source_id().value())
+            .push(MARK_READ_SELECTOR_REST)
+            .push_bind(source.value())
+            .push(MARK_READ_SELECTOR_IDS)
+            .push_tuples(source_chapter_ids, |mut b, id| {
+                b.push_bind(id.value());
+            })
+            .push(MARK_READ_TAIL);
+
+        let result = builder.build().execute(&*self.pool.read().await).await?;
+
+        Ok(result.rows_affected())
     }
 
     pub async fn get_manga_library_and_status(&self) -> Result<Vec<(MangaId, PublishingStatus)>> {
@@ -1937,6 +2091,26 @@ impl Database {
         Ok(())
     }
 
+    /// The stored reading status id, `None` when the manga has no row.
+    ///
+    /// Test-only: nothing in production needs a single manga's status row back.
+    #[cfg(test)]
+    pub async fn find_manga_status_id(&self, manga_id: &MangaId) -> Result<Option<i64>> {
+        let row: Option<(i64,)> = sqlx::query_as(
+            r#"
+            SELECT status_id
+            FROM manga_reading_status
+            WHERE source_id = ?1 AND manga_id = ?2
+            "#,
+        )
+        .bind(manga_id.source_id().value())
+        .bind(manga_id.value())
+        .fetch_optional(&*self.pool.read().await)
+        .await?;
+
+        Ok(row.map(|(status_id,)| status_id))
+    }
+
     /// Recomputes a manga's reading status from its read progress, moving
     /// it forward only: automation never moves a manga backward and never
     /// assigns Dropped.
@@ -2334,6 +2508,11 @@ impl MangaLibraryRow {
     pub fn manga_id(self) -> MangaId {
         MangaId::from_strings(self.source_id, self.manga_id)
     }
+}
+
+struct SiblingRow {
+    source_id: String,
+    manga_id: String,
 }
 
 #[derive(sqlx::FromRow)]
