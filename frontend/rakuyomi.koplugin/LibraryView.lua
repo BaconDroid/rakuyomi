@@ -696,6 +696,16 @@ function LibraryView:onContextMenuChoice(item)
           setReadingStatus(manga)
         end,
       },
+      {
+        text = Icons.SYNC .. " " .. _("Sync read chapters"),
+        callback = function()
+          UIManager:close(dialog_context_menu)
+
+          ChapterListing:syncReadState(manga, function()
+            self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
+          end)
+        end,
+      },
     },
   }
 

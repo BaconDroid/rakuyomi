@@ -69,6 +69,10 @@ pub fn routes() -> Router<State> {
             "/mangas/{source_id}/{manga_id}/mark-as-read",
             post(mark_chapters_as_read),
         )
+        .route(
+            "/mangas/{source_id}/{manga_id}/sync-read-state",
+            post(sync_read_state),
+        )
         // FIXME i dont think the route should be named download because it doesnt
         // always download the file...
         .route(
@@ -587,6 +591,17 @@ async fn refresh_manga_details(
         .await?;
 
     Ok(Json(()))
+}
+
+async fn sync_read_state(
+    StateExtractor(State { database, .. }): StateExtractor<State>,
+    Path(params): Path<MangaChaptersPathParams>,
+) -> Result<Json<usize>, AppError> {
+    let manga_id = MangaId::from(params);
+
+    let marked = usecases::sync_read_state_with_same_title(&database, &manga_id).await?;
+
+    Ok(Json(marked))
 }
 
 async fn mark_chapters_as_read(

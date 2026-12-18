@@ -90,6 +90,7 @@ pub use list_installed_sources::list_installed_sources;
 pub use list_tracking_bindings::list_tracking_bindings;
 pub use mark_chapter_as_read::mark_chapter_as_read;
 pub use mark_chapters_as_read::mark_chapters_as_read;
+pub use mirror_read_state::sync_read_state_with_same_title;
 pub use oauth_bridge::{poll_oauth_status, start_oauth_session, OAuthService};
 pub use refresh_manga_chapters::refresh_manga_chapters;
 pub use refresh_manga_details::refresh_manga_details;

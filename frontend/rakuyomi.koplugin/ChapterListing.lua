@@ -725,6 +725,35 @@ function ChapterListing:refreshChapters()
   end)
 end
 
+--- Synchronises the read state of `manga` with the other library entries that
+--- have the same title, in both directions.
+--- @param manga Manga
+--- @param callback nil|function
+function ChapterListing:syncReadState(manga, callback)
+  Trapper:wrap(function()
+    local response = LoadingDialog:showAndRun(
+      _("Syncing read chapters..."),
+      function()
+        return Backend.syncReadState(manga.source.id, manga.id)
+      end
+    )
+
+    if response.type == 'ERROR' then
+      ErrorDialog:show(response.message)
+
+      return
+    end
+
+    UIManager:show(InfoMessage:new {
+      text = _("Synced read chapters"),
+    })
+
+    if callback ~= nil then
+      callback()
+    end
+  end)
+end
+
 --- @param manga Manga
 --- @param read boolean mode mark read or unread
 --- @param callback nil|function(number)
@@ -1207,6 +1236,19 @@ function ChapterListing:openMenu()
 
           ChapterListing:openMarkDialog(self.manga, false, function()
             self:refreshChapters()
+          end)
+        end
+      }
+    },
+    {
+      {
+        text = Icons.SYNC .. " " .. _("Sync read chapters"),
+        callback = function()
+          UIManager:close(dialog)
+
+          ChapterListing:syncReadState(self.manga, function()
+            self.raw_chapters = {}
+            self:updateChapterList()
           end)
         end
       }

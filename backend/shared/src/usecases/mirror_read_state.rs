@@ -5,6 +5,47 @@ use crate::{
     model::{ChapterId, MangaId},
 };
 
+/// Syncs read state between `manga_id` and every other library entry with an
+/// exactly equal title, in both directions.
+///
+/// Triggered by the user from the entry's menu: reads what is marked read on
+/// the triggered entry, what is marked read on each sibling, and marks the
+/// matching chapter numbers read on the other side. Returns how many chapter
+/// rows were newly marked.
+pub async fn sync_read_state_with_same_title(db: &Database, manga_id: &MangaId) -> Result<usize> {
+    let siblings = db.get_library_siblings_by_title(manga_id).await?;
+    if siblings.is_empty() {
+        return Ok(0);
+    }
+
+    let mut group = vec![manga_id.clone()];
+    group.extend(siblings);
+
+    let mut marked = 0;
+    for entry in &group {
+        let read_ids = read_chapter_ids_of(db, entry).await?;
+        if read_ids.is_empty() {
+            continue;
+        }
+        marked += mirror_read_state_to_same_title(db, entry, &read_ids)
+            .await?
+            .len();
+    }
+
+    Ok(marked)
+}
+
+/// The chapter ids of `manga_id` that are currently marked read.
+async fn read_chapter_ids_of(db: &Database, manga_id: &MangaId) -> Result<Vec<ChapterId>> {
+    let states = db.find_chapter_states_for_manga(manga_id).await?;
+
+    Ok(states
+        .into_iter()
+        .filter(|(_, state)| state.read)
+        .map(|(chapter_id, _)| ChapterId::new(manga_id.clone(), chapter_id))
+        .collect())
+}
+
 /// Marks the same chapters read on every other library entry with an exactly
 /// equal title.
 ///
@@ -356,5 +397,70 @@ mod tests {
             vec![ChapterId::new(buddy.clone(), "ch-2".to_owned())],
             "an already-read chapter is not reported as newly marked, so a caller can invalidate only what changed"
         );
+    }
+
+    #[tokio::test]
+    async fn syncs_both_directions_with_the_same_title() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0, 3.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0, 3.0]).await;
+
+        // Each entry knows a chapter the other does not.
+        db.mark_chapter_as_read(&chapter_of(&chikari, 2.0), Some(true))
+            .await
+            .unwrap();
+        db.mark_chapter_as_read(&chapter_of(&buddy, 1.0), Some(true))
+            .await
+            .unwrap();
+
+        sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert!(
+            is_read(&db, &buddy, "ch-2").await,
+            "what the triggered entry has read reaches the sibling"
+        );
+        assert!(
+            is_read(&db, &chikari, "ch-1").await,
+            "what the sibling has read reaches the triggered entry"
+        );
+        assert!(!is_read(&db, &chikari, "ch-3").await);
+        assert!(!is_read(&db, &buddy, "ch-3").await);
+    }
+
+    #[tokio::test]
+    async fn syncs_through_a_sibling_added_with_its_own_progress() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        db.mark_chapter_as_read(&chapter_of(&buddy, 2.0), Some(true))
+            .await
+            .unwrap();
+
+        let marked = sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 1, "only the newly marked row is counted");
+        assert!(is_read(&db, &chikari, "ch-2").await);
+    }
+
+    #[tokio::test]
+    async fn syncing_without_a_same_title_entry_does_nothing() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0]).await;
+        seed(&db, "novelbuddy", "b", "Other Title", &[1.0]).await;
+
+        db.mark_chapter_as_read(&chapter_of(&chikari, 1.0), Some(true))
+            .await
+            .unwrap();
+
+        let marked = sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 0);
     }
 }
