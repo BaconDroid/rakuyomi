@@ -70,8 +70,8 @@ const MARK_READ_BEFORE_IN: &str = " AND ci.chapter_number IS NOT NULL \
      AND source_info.title IS NOT NULL \
      AND sibling_info.title = source_info.title \
      AND sibling_info.source_id <> source_info.source_id \
-     AND EXISTS ( \
-         SELECT 1 \
+     AND ci.chapter_number IN ( \
+         SELECT src.chapter_number \
          FROM chapter_informations AS src \
          JOIN chapter_state AS src_state \
            ON src_state.source_id = src.source_id \
@@ -81,7 +81,6 @@ const MARK_READ_BEFORE_IN: &str = " AND ci.chapter_number IS NOT NULL \
          WHERE src.source_id = source_info.source_id \
            AND src.manga_id = source_info.manga_id \
            AND src.chapter_number IS NOT NULL \
-           AND ci.chapter_number = src.chapter_number \
            AND src.chapter_id IN ";
 
 const MARK_READ_TAIL: &str = ") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE \

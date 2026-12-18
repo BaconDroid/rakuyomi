@@ -36,10 +36,10 @@ pub async fn sync_read_state_with_same_title(db: &Database, manga_id: &MangaId) 
         marked += mark_from_source(db, source, &group).await?;
     }
 
-    if marked > 0 {
-        db.sync_reading_status_with_progress(manga_id.source_id().value(), manga_id.value())
-            .await?;
-    }
+    // Unconditional on purpose: a retry after a partial run can find no new
+    // row to mark while the triggered entry's status still needs to catch up.
+    db.sync_reading_status_with_progress(manga_id.source_id().value(), manga_id.value())
+        .await?;
 
     Ok(marked)
 }
@@ -581,6 +581,30 @@ mod tests {
         assert!(
             !is_read(&db, &same_source, "ch-5").await,
             "the sync only pairs entries from different sources"
+        );
+    }
+
+    #[tokio::test]
+    async fn recomputes_the_triggered_status_even_when_no_row_changes() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        mark_read(&db, &chikari, 1.0).await;
+        mark_read(&db, &buddy, 1.0).await;
+        db.set_manga_status(chikari.source_id().value(), chikari.value(), 1)
+            .await
+            .unwrap();
+
+        let marked = sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 0, "both entries already had the chapter read");
+        assert_eq!(
+            db.find_manga_status_id(&chikari).await.unwrap(),
+            Some(2),
+            "a retry with nothing new to mark still repairs the entry's status"
         );
     }
 }
