@@ -257,7 +257,7 @@ impl Database {
     /// number of one of `source_chapter_ids` on `source`, and returns how many
     /// chapter rows were newly marked.
     ///
-    /// One statement per chunk of `BIND_LIMIT - 4` ids, so eligibility is
+    /// One statement per chunk of `BIND_LIMIT - 6` ids, so eligibility is
     /// decided at write time: the numbers the origin currently has, the chapters
     /// the sibling currently has and their current read state are all read in
     /// the same statement that writes. A source refresh that renumbers a chapter
