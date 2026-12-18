@@ -43,6 +43,51 @@ impl Clone for Database {
 
 const BIND_LIMIT: usize = 32766;
 
+/// The write that marks a sibling's chapters read when the origin has the same
+/// chapter number marked read.
+///
+/// Membership and exact title equality are rechecked here rather than trusted
+/// from the lookup, so a removal or retitle between the two cannot land.
+const MARK_READ_HEAD: &str = "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
+     SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
+     FROM chapter_informations AS ci \
+     JOIN manga_library AS sibling_lib \
+         ON sibling_lib.source_id = ci.source_id \
+         AND sibling_lib.manga_id = ci.manga_id \
+     JOIN manga_informations AS sibling_info \
+         ON sibling_info.source_id = ci.source_id \
+         AND sibling_info.manga_id = ci.manga_id \
+     JOIN manga_informations AS source_info \
+         ON source_info.source_id = ";
+
+const MARK_READ_BETWEEN: &str = " JOIN manga_library AS source_lib \
+         ON source_lib.source_id = source_info.source_id \
+         AND source_lib.manga_id = source_info.manga_id \
+     WHERE ci.source_id = ";
+
+const MARK_READ_BEFORE_IN: &str = " AND ci.chapter_number IS NOT NULL \
+     AND sibling_info.title IS NOT NULL \
+     AND source_info.title IS NOT NULL \
+     AND sibling_info.title = source_info.title \
+     AND EXISTS ( \
+         SELECT 1 \
+         FROM chapter_informations AS src \
+         JOIN chapter_state AS src_state \
+           ON src_state.source_id = src.source_id \
+          AND src_state.manga_id = src.manga_id \
+          AND src_state.chapter_id = src.chapter_id \
+          AND src_state.read = 1 \
+         WHERE src.source_id = source_info.source_id \
+           AND src.manga_id = source_info.manga_id \
+           AND src.chapter_number IS NOT NULL \
+           AND ci.chapter_number = src.chapter_number \
+           AND src.chapter_id IN ";
+
+const MARK_READ_TAIL: &str = ") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE \
+     cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id \
+     AND cs.chapter_id = ci.chapter_id AND cs.read = 1) \
+     ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1";
+
 // FIXME add proper error handling
 impl Database {
     pub async fn new(filename: &Path) -> Result<Self> {
@@ -240,60 +285,20 @@ impl Database {
         source_chapter_ids: &[ChapterId],
         sibling: &MangaId,
     ) -> Result<u64> {
-        let mut builder = QueryBuilder::new(
-            "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
-             SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
-             FROM chapter_informations AS ci \
-             JOIN manga_library AS sibling_lib \
-                 ON sibling_lib.source_id = ci.source_id \
-                 AND sibling_lib.manga_id = ci.manga_id \
-             JOIN manga_informations AS sibling_info \
-                 ON sibling_info.source_id = ci.source_id \
-                 AND sibling_info.manga_id = ci.manga_id \
-             JOIN manga_informations AS source_info \
-                 ON source_info.source_id = ",
-        );
+        let mut builder = QueryBuilder::new(MARK_READ_HEAD);
         builder
             .push_bind(source.source_id().value())
             .push(" AND source_info.manga_id = ")
             .push_bind(source.value())
-            .push(
-                " JOIN manga_library AS source_lib \
-                    ON source_lib.source_id = source_info.source_id \
-                    AND source_lib.manga_id = source_info.manga_id \
-                  WHERE ci.source_id = ",
-            )
+            .push(MARK_READ_BETWEEN)
             .push_bind(sibling.source_id().value())
             .push(" AND ci.manga_id = ")
             .push_bind(sibling.value())
-            .push(
-                " AND ci.chapter_number IS NOT NULL \
-                  AND sibling_info.title IS NOT NULL \
-                  AND source_info.title IS NOT NULL \
-                  AND sibling_info.title = source_info.title \
-                  AND EXISTS ( \
-                    SELECT 1 \
-                    FROM chapter_informations AS src \
-                    JOIN chapter_state AS src_state \
-                      ON src_state.source_id = src.source_id \
-                     AND src_state.manga_id = src.manga_id \
-                     AND src_state.chapter_id = src.chapter_id \
-                     AND src_state.read = 1 \
-                    WHERE src.source_id = source_info.source_id \
-                      AND src.manga_id = source_info.manga_id \
-                      AND src.chapter_number IS NOT NULL \
-                      AND ci.chapter_number = src.chapter_number \
-                      AND src.chapter_id IN ",
-            )
+            .push(MARK_READ_BEFORE_IN)
             .push_tuples(source_chapter_ids, |mut b, id| {
                 b.push_bind(id.value());
             })
-            .push(
-                ") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE \
-                 cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id \
-                 AND cs.chapter_id = ci.chapter_id AND cs.read = 1) \
-                 ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1",
-            );
+            .push(MARK_READ_TAIL);
 
         let result = builder.build().execute(&*self.pool.read().await).await?;
 
