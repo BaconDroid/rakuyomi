@@ -1,7 +1,7 @@
 # Upstreaming plan - fork > yuuki-kagura/rakuyomi
 
 Plan of match for porting fork-authored work to the new upstream
-(`upstream` = yuuki-kagura/rakuyomi, 1.43.8 / `2bbbc40` as of 2026-11-22).
+(`upstream` = yuuki-kagura/rakuyomi, 1.43.12 / `75c8464` as of 2026-12-13).
 Constraint from the maintainer: small PRs, independent, mergeable in any order.
 
 Operational limit, set 2026-12-12 from what actually merged there: **at most ~100
@@ -225,7 +225,7 @@ its hot-reload delta cannot be applied from the old `98d16ad` base. The source-l
 URL/default-entry carve-outs are already present upstream and should be removed
 from any future PR scope. Wave 3 remains gated on wave 1 acceptance.
 
-## Current gate (2026-11-22)
+## Current gate (2026-11-22) - superseded by the 2026-12-18 revision at the end
 
 Phase 3 is the next planned implementation wave after Phase 1 is completely
 merged upstream. Until every Phase-1 PR is merged or explicitly closed, do not
@@ -239,3 +239,74 @@ the existing plan remains the source of truth while upstream reviews the open
 Phase-1 PRs. Create or update a Phase-3 issue only when the gate clears and the
 three final diffs have been regenerated.
 
+## Plan revision (2026-12-18) - current state, re-sliced gate, same-title read-state sync
+
+### State
+
+- `upstream/main` is 1.43.12 (`75c8464`, 2026-12-13). Merged since the 1.43.8
+  baseline: #5 (`b3303ad`), #23 (`03896eb`, HTTP status code instead of a store
+  handle) and #24 (`4a52cc2`, reject HTML bodies in the final CBZ guard). #6-#9
+  are closed (2026-12-12); wave 1 is over.
+- Open upstream PRs: #25 (`pr/backend-liveness-min`, +69 -14, base `75c8464`,
+  opened 2026-12-14) and #26 (`pr/source-settings-stored-false`, +4 -1, base
+  `75c8464`, opened 2026-12-16). Both are MERGEABLE.
+- Fork `main` is v1.46.0 (`4b24fe0`, 2026-12-18). Issue #42 was closed as
+  NOT_PLANNED pointing here, so this file is the only upstreaming tracker.
+
+### Gate (supersedes the 2026-11-22 gate)
+
+The old gate condition (every wave-1 PR merged or closed) is met: #5 merged,
+#6-#9 closed, #23/#24 merged. Keep one small PR in flight instead: open no
+wave-3 or sync PR while #25/#26 are open. When they clear, continue wave 3 in
+the recorded order - PR12 (+78 -0, fits the ~100-line cap), then PR14 (~+180 -15,
+over the cap: re-slice), then PR11 (~+740 -70 plus ~+200 generated `.sqlx`
+caches, far over the cap: re-slice before opening). Wave 2 is still queued:
+1b (+6 -6), 2 (+24 -23) and 3 (+39 -18) fit; 6 (+165 -30) exceeds the cap and
+needs re-slicing too.
+
+PR11's split must land before the same-title read-state sync below: its usecase
+calls reading status's `Database::sync_reading_status_with_progress` and its
+library context-menu entry shares a row with PR11's `Set reading status`. The
+DB lookup and mark-read write (S1/S2) need no reading-status code, so they may
+be proposed earlier if the maintainer is receptive; S3/S4 wait for PR11.
+
+### Same-title read-state sync (#80, fork commit 4b24fe0)
+
+Squash net: 10 files, +1018. Shipped upstream content is ~380 lines after the
+lean stripping: the 25 tests (617 lines in `usecases/mirror_read_state/tests.rs`
+and `tests/write_guards.rs`) stay on the fork, as do the test-only
+`find_manga_status_id` (20 lines, `#[cfg(test)]`) and the private-fn docs and
+inline comments. One new `.sqlx` cache entry (38 lines) ships with the sibling
+query; the `QueryBuilder` write has no cache entry. Both tables and columns the
+queries read exist identically on upstream 1.43.12.
+
+Rules the PR bodies must state: exact title equality (no normalisation), library
+entries only, different sources only, non-empty titles, same stored
+`chapter_number`, only `read = true` propagates, only unread chapters are
+written (`read = 0` is never written), manual button only, both directions,
+triggered entry's status recomputed, siblings' status rows untouched, no
+tracking contact.
+
+| PR | Branch | Scope | Raw diff | Fits ~100 | Depends on |
+|----|--------|-------|----------|-----------|------------|
+| S1 | `pr/sync-1-siblings-lookup` | `Database::get_library_siblings_by_title` (`database.rs:222`), `SiblingRow` (`:2513`), new `.sqlx` entry | +82 -0 (44 DB, 38 cache) | yes | nothing |
+| S2 | `pr/sync-2-mark-matching` | `MARK_READ_*` fragments (`database.rs:46-93`), `Database::mark_chapters_read_matching_numbers` (`:267`), `mark_chapters_read_for_chunk` (`:291`) | +111 -0 (~+100 lean) | yes after stripping private docs/inline comment | nothing; adjacent hunks with S1, resolution take both |
+| S3 | `pr/sync-3-endpoint` | `usecases/mirror_read_state.rs` (`:27`), `usecases/mod.rs`, route `POST /mangas/{source_id}/{manga_id}/sync-read-state` (`manga/routes.rs:73,596`) | +117 -0 (~+106 lean) | no (over by ~6) | S1, S2; PR11 (`sync_reading_status_with_progress`) |
+| S4 | `pr/sync-4-ui` | `Backend.syncReadState` (`Backend.lua:709`), `ChapterListing:syncReadState` (`ChapterListing.lua:732`) + chapter-list menu row, LibraryView context-menu row | +67 -0 | yes | S3 at runtime; PR11 for the LibraryView row anchor |
+
+S1 and S2 only add methods, so they can land in any order; S3 compiles only once
+both are in; S4 applies independently but only works against the S3 route. S3 is
+the only slice over the cap in raw form (117; ~106 after stripping the private
+docs and inline comment): if the cap is held exact, trim the rustdoc on
+`sync_read_state_with_same_title` (keep a short summary - public docs stay) or
+drop the `usecases/mod.rs` re-export and call
+`mirror_read_state::sync_read_state_with_same_title` from the route.
+
+Validation per PR (lean, same gates as the fork): S1 `cargo sqlx prepare --check`
+against a freshly migrated DB (new cache entry), `cargo fmt --all --check` and
+`cargo test -p shared`; S2/S3 `cargo fmt --all --check`, `cargo check -p shared`,
+`cargo clippy -p shared`, `cargo test -p shared`; S4 `luacheck`
+`frontend/rakuyomi.koplugin` (0/0) and `busted --lua=luajit -C . .` (27 pass).
+No test files ship upstream; the PR bodies say so.
+
+Total sync wave: 4 PRs, ~380 lines raw (~360 lean), against 1018 in the squash.
