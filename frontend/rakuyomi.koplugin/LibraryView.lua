@@ -702,7 +702,9 @@ function LibraryView:onContextMenuChoice(item)
           UIManager:close(dialog_context_menu)
 
           ChapterListing:syncReadState(manga, function()
-            self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
+            self:fetchAndShow(self.current_playlist, function()
+              UIManager:close(self)
+            end, { hideTopClose = self.hide_top_close })
           end)
         end,
       },

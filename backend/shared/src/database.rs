@@ -177,6 +177,9 @@ impl Database {
             JOIN manga_informations AS sibling_info
                 ON sibling_info.source_id = sibling.source_id
                 AND sibling_info.manga_id = sibling.manga_id
+            JOIN manga_library AS self_lib
+                ON self_lib.source_id = ?1
+                AND self_lib.manga_id = ?2
             JOIN manga_informations AS self_info
                 ON self_info.source_id = ?1
                 AND self_info.manga_id = ?2
@@ -241,27 +244,56 @@ impl Database {
             "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
              SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
              FROM chapter_informations AS ci \
-             WHERE ci.source_id = ",
+             JOIN manga_library AS sibling_lib \
+                 ON sibling_lib.source_id = ci.source_id \
+                 AND sibling_lib.manga_id = ci.manga_id \
+             JOIN manga_informations AS sibling_info \
+                 ON sibling_info.source_id = ci.source_id \
+                 AND sibling_info.manga_id = ci.manga_id \
+             JOIN manga_informations AS source_info \
+                 ON source_info.source_id = ",
         );
         builder
+            .push_bind(source.source_id().value())
+            .push(" AND source_info.manga_id = ")
+            .push_bind(source.value())
+            .push(
+                " JOIN manga_library AS source_lib \
+                    ON source_lib.source_id = source_info.source_id \
+                    AND source_lib.manga_id = source_info.manga_id \
+                  WHERE ci.source_id = ",
+            )
             .push_bind(sibling.source_id().value())
             .push(" AND ci.manga_id = ")
             .push_bind(sibling.value())
-            .push(" AND ci.chapter_number IS NOT NULL AND ci.chapter_number IN (")
             .push(
-                "SELECT src.chapter_number FROM chapter_informations AS src WHERE src.source_id = ",
+                " AND ci.chapter_number IS NOT NULL \
+                  AND sibling_info.title IS NOT NULL \
+                  AND source_info.title IS NOT NULL \
+                  AND sibling_info.title = source_info.title \
+                  AND EXISTS ( \
+                    SELECT 1 \
+                    FROM chapter_informations AS src \
+                    JOIN chapter_state AS src_state \
+                      ON src_state.source_id = src.source_id \
+                     AND src_state.manga_id = src.manga_id \
+                     AND src_state.chapter_id = src.chapter_id \
+                     AND src_state.read = 1 \
+                    WHERE src.source_id = source_info.source_id \
+                      AND src.manga_id = source_info.manga_id \
+                      AND src.chapter_number IS NOT NULL \
+                      AND ci.chapter_number = src.chapter_number \
+                      AND src.chapter_id IN ",
             )
-            .push_bind(source.source_id().value())
-            .push(" AND src.manga_id = ")
-            .push_bind(source.value())
-            .push(" AND src.chapter_number IS NOT NULL AND src.chapter_id IN ")
             .push_tuples(source_chapter_ids, |mut b, id| {
                 b.push_bind(id.value());
             })
-            .push(") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE ")
-            .push("cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id ")
-            .push("AND cs.chapter_id = ci.chapter_id AND cs.read = 1)")
-            .push(" ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1");
+            .push(
+                ") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE \
+                 cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id \
+                 AND cs.chapter_id = ci.chapter_id AND cs.read = 1) \
+                 ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1",
+            );
 
         let result = builder.build().execute(&*self.pool.read().await).await?;
 

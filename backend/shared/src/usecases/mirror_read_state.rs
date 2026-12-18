@@ -481,4 +481,89 @@ mod tests {
             }
         }
     }
+
+    #[tokio::test]
+    async fn does_nothing_when_the_origin_is_not_in_the_library() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[5.0]).await;
+
+        mark_read(&db, &chikari, 5.0).await;
+        db.remove_manga_from_library(chikari.clone()).await.unwrap();
+
+        let marked = sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 0);
+        assert!(
+            !is_read(&db, &buddy, "ch-5").await,
+            "a cached entry the user does not follow must not seed a sync"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_write_rechecks_library_membership() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[5.0]).await;
+
+        mark_read(&db, &chikari, 5.0).await;
+        db.remove_manga_from_library(buddy.clone()).await.unwrap();
+
+        let marked = db
+            .mark_chapters_read_matching_numbers(&chikari, &[chapter_of(&chikari, 5.0)], &buddy)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 0);
+        assert!(!is_read(&db, &buddy, "ch-5").await);
+    }
+
+    #[tokio::test]
+    async fn the_write_rechecks_the_title() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[5.0]).await;
+
+        mark_read(&db, &chikari, 5.0).await;
+        db.upsert_cached_manga_information(&[crate::model::MangaInformation {
+            id: buddy.clone(),
+            title: Some("Love Letter From the Future".to_owned()),
+            author: None,
+            artist: None,
+            cover_url: None,
+            viewer: Default::default(),
+        }])
+        .await
+        .unwrap();
+
+        let marked = db
+            .mark_chapters_read_matching_numbers(&chikari, &[chapter_of(&chikari, 5.0)], &buddy)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 0);
+        assert!(
+            !is_read(&db, &buddy, "ch-5").await,
+            "a title change between the lookup and the write must stop the write"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_write_requires_the_source_chapter_to_still_be_read() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[5.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[5.0]).await;
+
+        // Unread on the origin: a stale read id passed to the write must not
+        // copy the flag.
+        let marked = db
+            .mark_chapters_read_matching_numbers(&chikari, &[chapter_of(&chikari, 5.0)], &buddy)
+            .await
+            .unwrap();
+
+        assert_eq!(marked, 0);
+        assert!(!is_read(&db, &buddy, "ch-5").await);
+    }
 }
