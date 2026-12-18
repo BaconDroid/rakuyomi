@@ -256,13 +256,34 @@ three final diffs have been regenerated.
 ### Gate (supersedes the 2026-11-22 gate)
 
 The old gate condition (every wave-1 PR merged or closed) is met: #5 merged,
-#6-#9 closed, #23/#24 merged. Keep one small PR in flight instead: open no
-wave-3 or sync PR while #25/#26 are open. When they clear, continue wave 3 in
-the recorded order - PR12 (+78 -0, fits the ~100-line cap), then PR14 (~+180 -15,
+#6-#9 closed, #23/#24 merged. Keep one small PR in flight: open nothing new
+while #25/#26 are open. When they clear, the small-fixes wave below goes first,
+one PR at a time; wave 3 features start only after it. Then wave 3 in the
+recorded order - PR12 (+78 -0, fits the ~100-line cap), then PR14 (~+180 -15,
 over the cap: re-slice), then PR11 (~+740 -70 plus ~+200 generated `.sqlx`
 caches, far over the cap: re-slice before opening). Wave 2 is still queued:
 1b (+6 -6), 2 (+24 -23) and 3 (+39 -18) fit; 6 (+165 -30) exceeds the cap and
 needs re-slicing too.
+
+### Small-fixes wave - before any feature (2026-12-18)
+
+Fork fixes from 2026-12-16/17 that touch upstream-shared code, match the shape
+upstream accepts (#23, #24, #26: 4 to ~70 changed lines), and are ported from
+fork `main` onto a fresh branch off `upstream/main`. Ordered by expected
+positive impact (severity x reachability), the order to open them, one in
+flight; tests stay on the fork.
+
+| Order | Fork PR | Branch | Files | Lean diff | Fits ~100 | Port notes |
+|-------|---------|--------|-------|-----------|-----------|------------|
+| 1 | #55 | `pr/download-cancel-reaches-job` | `ChapterListing.lua` | +35 -12 | yes | every cancel from the reader currently reports success without stopping the backend: the job is created inside `Trapper:wrap` so the parent's `job_id` stays nil. Upstream `downloadChapter` is the same except the `if download_job.started then` guard in `onCancel`, which stays. |
+| 2 | #59 | `pr/settings-path-before-persist` | `settings/routes.rs`, `settings/implementation.rs`, `usecases/update_settings.rs` | +58 -8 (test stripped) | yes | rejected path persisted before validation and runtime/disk drift after restart; `save_to_file` truncated before serialising. `implementation.rs` and `update_settings.rs` are identical to upstream; `routes.rs` differs only by an unrelated log line; `tempfile` is already a shared dependency. |
+| 3 | #77 | `pr/chapter-order-from-list` | `findNextChapter.lua`, `findPreviousChapter.lua`, new `listIsDescending.lua` | +43 -0 | yes | next/previous fallback assumed newest-first; pre-fix files are byte-identical to upstream and upstream callers also pass no `is_desc`. |
+| 4 | #62 | `pr/search-next-page-guard` | `MangaSearchResults.lua` | +67 -40 raw | trim | double "Next page" tap fetches and appends the same page twice (related #52). Upstream file matches apart from the reading-status menu (10 lines). The guard, release on raise and the copied `loading_next_page` flag are the fix; the `fetchNextPage` extraction pushes it over the cap and can be dropped. |
+| 5 | #60+#67 | `pr/keiyoushi-resolution-message` | `keiyoushi/mod.rs` | +17 -4 | yes | `JvmError::Resolution` wall of descriptors becomes a readable message with the descriptor kept at `warn`. Upstream block at `mod.rs:537-543` is identical; `JvmError` is already imported and `log::warn!` already used in the file. |
+| 6 | #58 | `pr/cookie-bump` | `Cargo.lock` | +2 -2 | yes | bump `cookie` 0.18.2 -> 0.18.4 and its checksum only; drop the fork's unrelated `syn 3.0.9 -> 2.0.119` drift (that entry is not in upstream's lock). |
+
+Not ported: the storage tmpfs/remount chain (#57, #64, #65, #66, #71, #74 - fork
+storage/reading-status code), tests/CI/docs (#56, #61, #63, #69, #72, #73, #76).
 
 PR11's split must land before the same-title read-state sync below: its usecase
 calls reading status's `Database::sync_reading_status_with_progress` and its
