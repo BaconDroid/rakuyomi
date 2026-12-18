@@ -15,9 +15,11 @@ use crate::{
 /// unmarks progress made on the other.
 ///
 /// The siblings' reading status rows are not touched, so an entry the user was
-/// not reading does not appear to move. A tracking service is not contacted
-/// here, but a sibling's own progress snapshot does count mirrored rows, so a
-/// later push for that entry reports them.
+/// not reading does not appear to move. The triggered entry's own status is
+/// recomputed from its progress, the same as after any other read-state write.
+/// A tracking service is not contacted here, but a sibling's own progress
+/// snapshot does count mirrored rows, so a later push for that entry reports
+/// them.
 ///
 /// Returns how many chapter rows were newly marked.
 pub async fn sync_read_state_with_same_title(db: &Database, manga_id: &MangaId) -> Result<u64> {
@@ -45,6 +47,11 @@ pub async fn sync_read_state_with_same_title(db: &Database, manga_id: &MangaId) 
                 .mark_chapters_read_matching_numbers(source, &read_ids, sibling)
                 .await?;
         }
+    }
+
+    if marked > 0 {
+        db.sync_reading_status_with_progress(manga_id.source_id().value(), manga_id.value())
+            .await?;
     }
 
     Ok(marked)
@@ -418,5 +425,53 @@ mod tests {
             .unwrap();
 
         assert_eq!(marked, 0);
+    }
+
+    #[tokio::test]
+    async fn advances_the_triggered_entry_status_after_syncing() {
+        let (_dir, db) = db().await;
+        let chikari = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0]).await;
+        let buddy = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0]).await;
+
+        mark_read(&db, &chikari, 1.0).await;
+        mark_read(&db, &buddy, 2.0).await;
+        assert_eq!(
+            db.find_manga_status_id(&chikari).await.unwrap(),
+            Some(2),
+            "one of two read puts the entry in Reading"
+        );
+
+        sync_read_state_with_same_title(&db, &chikari)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            db.find_manga_status_id(&chikari).await.unwrap(),
+            Some(3),
+            "all chapters read with no publishing status is the completed-by-progress status"
+        );
+    }
+
+    #[tokio::test]
+    async fn unions_progress_across_three_same_title_entries() {
+        let (_dir, db) = db().await;
+        let a = seed(&db, "chikari", "a", "Love Letter", &[1.0, 2.0, 3.0]).await;
+        let b = seed(&db, "novelbuddy", "b", "Love Letter", &[1.0, 2.0, 3.0]).await;
+        let c = seed(&db, "othersource", "c", "Love Letter", &[1.0, 2.0, 3.0]).await;
+
+        mark_read(&db, &a, 1.0).await;
+        mark_read(&db, &b, 2.0).await;
+        mark_read(&db, &c, 3.0).await;
+
+        sync_read_state_with_same_title(&db, &a).await.unwrap();
+
+        for entry in [&a, &b, &c] {
+            for chapter in ["ch-1", "ch-2", "ch-3"] {
+                assert!(
+                    is_read(&db, entry, chapter).await,
+                    "{chapter} must be read on every entry in the group"
+                );
+            }
+        }
     }
 }

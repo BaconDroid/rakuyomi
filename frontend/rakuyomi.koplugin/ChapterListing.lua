@@ -744,8 +744,11 @@ function ChapterListing:syncReadState(manga, callback)
       return
     end
 
+    local marked = response.body or 0
     UIManager:show(InfoMessage:new {
-      text = _("Synced read chapters"),
+      text = marked > 0
+          and string.format(_("Synced %d chapters"), marked)
+          or _("Nothing to sync"),
     })
 
     if callback ~= nil then
