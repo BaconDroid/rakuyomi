@@ -273,8 +273,8 @@ be proposed earlier if the maintainer is receptive; S3/S4 wait for PR11.
 ### Same-title read-state sync (#80, fork commit 4b24fe0)
 
 Squash net: 10 files, +1018. Shipped upstream content is ~380 lines after the
-lean stripping: the 25 tests (617 lines in `usecases/mirror_read_state/tests.rs`
-and `tests/write_guards.rs`) stay on the fork, as do the test-only
+lean stripping: the 25 tests (617 lines in `usecases/mirror_read_state/tests.rs` and
+`usecases/mirror_read_state/tests/write_guards.rs`) stay on the fork, as do the test-only
 `find_manga_status_id` (20 lines, `#[cfg(test)]`) and the private-fn docs and
 inline comments. One new `.sqlx` cache entry (38 lines) ships with the sibling
 query; the `QueryBuilder` write has no cache entry. Both tables and columns the
