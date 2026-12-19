@@ -1,3 +1,10 @@
+## [1.46.4](https://github.com/BaconDroid/rakuyomi/compare/v1.46.3...v1.46.4) (2026-12-19)
+
+
+### Bug Fixes
+
+* **storage:** create the poster directory from one path snapshot ([#85](https://github.com/BaconDroid/rakuyomi/issues/85)) ([6b445b7](https://github.com/BaconDroid/rakuyomi/commit/6b445b7721be36dcd1168d40b7bcdd8d85c43990))
+
 ## [1.46.3](https://github.com/BaconDroid/rakuyomi/compare/v1.46.2...v1.46.3) (2026-12-19)
 
 
