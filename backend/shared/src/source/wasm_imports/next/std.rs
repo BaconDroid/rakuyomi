@@ -269,7 +269,7 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use wasmi::{Engine, Module, Store};
+    use wasmi::{Engine, Memory, Module, Store};
 
     const PARSE_DATE_WAT: &str = r#"
     (module
@@ -313,6 +313,12 @@ mod tests {
         (engine, module, store)
     }
 
+    fn write_string(memory: &Memory, store: &mut Store<WasmStore>, offset: u32, value: &str) {
+        memory
+            .write(store, offset as usize, value.as_bytes())
+            .expect("write string to wasm memory");
+    }
+
     /// aidoku-rs encodes an absent locale as a null pointer with length 0;
     /// `parse_date` must still parse the date instead of returning -1.
     #[test]
@@ -323,7 +329,6 @@ mod tests {
         let instance = linker
             .instantiate_and_start(&mut store, &module)
             .expect("module instantiates");
-
         let memory = instance
             .get_memory(&store, "memory")
             .expect("exported memory");
@@ -331,19 +336,11 @@ mod tests {
         let date = "2023-02-27T06:34:03.000Z";
         let format = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
         let timezone = "UTC";
-        let date_ptr = 16u32;
-        let format_ptr = 128u32;
-        let timezone_ptr = 256u32;
+        let (date_ptr, format_ptr, timezone_ptr) = (16u32, 128u32, 256u32);
 
-        memory
-            .write(&mut store, date_ptr as usize, date.as_bytes())
-            .expect("write date");
-        memory
-            .write(&mut store, format_ptr as usize, format.as_bytes())
-            .expect("write format");
-        memory
-            .write(&mut store, timezone_ptr as usize, timezone.as_bytes())
-            .expect("write timezone");
+        write_string(&memory, &mut store, date_ptr, date);
+        write_string(&memory, &mut store, format_ptr, format);
+        write_string(&memory, &mut store, timezone_ptr, timezone);
 
         let call = instance
             .get_typed_func::<(i32, i32, i32, i32, i32, i32, i32, i32), f64>(
@@ -351,7 +348,6 @@ mod tests {
                 "call_parse_date",
             )
             .expect("call_parse_date export");
-
         let timestamp = call
             .call(
                 &mut store,
