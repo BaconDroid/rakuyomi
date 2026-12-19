@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{DateTime, NaiveDateTime, NaiveTime, TimeZone};
 use log::debug;
 use pared::sync::Parc;
 use wasm_macros::{aidoku_wasm_function, register_wasm_function};
