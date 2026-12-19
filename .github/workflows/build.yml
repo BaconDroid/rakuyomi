@@ -4,6 +4,7 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: write
   issues: write
@@ -205,11 +206,24 @@ jobs:
   release:
     runs-on: ubuntu-latest
     needs: [build, generate-settings-schema]
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     steps:
     - uses: actions/checkout@v5
       with:
         persist-credentials: true
+        fetch-depth: 0
+    - name: Decide whether to release
+      id: decide
+      run: |
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        subject="$(git log -1 --format=%s)"
+        case "$subject" in
+          feat:*|feat\(*\):*|feat!:*|feat\(*\)!:*) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+          *) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+        esac
     - name: Setup Node.js
       uses: actions/setup-node@v5
       with:
@@ -217,11 +231,13 @@ jobs:
     - name: Install dependencies
       run: npm install
     - name: Download artifacts
+      if: steps.decide.outputs.run == 'true'
       uses: actions/download-artifact@v7
       with:
         path: build
         merge-multiple: true
     - name: Release
+      if: steps.decide.outputs.run == 'true'
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         HUSKY: 0
