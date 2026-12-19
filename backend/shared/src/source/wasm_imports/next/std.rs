@@ -221,16 +221,13 @@ fn parse_date(
     _caller: Caller<'_, WasmStore>,
     string: Option<String>,
     format: Option<String>,
-    locale: Option<String>,
+    _locale: Option<String>,
     timezone: Option<String>,
 ) -> Result<F64> {
     let Some(string) = string else {
         return Ok((Into::<i32>::into(ResultContext::InvalidDescriptor) as f64).into());
     };
     let Some(format) = format else {
-        return Ok((Into::<i32>::into(ResultContext::InvalidDescriptor) as f64).into());
-    };
-    let Some(_locale) = locale else {
         return Ok((Into::<i32>::into(ResultContext::InvalidDescriptor) as f64).into());
     };
     let Some(timezone) = timezone else {
@@ -261,4 +258,115 @@ fn parse_date(
 #[aidoku_wasm_function]
 fn print(caller: Caller<'_, WasmStore>, string: Option<String>) -> Result<()> {
     crate::source::wasm_imports::next::env::print(caller, string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::source::source_settings::SourceSettings;
+    use crate::source_manager::SourceManager;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use wasmi::{Engine, Memory, Module, Store};
+
+    const PARSE_DATE_WAT: &str = r#"
+    (module
+      (import "std" "parse_date"
+        (func $parse_date (param i32 i32 i32 i32 i32 i32 i32 i32) (result f64)))
+      (memory (export "memory") 1)
+      (func (export "call_parse_date")
+        (param i32 i32 i32 i32 i32 i32 i32 i32) (result f64)
+        local.get 0
+        local.get 1
+        local.get 2
+        local.get 3
+        local.get 4
+        local.get 5
+        local.get 6
+        local.get 7
+        call $parse_date))
+    "#;
+
+    fn setup_store() -> (Engine, Module, Store<WasmStore>) {
+        let engine = Engine::default();
+        let module = Module::new(
+            &engine,
+            wat::parse_str(PARSE_DATE_WAT).expect("valid wat module"),
+        )
+        .expect("module compiles");
+
+        let source_settings = SourceSettings::new(
+            "test".to_owned(),
+            &[],
+            &HashMap::new(),
+            &Arc::new(tokio::sync::Mutex::new(SourceManager::new(
+                PathBuf::new(),
+                HashMap::new(),
+                Settings::default(),
+            ))),
+        )
+        .expect("source settings");
+
+        let store = Store::new(&engine, WasmStore::default(source_settings));
+        (engine, module, store)
+    }
+
+    fn write_string(memory: &Memory, store: &mut Store<WasmStore>, offset: u32, value: &str) {
+        memory
+            .write(store, offset as usize, value.as_bytes())
+            .expect("write string to wasm memory");
+    }
+
+    /// aidoku-rs encodes an absent locale as a null pointer with length 0;
+    /// `parse_date` must still parse the date instead of returning -1.
+    #[test]
+    fn parse_date_accepts_absent_locale() {
+        let (engine, module, mut store) = setup_store();
+        let mut linker = wasmi::Linker::new(&engine);
+        register_std_imports(&mut linker).expect("std imports register");
+        let instance = linker
+            .instantiate_and_start(&mut store, &module)
+            .expect("module instantiates");
+        let memory = instance
+            .get_memory(&store, "memory")
+            .expect("exported memory");
+
+        let date = "2023-02-27T06:34:03.000Z";
+        let format = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
+        let timezone = "UTC";
+        let (date_ptr, format_ptr, timezone_ptr) = (16u32, 128u32, 256u32);
+
+        write_string(&memory, &mut store, date_ptr, date);
+        write_string(&memory, &mut store, format_ptr, format);
+        write_string(&memory, &mut store, timezone_ptr, timezone);
+
+        let call = instance
+            .get_typed_func::<(i32, i32, i32, i32, i32, i32, i32, i32), f64>(
+                &mut store,
+                "call_parse_date",
+            )
+            .expect("call_parse_date export");
+        let timestamp = call
+            .call(
+                &mut store,
+                (
+                    date_ptr as i32,
+                    date.len() as i32,
+                    format_ptr as i32,
+                    format.len() as i32,
+                    0,
+                    0,
+                    timezone_ptr as i32,
+                    timezone.len() as i32,
+                ),
+            )
+            .expect("parse_date call succeeds");
+
+        let expected = chrono::DateTime::parse_from_rfc3339(date)
+            .expect("rfc3339 oracle")
+            .timestamp() as f64;
+        assert_eq!(timestamp, expected);
+    }
 }
