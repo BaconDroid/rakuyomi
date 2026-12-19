@@ -471,6 +471,15 @@ mod tests {
     }
 
     #[test]
+    fn parse_date_keeps_offset_on_date_only_input() {
+        let expected = chrono::DateTime::parse_from_rfc3339("2023-02-26T15:00:00Z")
+            .expect("rfc3339 oracle")
+            .timestamp() as f64;
+        let timestamp = call_parse_date("2023-02-27+09:00", "yyyy-MM-ddXXX", None, "UTC");
+        assert_eq!(timestamp, expected);
+    }
+
+    #[test]
     fn parse_date_current_uses_local_timezone() {
         let _guard = TzGuard::set("JST-9");
         let timestamp = call_parse_date(

@@ -305,13 +305,30 @@ pub fn parse_flexible_datetime<Tz: chrono::TimeZone + Copy>(
     }
 
     // Fallback - try parse only date and add 00:00:00
-    if let Ok(date) = NaiveDate::parse_from_str(string, format_string) {
-        let dt = NaiveDateTime::new(date, NaiveTime::from_hms_opt(0, 0, 0).unwrap());
-        return dt
-            .and_local_timezone(timezone)
-            .single()
-            .context("failed to apply timezone to fallback date")
-            .map(|dt| dt.fixed_offset());
+    let mut parsed = chrono::format::Parsed::new();
+    if chrono::format::parse(
+        &mut parsed,
+        string,
+        chrono::format::StrftimeItems::new(format_string),
+    )
+    .is_ok()
+    {
+        if let Ok(date) = parsed.to_naive_date() {
+            if parsed.to_naive_time().is_err() {
+                let _ = parsed.set_hour(0);
+                let _ = parsed.set_minute(0);
+                let _ = parsed.set_second(0);
+            }
+            if let Ok(dt) = parsed.to_datetime() {
+                return Ok(dt);
+            }
+            let dt = NaiveDateTime::new(date, NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+            return dt
+                .and_local_timezone(timezone)
+                .single()
+                .context("failed to apply timezone to fallback date")
+                .map(|dt| dt.fixed_offset());
+        }
     }
 
     // If both failed
@@ -1017,6 +1034,16 @@ mod tests {
             swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ss'Z'"),
             "%Y-%m-%dT%H:%M:%SZ"
         );
+    }
+
+    #[test]
+    fn date_only_input_keeps_its_offset() {
+        let dt = parse_flexible_datetime("2023-02-27+09:00", "%Y-%m-%d%#z", chrono_tz::UTC)
+            .expect("date with offset parses");
+        let expected = chrono::DateTime::parse_from_rfc3339("2023-02-26T15:00:00Z")
+            .expect("rfc3339 oracle")
+            .timestamp();
+        assert_eq!(dt.timestamp(), expected);
     }
 
     #[test]
