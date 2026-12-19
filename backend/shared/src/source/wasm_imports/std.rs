@@ -482,13 +482,14 @@ pub fn swift_dateformat_to_strptime(swift_format: &str) -> String {
 
             // Fractional seconds
             'S' => {
-                let count = count_consecutive_chars(&mut chars, 'S') + 1;
-                // strptime doesn't have direct support for fractional seconds
-                // This is a limitation - you might need to handle this separately
-                match count {
-                    1..=6 => result.push_str("%f"), // Microseconds (not standard strptime)
-                    _ => result.push_str("%f"),
-                }
+                count_consecutive_chars(&mut chars, 'S');
+                result.push_str("%.f");
+            }
+
+            // `%.f` consumes the leading dot, so a dot before an S run is not emitted
+            '.' if chars.peek() == Some(&'S') => {
+                count_consecutive_chars(&mut chars, 'S');
+                result.push_str("%.f");
             }
 
             // Time zone patterns
@@ -1021,11 +1022,16 @@ mod tests {
     #[test]
     fn test_weebcentral_format() {
         let swift_format = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
-        let expected_strptime = "%Y-%m-%dT%H:%M:%S.%fZ";
+        let expected_strptime = "%Y-%m-%dT%H:%M:%S%.fZ";
 
         assert_eq!(
             swift_dateformat_to_strptime(swift_format),
             expected_strptime
+        );
+
+        assert_eq!(
+            swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX"),
+            "%Y-%m-%dT%H:%M:%S%.f%#z"
         );
 
         let date_string = "2024-09-07T17:04:15.717Z";
