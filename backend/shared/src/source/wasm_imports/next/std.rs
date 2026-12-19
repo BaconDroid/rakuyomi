@@ -244,7 +244,10 @@ fn parse_date(
         return Ok((Into::<i32>::into(ResultContext::InvalidDescriptor) as f64).into());
     };
 
-    let timezone = parse_timezone(&timezone.unwrap_or_else(|| "UTC".to_owned()));
+    let Some(timezone) = timezone else {
+        return Ok((Into::<i32>::into(ResultContext::InvalidDescriptor) as f64).into());
+    };
+    let timezone = parse_timezone(&timezone);
     let format_string = crate::source::wasm_imports::std::swift_dateformat_to_strptime(&format);
 
     let parsed = match timezone {
@@ -419,6 +422,23 @@ mod tests {
     }
 
     #[test]
+    fn parse_date_scales_fractional_seconds() {
+        for (date, format) in [
+            ("2023-02-27T06:34:03.123Z", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"),
+            (
+                "2023-02-27T06:34:03.617787+00:00",
+                "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX",
+            ),
+        ] {
+            let timestamp = call_parse_date(date, format, None, "UTC");
+            let oracle = chrono::DateTime::parse_from_rfc3339(date).expect("rfc3339 oracle");
+            let expected =
+                oracle.timestamp() as f64 + oracle.timestamp_subsec_nanos() as f64 / 10f64.powi(9);
+            assert_eq!(timestamp, expected, "fraction mismatch for {date}");
+        }
+    }
+
+    #[test]
     fn parse_date_honors_iso_offsets() {
         let offset_oracle = chrono::DateTime::parse_from_rfc3339("2023-02-27T06:34:03+09:00")
             .expect("rfc3339 oracle")
@@ -452,7 +472,7 @@ mod tests {
 
     #[test]
     fn parse_date_current_uses_local_timezone() {
-        let _guard = TzGuard::set("Asia/Tokyo");
+        let _guard = TzGuard::set("JST-9");
         let timestamp = call_parse_date(
             "2023-02-27T06:34:03",
             "yyyy-MM-dd'T'HH:mm:ss",
@@ -472,5 +492,20 @@ mod tests {
             parse_timezone("Asia/Tokyo"),
             ParseTimezone::Named(_)
         ));
+    }
+
+    #[test]
+    fn parse_date_parses_http_date_headers() {
+        let date = "Mon, 02 Jun 2025 12:00:00 GMT";
+        let timestamp = call_parse_date(
+            date,
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            Some("en_US_POSIX"),
+            "UTC",
+        );
+        let expected = chrono::DateTime::parse_from_rfc2822(date)
+            .expect("rfc2822 oracle")
+            .timestamp() as f64;
+        assert_eq!(timestamp, expected);
     }
 }
