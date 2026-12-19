@@ -57,7 +57,9 @@ CI (root): `.github/workflows/build.yml` - 5 Linux targets via `cross` + Podman
 (`desktop`, `aarch64`, `kindle`, `kindlehf`, `kindlea9`) plus `macos` on a
 `macos-14` runner, built with plain `cargo`. The Android targets are not built:
 no bridge APK is published, and the plugin zip alone is unusable without it.
-Versioning: `semantic-release` from commit messages.
+Versioning: `semantic-release` from commit messages. A `feat` merge on `main`
+releases one version (including pending fixes); `fix`-only merges wait, and a
+manual `workflow_dispatch` of Build on `main` can release a batch of fixes.
 
 ## Platform Architecture
 
