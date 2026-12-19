@@ -474,10 +474,10 @@ impl ChapterStorage {
         F: Fn() -> Fut,
         Fut: Future<Output = Result<Request>>,
     {
-        let poster_dir = self.downloads_folder().join(".posters");
-        tokio::fs::create_dir_all(&poster_dir).await?;
-
         let file = self.path_for_poster(manga_id);
+        if let Some(parent) = file.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
         if file.exists() {
             return Ok(file);
         }
