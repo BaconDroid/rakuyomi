@@ -1,3 +1,10 @@
+## [1.46.3](https://github.com/BaconDroid/rakuyomi/compare/v1.46.2...v1.46.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **source:** honor current and ISO timezones in next parse_date ([#83](https://github.com/BaconDroid/rakuyomi/issues/83)) ([d1958c6](https://github.com/BaconDroid/rakuyomi/commit/d1958c6bd806033b5d9b319dbb65070ded0e2b76))
+
 ## [1.46.2](https://github.com/BaconDroid/rakuyomi/compare/v1.46.1...v1.46.2) (2026-12-19)
 
 
