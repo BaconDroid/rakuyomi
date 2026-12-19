@@ -286,26 +286,32 @@ fn read_date(caller: Caller<'_, WasmStore>, descriptor_i32: i32) -> Result<F64> 
     Ok(result.into())
 }
 
-pub fn parse_flexible_datetime(
+pub fn parse_flexible_datetime<Tz: chrono::TimeZone + Copy>(
     string: &str,
     format_string: &str,
-    timezone: chrono_tz::Tz,
-) -> Result<chrono::DateTime<chrono_tz::Tz>> {
+    timezone: Tz,
+) -> Result<chrono::DateTime<chrono::FixedOffset>> {
+    if let Ok(dt) = DateTime::parse_from_str(string, format_string) {
+        return Ok(dt);
+    }
+
     // Try parse as full datetime first
     if let Ok(dt) = NaiveDateTime::parse_from_str(string, format_string) {
         return dt
             .and_local_timezone(timezone)
             .single()
-            .context("failed to apply timezone to parsed datetime");
+            .context("failed to apply timezone to parsed datetime")
+            .map(|dt| dt.fixed_offset());
     }
 
-    // Fallback – try parse only date and add 00:00:00
+    // Fallback - try parse only date and add 00:00:00
     if let Ok(date) = NaiveDate::parse_from_str(string, format_string) {
         let dt = NaiveDateTime::new(date, NaiveTime::from_hms_opt(0, 0, 0).unwrap());
         return dt
             .and_local_timezone(timezone)
             .single()
-            .context("failed to apply timezone to fallback date");
+            .context("failed to apply timezone to fallback date")
+            .map(|dt| dt.fixed_offset());
     }
 
     // If both failed
@@ -496,7 +502,12 @@ pub fn swift_dateformat_to_strptime(swift_format: &str) -> String {
 
             'Z' => {
                 let _count = count_consecutive_chars(&mut chars, 'Z');
-                result.push_str("%Z"); // Time zone name
+                result.push_str("%#z");
+            }
+
+            'X' | 'x' => {
+                let _count = count_consecutive_chars(&mut chars, ch);
+                result.push_str("%#z");
             }
 
             // Handle quoted literals
@@ -987,11 +998,23 @@ mod tests {
     fn test_timezone_conversions() {
         assert_eq!(
             swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ssZ"),
-            "%Y-%m-%dT%H:%M:%S%Z"
+            "%Y-%m-%dT%H:%M:%S%#z"
+        );
+        assert_eq!(
+            swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ssXXX"),
+            "%Y-%m-%dT%H:%M:%S%#z"
+        );
+        assert_eq!(
+            swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ssxxx"),
+            "%Y-%m-%dT%H:%M:%S%#z"
         );
         assert_eq!(
             swift_dateformat_to_strptime("yyyy-MM-dd HH:mm:ss z"),
             "%Y-%m-%d %H:%M:%S %z"
+        );
+        assert_eq!(
+            swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            "%Y-%m-%dT%H:%M:%SZ"
         );
     }
 
