@@ -1,3 +1,10 @@
+## [1.46.5](https://github.com/BaconDroid/rakuyomi/compare/v1.46.4...v1.46.5) (2026-12-19)
+
+
+### Bug Fixes
+
+* **source:** correct fractional seconds and HTTP date zones ([#84](https://github.com/BaconDroid/rakuyomi/issues/84)) ([d3c8a66](https://github.com/BaconDroid/rakuyomi/commit/d3c8a664cb23ea1fa3f1d9c043dec79d358e64b6))
+
 ## [1.46.4](https://github.com/BaconDroid/rakuyomi/compare/v1.46.3...v1.46.4) (2026-12-19)
 
 
