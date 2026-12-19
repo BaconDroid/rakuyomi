@@ -1,3 +1,10 @@
+## [1.46.1](https://github.com/BaconDroid/rakuyomi/compare/v1.46.0...v1.46.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **source:** read the next result length without over-reading ([#82](https://github.com/BaconDroid/rakuyomi/issues/82)) ([6f1cba1](https://github.com/BaconDroid/rakuyomi/commit/6f1cba1c11e191bcd10d85d5749d15135dcb2050))
+
 # [1.46.0](https://github.com/BaconDroid/rakuyomi/compare/v1.45.18...v1.46.0) (2026-12-18)
 
 
