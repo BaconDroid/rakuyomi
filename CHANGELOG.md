@@ -1,3 +1,10 @@
+## [1.46.2](https://github.com/BaconDroid/rakuyomi/compare/v1.46.1...v1.46.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **source:** accept a missing locale in the next parse_date import ([#81](https://github.com/BaconDroid/rakuyomi/issues/81)) ([a8788dc](https://github.com/BaconDroid/rakuyomi/commit/a8788dc038402e64180296d31f1ca2e800ba4b7e))
+
 ## [1.46.1](https://github.com/BaconDroid/rakuyomi/compare/v1.46.0...v1.46.1) (2026-12-19)
 
 
