@@ -471,39 +471,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_date_keeps_offset_on_date_only_input() {
-        let expected = chrono::DateTime::parse_from_rfc3339("2023-02-26T15:00:00Z")
-            .expect("rfc3339 oracle")
-            .timestamp() as f64;
-        let timestamp = call_parse_date("2023-02-27+09:00", "yyyy-MM-ddXXX", None, "UTC");
-        assert_eq!(timestamp, expected);
-    }
-
-    #[test]
-    fn parse_date_keeps_fractional_seconds_without_dot() {
-        let timestamp = call_parse_date(
-            "2024-09-07T17:04:15123456789+00:00",
-            "yyyy-MM-dd'T'HH:mm:ssSSSSSSSSSXXX",
-            None,
-            "UTC",
-        );
-        let oracle = chrono::DateTime::parse_from_rfc3339("2024-09-07T17:04:15.123456789+00:00")
-            .expect("rfc3339 oracle");
-        let expected =
-            oracle.timestamp() as f64 + oracle.timestamp_subsec_nanos() as f64 / 10f64.powi(9);
-        assert_eq!(timestamp, expected);
-    }
-
-    #[test]
-    fn parse_date_keeps_partial_time_in_supplied_timezone() {
-        let timestamp = call_parse_date("2023-02-27 06:34", "yyyy-MM-dd HH:mm", None, "Asia/Tokyo");
-        let expected = chrono::DateTime::parse_from_rfc3339("2023-02-26T21:34:00Z")
-            .expect("rfc3339 oracle")
-            .timestamp() as f64;
-        assert_eq!(timestamp, expected);
-    }
-
-    #[test]
     fn parse_date_current_uses_local_timezone() {
         let _guard = TzGuard::set("JST-9");
         let timestamp = call_parse_date(

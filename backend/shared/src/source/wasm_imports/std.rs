@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::{DateTime, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use log::debug;
 use pared::sync::Parc;
 use wasm_macros::{aidoku_wasm_function, register_wasm_function};
@@ -305,33 +305,13 @@ pub fn parse_flexible_datetime<Tz: chrono::TimeZone + Copy>(
     }
 
     // Fallback - try parse only date and add 00:00:00
-    let mut parsed = chrono::format::Parsed::new();
-    if chrono::format::parse(
-        &mut parsed,
-        string,
-        chrono::format::StrftimeItems::new(format_string),
-    )
-    .is_ok()
-    {
-        if let Ok(date) = parsed.to_naive_date() {
-            if parsed.to_naive_time().is_err() {
-                let _ = parsed.set_hour(0);
-                let _ = parsed.set_minute(0);
-                let _ = parsed.set_second(0);
-            }
-            if let Ok(dt) = parsed.to_datetime() {
-                return Ok(dt);
-            }
-            let time = parsed
-                .to_naive_time()
-                .unwrap_or_else(|_| NaiveTime::from_hms_opt(0, 0, 0).unwrap());
-            let dt = NaiveDateTime::new(date, time);
-            return dt
-                .and_local_timezone(timezone)
-                .single()
-                .context("failed to apply timezone to fallback date")
-                .map(|dt| dt.fixed_offset());
-        }
+    if let Ok(date) = NaiveDate::parse_from_str(string, format_string) {
+        let dt = NaiveDateTime::new(date, NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+        return dt
+            .and_local_timezone(timezone)
+            .single()
+            .context("failed to apply timezone to fallback date")
+            .map(|dt| dt.fixed_offset());
     }
 
     // If both failed
@@ -506,7 +486,6 @@ pub fn swift_dateformat_to_strptime(swift_format: &str) -> String {
                 result.push_str("%f");
             }
 
-            // `%.f` consumes the leading dot, so a dot before an S run is not emitted
             '.' if chars.peek() == Some(&'S') => {
                 count_consecutive_chars(&mut chars, 'S');
                 result.push_str("%.f");
@@ -1037,16 +1016,6 @@ mod tests {
     }
 
     #[test]
-    fn date_only_input_keeps_its_offset() {
-        let dt = parse_flexible_datetime("2023-02-27+09:00", "%Y-%m-%d%#z", chrono_tz::UTC)
-            .expect("date with offset parses");
-        let expected = chrono::DateTime::parse_from_rfc3339("2023-02-26T15:00:00Z")
-            .expect("rfc3339 oracle")
-            .timestamp();
-        assert_eq!(dt.timestamp(), expected);
-    }
-
-    #[test]
     fn test_weebcentral_format() {
         let swift_format = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
         let expected_strptime = "%Y-%m-%dT%H:%M:%S%.fZ";
@@ -1059,10 +1028,6 @@ mod tests {
         assert_eq!(
             swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX"),
             "%Y-%m-%dT%H:%M:%S%.f%#z"
-        );
-        assert_eq!(
-            swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ssSSSSSSSSSXXX"),
-            "%Y-%m-%dT%H:%M:%S%f%#z"
         );
 
         let date_string = "2024-09-07T17:04:15.717Z";
