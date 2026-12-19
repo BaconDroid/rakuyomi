@@ -322,7 +322,10 @@ pub fn parse_flexible_datetime<Tz: chrono::TimeZone + Copy>(
             if let Ok(dt) = parsed.to_datetime() {
                 return Ok(dt);
             }
-            let dt = NaiveDateTime::new(date, NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+            let time = parsed
+                .to_naive_time()
+                .unwrap_or_else(|_| NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+            let dt = NaiveDateTime::new(date, time);
             return dt
                 .and_local_timezone(timezone)
                 .single()
@@ -500,7 +503,7 @@ pub fn swift_dateformat_to_strptime(swift_format: &str) -> String {
             // Fractional seconds
             'S' => {
                 count_consecutive_chars(&mut chars, 'S');
-                result.push_str("%.f");
+                result.push_str("%f");
             }
 
             // `%.f` consumes the leading dot, so a dot before an S run is not emitted
@@ -511,11 +514,8 @@ pub fn swift_dateformat_to_strptime(swift_format: &str) -> String {
 
             // Time zone patterns
             'z' => {
-                let count = count_consecutive_chars(&mut chars, 'z') + 1;
-                match count {
-                    1..=3 => result.push_str("%z"), // +HHMM offset
-                    _ => result.push_str("%Z"),     // Time zone name
-                }
+                count_consecutive_chars(&mut chars, 'z');
+                result.push_str("%Z");
             }
 
             'Z' => {
@@ -1028,7 +1028,7 @@ mod tests {
         );
         assert_eq!(
             swift_dateformat_to_strptime("yyyy-MM-dd HH:mm:ss z"),
-            "%Y-%m-%d %H:%M:%S %z"
+            "%Y-%m-%d %H:%M:%S %Z"
         );
         assert_eq!(
             swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ss'Z'"),
@@ -1059,6 +1059,10 @@ mod tests {
         assert_eq!(
             swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX"),
             "%Y-%m-%dT%H:%M:%S%.f%#z"
+        );
+        assert_eq!(
+            swift_dateformat_to_strptime("yyyy-MM-dd'T'HH:mm:ssSSSSSSSSSXXX"),
+            "%Y-%m-%dT%H:%M:%S%f%#z"
         );
 
         let date_string = "2024-09-07T17:04:15.717Z";
