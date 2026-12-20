@@ -46,7 +46,7 @@ class KOReaderDriver:
         server = await asyncio.start_unix_server(
             self._handle_ipc_connection,
             path=self.ipc_socket_path,
-            limit=512 * 1024,
+            limit=16 * 1024 * 1024,
         )
         self._server = server
 
