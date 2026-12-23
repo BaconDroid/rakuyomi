@@ -1,3 +1,15 @@
+# [1.47.0](https://github.com/BaconDroid/rakuyomi/compare/v1.46.5...v1.47.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* **e2e:** let the testing plugin load and accept large UI dumps ([#87](https://github.com/BaconDroid/rakuyomi/issues/87)) ([fafc538](https://github.com/BaconDroid/rakuyomi/commit/fafc5388b77bfbe5dbfb0b03880422a227a8593a))
+
+
+### Features
+
+* release the Phase 1 simplification ([1b29b45](https://github.com/BaconDroid/rakuyomi/commit/1b29b45f2c8655633cf0da4d7036c779468f1940)), closes [88-#90](https://github.com/88-/issues/90)
+
 ## [1.46.5](https://github.com/BaconDroid/rakuyomi/compare/v1.46.4...v1.46.5) (2026-12-19)
 
 
