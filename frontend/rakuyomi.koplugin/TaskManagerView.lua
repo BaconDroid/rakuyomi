@@ -287,18 +287,6 @@ function TaskManagerView:visibleColumns()
   return visible
 end
 
---- @private
-function TaskManagerView:countVisibleColumns()
-  local count = 0
-  for __, key in ipairs(self.column_order) do
-    if not self.hidden_columns[key] then
-      count = count + 1
-    end
-  end
-
-  return count
-end
-
 --- Splits the available width between the visible columns, the name column
 --- getting whatever the others leave behind.
 --- @private
@@ -593,31 +581,12 @@ function TaskManagerView:onToggleColumnVisibility(column_key)
   if self.hidden_columns[column_key] then
     self.hidden_columns[column_key] = nil
   else
-    if self:countVisibleColumns() <= 1 then
+    if #self:visibleColumns() <= 1 then
       return
     end
     self.hidden_columns[column_key] = true
     if self.sort_column == column_key then
       self.sort_column = "name"
-    end
-  end
-
-  self:saveColumnPrefs()
-  self:computeColumnWidths()
-  self:rebuildTable()
-  UIManager:setDirty(self, "ui")
-end
-
---- @private
-function TaskManagerView:onMoveColumn(column_key, direction)
-  for i, key in ipairs(self.column_order) do
-    if key == column_key then
-      local j = i + direction
-      if j < 1 or j > #self.column_order then
-        return
-      end
-      self.column_order[i], self.column_order[j] = self.column_order[j], self.column_order[i]
-      break
     end
   end
 
@@ -818,8 +787,6 @@ function TaskManagerSettingsView:buildRow(text, callback)
   return self:buildTapCell(text, self.content_width, "left", callback)
 end
 
---- Row with "move left"/"move right" buttons around the column label.
---- @private
 --- Opens KOReader's SortWidget for reordering the columns. The checkmark
 --- on each item toggles the column visibility, the buttons on the footer
 --- move the marked column around; Cancel restores the previous order.
@@ -950,11 +917,7 @@ end
 function TaskManagerView:fetchAndShow(onReturnCallback)
   Trapper:wrap(function()
     local response = Backend.listInstalledSources()
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     local usages = {}
     local usage_response = Backend.getSourceUsages()

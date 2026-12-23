@@ -384,22 +384,6 @@ msgstr "Quantitat de capítols no vàlida!"
 msgid "No unread chapters found for"
 msgstr "No s'han trobat capítols no llegits per a"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "S'estan baixant tots els capítols, això trigarà una estona..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "S'està esperant que es cancel·li la descàrrega..."
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "En baixar tots els capítols, això trigarà una estona... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Toca fora d'aquest missatge per cancel·lar-lo."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr ""
@@ -570,10 +554,6 @@ msgstr "Descàrrega completa!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "S'ha produït un error en baixar els capítols"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Descàrrega cancel·lada!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1670,10 +1650,6 @@ msgstr ""
 
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
-msgstr ""
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
 msgstr ""
 
 #: ../TrackingSettings.lua:129

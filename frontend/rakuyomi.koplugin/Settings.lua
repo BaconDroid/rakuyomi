@@ -49,7 +49,7 @@ ffi.cdef [[
 
 local function get_ram_via_ffi()
   local info = ffi.new("struct sysinfo")
-  local ok, result = pcall(function() return ffi.C.sysinfo(info) end)  --not available on macOS
+  local ok, result = pcall(function() return ffi.C.sysinfo(info) end)
   if ok and result == 0 then
     local mem_unit = info.mem_unit > 0 and info.mem_unit or 1
     local total_bytes = tonumber(info.totalram) * mem_unit
@@ -514,7 +514,6 @@ Settings.setting_value_definitions = {
     {
       type = 'boolean',
       title = _("Enabled cron check for manga updates"),
-      -- default = true,
     }
   },
   {
@@ -777,10 +776,7 @@ function Settings:updateSetting(key, value)
   self.settings[key] = value
 
   local response = Backend.setSettings(self.settings)
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   if key == "enabled_cron_check_mangas_update" or key == "source_skip_cron" then
     UIManager:show(InfoMessage:new {
@@ -791,16 +787,12 @@ end
 
 function Settings:fetchAndShow(on_return_callback)
   local response = Backend.getSettings()
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   local ui = Settings:new {
     settings = response.body,
     on_return_callback = on_return_callback
   }
-  ui.on_return_callback = on_return_callback
   UIManager:show(ui)
 end
 

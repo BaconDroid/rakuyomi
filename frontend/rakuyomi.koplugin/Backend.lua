@@ -6,8 +6,13 @@ local util = require("util")
 
 local Device = require("device")
 local Platform = require("Platform")
+local ValueCache = require("utils/valueCache")
 
 local device_is_slow = Device:isKobo()
+
+local function manga_path(source_id, manga_id, suffix)
+  return "/mangas/" .. util.urlEncode(source_id) .. "/" .. util.urlEncode(manga_id) .. (suffix or "")
+end
 
 -- How many consecutive failed backend restarts a socket error may trigger
 -- before the plugin stops respawning the server. Without this cap a backend
@@ -16,6 +21,12 @@ local device_is_slow = Device:isKobo()
 -- until KOReader itself is killed.
 local MAX_BACKEND_RESTART_FAILURES = 3
 local backend_restart_failures = 0
+
+local settings_cache = ValueCache:new()
+
+local function invalidate_settings_cache()
+  settings_cache:invalidate()
+end
 
 -- Seconds before we log a warning (slow devices) or kill the server (others)
 local SERVER_STARTUP_TIMEOUT_SECONDS = tonumber(os.getenv('RAKUYOMI_SERVER_STARTUP_TIMEOUT') or
@@ -94,15 +105,22 @@ function Backend.restart()
   return ok
 end
 
---- Mutating methods are not replayed unless the caller opts in, because the
+--- Only safe methods are replayed, because replaying a request that changes
+--- server state can duplicate the change.
 ---@param request RequestParameters
 ---@return boolean
 local function is_request_replayable(request)
-  if request.replay_safe ~= nil then
-    return request.replay_safe
-  end
   local method = request.method or "GET"
   return method == "GET" or method == "HEAD"
+end
+
+local function replay_request(request)
+  local retry_request = {}
+  for k, v in pairs(request) do
+    retry_request[k] = v
+  end
+  retry_request._backend_retried = true
+  return Backend.requestJson(retry_request)
 end
 
 --- Performs a HTTP request, using JSON to encode the request body and to decode the response body.
@@ -156,10 +174,11 @@ function Backend.requestJson(request)
 
   logger.info('Requesting to', path_and_query)
 
+  local method = request.method or "GET"
   local response = Backend.server:request(
     {
       path = path_and_query,
-      method = request.method or "GET",
+      method = method,
       headers = headers,
       body = serialized_body,
       timeout_seconds = request.timeout,
@@ -203,12 +222,7 @@ function Backend.requestJson(request)
       logger.warn("backend request failed (socket error), recovering:",
         path_and_query, msg)
       if (Backend.running() or Backend.restart()) and replay_allowed then
-        local retry_request = {}
-        for k, v in pairs(request) do
-          retry_request[k] = v
-        end
-        retry_request._backend_retried = true
-        return Backend.requestJson(retry_request)
+        return replay_request(request)
       end
 
       backend_restart_failures = backend_restart_failures + 1
@@ -229,12 +243,7 @@ function Backend.requestJson(request)
       local replay_allowed = is_request_replayable(request)
       if not is_worker_process and not Backend.running()
           and Backend.restart() and replay_allowed then
-        local retry_request = {}
-        for k, v in pairs(request) do
-          retry_request[k] = v
-        end
-        retry_request._backend_retried = true
-        return Backend.requestJson(retry_request)
+        return replay_request(request)
       end
     end
 
@@ -258,8 +267,25 @@ function Backend.requestJson(request)
     return { type = 'ERROR', status = response.status, message = error_message }
   end
 
+  if method ~= "GET" and method ~= "HEAD" then
+    invalidate_settings_cache()
+  end
+
   return { type = 'SUCCESS', body = replaceRapidJsonNullWithNilRecursively(parsed_body) }
 end
+
+local function get_json(path)
+  return Backend.requestJson({ path = path })
+end
+
+local function request_json(method, path, body)
+  return Backend.requestJson({ path = path, method = method, body = body })
+end
+
+local function post_json(path, body) return request_json("POST", path, body) end
+local function put_json(path, body) return request_json("PUT", path, body) end
+local function patch_json(path, body) return request_json("PATCH", path, body) end
+local function delete_json(path) return request_json("DELETE", path) end
 
 ---@return boolean
 local function waitUntilHttpServerIsReady()
@@ -548,9 +574,7 @@ Backend.MangaViewerName = MangaViewerName
 --- Lists mangas added to the user's library.
 --- @return SuccessfulResponse<Manga[]>|ErrorResponse
 function Backend.getMangasInLibrary()
-  return Backend.requestJson({
-    path = "/library",
-  })
+  return get_json("/library")
 end
 
 --- @class StorageStats
@@ -560,9 +584,7 @@ end
 --- counter on the backend, so this is cheap to call.
 --- @return SuccessfulResponse<StorageStats>|ErrorResponse
 function Backend.getStorageStats()
-  return Backend.requestJson({
-    path = "/storage-stats",
-  })
+  return get_json("/storage-stats")
 end
 
 --- Lists path files invalidate
@@ -579,20 +601,13 @@ end
 --- @param filename string The name of the file to delete.
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeFile(filename)
-  return Backend.requestJson({
-    path = "/delete-file",
-    body = filename,
-    method = "POST"
-  })
+  return post_json("/delete-file", filename)
 end
 
 --- Get system resource statistics.
 --- @return SuccessfulResponse<SystemStats>|ErrorResponse
 function Backend.getSystemStats()
-  return Backend.requestJson({
-    path = "/system/stats",
-    method = "GET"
-  })
+  return get_json("/system/stats")
 end
 
 --- Sync database
@@ -600,29 +615,19 @@ end
 --- @param accept_replace_remote boolean Flag if true allow replace database remote from local
 --- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.syncDatabase(accept_migrate_local, accept_replace_remote)
-  return Backend.requestJson({
-    path = "/sync-database",
-    body = { accept_migrate_local, accept_replace_remote },
-    method = "POST"
-  })
+  return post_json("/sync-database", { accept_migrate_local, accept_replace_remote })
 end
 
 --- Adds a manga to the user's library.
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.addMangaToLibrary(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/add-to-library",
-    method = "POST"
-  })
+  return post_json(manga_path(source_id, manga_id, "/add-to-library"))
 end
 
 --- Removes a manga from the user's library.
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeMangaFromLibrary(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/remove-from-library",
-    method = "POST"
-  })
+  return post_json(manga_path(source_id, manga_id, "/remove-from-library"))
 end
 
 --- @class SearchError
@@ -650,9 +655,7 @@ end
 --- Lists chapters from a given manga that are already cached into the database.
 --- @return SuccessfulResponse<Chapter[]>|ErrorResponse
 function Backend.listCachedChapters(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters",
-  })
+  return get_json(manga_path(source_id, manga_id, "/chapters"))
 end
 
 --- Refreshes the chapters of a given manga on the database.
@@ -661,18 +664,14 @@ end
 --- @param manga_id string
 --- @return SuccessfulResponse<{}>|ErrorResponse
 function Backend.refreshChapters(cancel_id, source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/refresh-chapters",
-    method = "POST",
-    body = cancel_id,
-  })
+  return post_json(manga_path(source_id, manga_id, "/refresh-chapters"), cancel_id)
 end
 
 --- Gets the cached details of a given manga from the database.
 --- @return SuccessfulResponse<[MManga, number]>|ErrorResponse
 function Backend.cachedMangaDetails(cancel_id, source_id, manga_id)
   return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/details",
+    path = manga_path(source_id, manga_id, "/details"),
     query_params = { cancel_id = cancel_id }
   })
 end
@@ -683,23 +682,15 @@ end
 --- @param manga_id string
 --- @return SuccessfulResponse<{}>|ErrorResponse
 function Backend.refreshMangaDetails(cancel_id, source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/refresh-details",
-    method = "POST",
-    body = cancel_id,
-  })
+  return post_json(manga_path(source_id, manga_id, "/refresh-details"), cancel_id)
 end
 
 --- Refreshes the details of a given manga on the database.
 --- @return SuccessfulResponse<number|nil>|ErrorResponse
 function Backend.markChaptersAsRead(source_id, manga_id, range, state)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/mark-as-read",
-    method = "POST",
-    body = {
-      range = range,
-      state = state
-    }
+  return post_json(manga_path(source_id, manga_id, "/mark-as-read"), {
+    range = range,
+    state = state
   })
 end
 
@@ -707,41 +698,7 @@ end
 --- that share its title, in both directions.
 --- @return SuccessfulResponse<number>|ErrorResponse
 function Backend.syncReadState(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/sync-read-state",
-    method = "POST",
-  })
-end
-
---- Begins downloading all chapters from a given manga to the storage.
---- @return SuccessfulResponse<nil>|ErrorResponse
-function Backend.downloadAllChapters(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/download-all",
-    method = "POST",
-  })
-end
-
---- @alias DownloadAllChaptersProgress { type: 'INITIALIZING' }|{ type: 'PROGRESSING', downloaded: number, total: number }|{ type: 'FINISHED' }|{ type: 'CANCELLED' }
-
---- Checks the status of a "download all chapters" operation.
---- @return SuccessfulResponse<DownloadAllChaptersProgress>|ErrorResponse
-function Backend.getDownloadAllChaptersProgress(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" ..
-        source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/download-all-progress",
-  })
-end
-
---- Requests cancellation of a "download all chapters" operation. This can only be called
---- when the operation status is `PROGRESSING`.
---- @return SuccessfulResponse<nil>|ErrorResponse
-function Backend.cancelDownloadAllChapters(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" ..
-        source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/cancel-download-all",
-    method = "POST",
-  })
+  return post_json(manga_path(source_id, manga_id, "/sync-read-state"))
 end
 
 --- @class DownloadError
@@ -749,29 +706,6 @@ end
 --- @field url string
 --- @field reason string
 --- @field attempts number
-
---- Downloads the given chapter to the storage.
---- @param cancel_id number
---- @param source_id string
---- @param manga_id string
---- @param chapter_id string
---- @param chapter_num string
---- @return SuccessfulResponse<string>|ErrorResponse
-function Backend.downloadChapter(cancel_id, source_id, manga_id, chapter_id, chapter_num)
-  local query_params = {}
-
-  if chapter_num ~= nil then
-    query_params.chapter_num = chapter_num
-  end
-
-  return Backend.requestJson({
-    path = "/mangas/" ..
-        source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/" .. util.urlEncode(chapter_id) .. "/download",
-    query_params = query_params,
-    body = cancel_id,
-    method = "POST",
-  })
-end
 
 --- @param source_id string
 --- @param manga_id string
@@ -786,8 +720,7 @@ function Backend.revokeChapter(source_id, manga_id, chapter_id, use_ram)
   end
 
   return Backend.requestJson({
-    path = "/mangas/" ..
-        source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/" .. util.urlEncode(chapter_id) .. "/revoke",
+    path = manga_path(source_id, manga_id, "/chapters/" .. util.urlEncode(chapter_id) .. "/revoke"),
     query_params = query_params,
     method = "POST",
   })
@@ -796,11 +729,7 @@ end
 --- Updates the last read position for the chapter.
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.updateLastReadChapter(source_id, manga_id, chapter_id)
-  return Backend.requestJson({
-    path = "/mangas/" ..
-        source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/" .. util.urlEncode(chapter_id) .. "/update-last-read",
-    method = "POST",
-  })
+  return post_json(manga_path(source_id, manga_id, "/chapters/" .. util.urlEncode(chapter_id) .. "/update-last-read"))
 end
 
 --- Gets the ComicInfo metadata of a downloaded chapter.
@@ -809,39 +738,26 @@ end
 ---@param chapter_id string
 ---@return SuccessfulResponse<ChapterMetadata>|ErrorResponse
 function Backend.getChapterMetadata(source_id, manga_id, chapter_id)
-  return Backend.requestJson({
-    path = "/mangas/" ..
-        source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/" .. util.urlEncode(chapter_id) .. "/metadata",
-    method = "GET",
-  })
+  return get_json(manga_path(source_id, manga_id, "/chapters/" .. util.urlEncode(chapter_id) .. "/metadata"))
 end
 
 --- Marks the chapter as read.
 --- @param value boolean|nil
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.markChapterAsRead(source_id, manga_id, chapter_id, value)
-  return Backend.requestJson({
-    path = "/mangas/" ..
-        source_id .. "/" .. util.urlEncode(manga_id) .. "/chapters/" .. util.urlEncode(chapter_id) .. "/mark-as-read",
-    body = { state = value },
-    method = "POST",
-  })
+  return post_json(manga_path(source_id, manga_id, "/chapters/" .. util.urlEncode(chapter_id) .. "/mark-as-read"), { state = value })
 end
 
 --- Lists information about the installed sources.
 --- @return SuccessfulResponse<SourceInformation[]>|ErrorResponse
 function Backend.listInstalledSources()
-  return Backend.requestJson({
-    path = "/installed-sources",
-  })
+  return get_json("/installed-sources")
 end
 
 --- Lists information about sources available via our source lists.
 --- @return SuccessfulResponse<SourceInformation[]>|ErrorResponse
 function Backend.listAvailableSources()
-  return Backend.requestJson({
-    path = "/available-sources",
-  })
+  return get_json("/available-sources")
 end
 
 --- @class InstallOutcomeInstalled: { type: 'installed' }
@@ -863,7 +779,7 @@ function Backend.installSource(source_id, source_of_source, languages)
     body.languages = languages
   end
   return Backend.requestJson({
-    path = "/available-sources/" .. source_id .. "/install",
+    path = "/available-sources/" .. util.urlEncode(source_id) .. "/install",
     method = "POST",
     body = body,
   })
@@ -872,10 +788,7 @@ end
 --- Uninstalls a source.
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.uninstallSource(source_id)
-  return Backend.requestJson({
-    path = "/installed-sources/" .. source_id,
-    method = "DELETE",
-  })
+  return delete_json("/installed-sources/" .. util.urlEncode(source_id))
 end
 
 --- @class GroupSettingDefinition: { type: 'group', title: string|nil, items: SettingDefinition[], footer: string|nil }
@@ -893,25 +806,17 @@ end
 --- Lists the setting definitions for a given source.
 --- @return SuccessfulResponse<SettingDefinition[]>|ErrorResponse
 function Backend.getSourceSettingDefinitions(source_id)
-  return Backend.requestJson({
-    path = "/installed-sources/" .. source_id .. "/setting-definitions",
-  })
+  return get_json("/installed-sources/" .. util.urlEncode(source_id) .. "/setting-definitions")
 end
 
 --- Finds the stored settings for a given source.
 --- @return SuccessfulResponse<table<string, string|boolean>>|ErrorResponse
 function Backend.getSourceStoredSettings(source_id)
-  return Backend.requestJson({
-    path = "/installed-sources/" .. source_id .. "/stored-settings",
-  })
+  return get_json("/installed-sources/" .. util.urlEncode(source_id) .. "/stored-settings")
 end
 
 function Backend.setSourceStoredSettings(source_id, stored_settings)
-  return Backend.requestJson({
-    path = "/installed-sources/" .. source_id .. "/stored-settings",
-    method = 'POST',
-    body = stored_settings,
-  })
+  return post_json("/installed-sources/" .. util.urlEncode(source_id) .. "/stored-settings", stored_settings)
 end
 
 --- @class SourceUsage: { invokes: integer, total_duration_ms: integer, last_duration_ms: integer, peak_wasm_memory_bytes: integer, last_error: string|nil, disk_bytes: integer }
@@ -919,29 +824,20 @@ end
 --- Gets the runtime resource usage of every installed source, keyed by source id.
 --- @return SuccessfulResponse<table<string, SourceUsage>>|ErrorResponse
 function Backend.getSourceUsages()
-  return Backend.requestJson({
-    path = "/installed-sources/usage",
-  })
+  return get_json("/installed-sources/usage")
 end
 
 --- Gets the preferred scanlator for a manga.
 --- @return SuccessfulResponse<string|nil>|ErrorResponse
 function Backend.getPreferredScanlator(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/preferred-scanlator",
-    method = "GET"
-  })
+  return get_json(manga_path(source_id, manga_id, "/preferred-scanlator"))
 end
 
 --- Sets the preferred scanlator for a manga.
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setPreferredScanlator(source_id, manga_id, preferred_scanlator)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/preferred-scanlator",
-    method = "POST",
-    body = {
-      preferred_scanlator = preferred_scanlator
-    }
+  return post_json(manga_path(source_id, manga_id, "/preferred-scanlator"), {
+    preferred_scanlator = preferred_scanlator
   })
 end
 
@@ -972,71 +868,51 @@ end
 
 --- @return SuccessfulResponse<TrackingBinding[]>|ErrorResponse
 function Backend.getTrackingBindings(source_id, manga_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/tracking",
-    method = "GET"
-  })
+  return get_json(manga_path(source_id, manga_id, "/tracking"))
 end
 
 --- @return SuccessfulResponse<TrackingCandidate[]>|ErrorResponse
 function Backend.searchTrackingCandidates(source_id, manga_id, service, query)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/tracking/search",
-    method = "POST",
-    body = {
-      service = service,
-      query = query,
-    }
+  return post_json(manga_path(source_id, manga_id, "/tracking/search"), {
+    service = service,
+    query = query,
   })
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.linkTrackingBinding(source_id, manga_id, candidate)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/tracking/link",
-    method = "POST",
-    body = candidate,
-  })
+  return post_json(manga_path(source_id, manga_id, "/tracking/link"), candidate)
 end
 
 --- @return SuccessfulResponse<TrackingSyncResult[]>|ErrorResponse
 function Backend.syncTrackingBindings(source_id, manga_id, service, direction)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/tracking/sync",
-    method = "POST",
-    body = {
-      service = service,
-      direction = direction,
-    }
+  return post_json(manga_path(source_id, manga_id, "/tracking/sync"), {
+    service = service,
+    direction = direction,
   })
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.unlinkTrackingBinding(source_id, manga_id, service)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/tracking/" .. service,
-    method = "DELETE",
-  })
+  return delete_json(manga_path(source_id, manga_id, "/tracking/" .. service))
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.validateTrackingSettings(service)
-  return Backend.requestJson({
-    path = "/settings/tracking/validate",
-    method = "POST",
-    body = {
-      service = service,
-    }
+  return post_json("/settings/tracking/validate", {
+    service = service,
   })
 end
 
 --- @param service string
 --- @return SuccessfulResponse<{username: string?}>|ErrorResponse
 function Backend.getTrackingUser(service)
-  return Backend.requestJson({
+  local response = Backend.requestJson({
     path = "/settings/tracking/user/" .. service,
-    method = "GET",
   })
+  invalidate_settings_cache()
+
+  return response
 end
 
 --- Sets reading start/completion dates for a tracking binding.
@@ -1047,13 +923,9 @@ end
 ---@param completed_at number|nil Unix timestamp in seconds
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setTrackingDates(source_id, manga_id, service, started_at, completed_at)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/tracking/" .. service .. "/dates",
-    method = "PATCH",
-    body = {
-      started_at = started_at,
-      completed_at = completed_at,
-    }
+  return patch_json(manga_path(source_id, manga_id, "/tracking/" .. service .. "/dates"), {
+    started_at = started_at,
+    completed_at = completed_at,
   })
 end
 
@@ -1063,12 +935,8 @@ end
 ---@param viewer MangaViewer
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setViewer(source_id, manga_id, viewer)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/viewer",
-    method = "POST",
-    body = {
-      viewer = viewer
-    }
+  return post_json(manga_path(source_id, manga_id, "/viewer"), {
+    viewer = viewer
   })
 end
 
@@ -1120,19 +988,25 @@ end
 --- Reads the application settings.
 --- @return SuccessfulResponse<Settings>|ErrorResponse
 function Backend.getSettings()
-  return Backend.requestJson({
+  local cached = settings_cache:get()
+  if cached ~= nil then
+    return cached
+  end
+
+  local response = Backend.requestJson({
     path = "/settings"
   })
+  if response.type == 'SUCCESS' then
+    settings_cache:set(response)
+  end
+
+  return response
 end
 
 --- Updates the application settings.
 --- @return SuccessfulResponse<Settings>|ErrorResponse
 function Backend.setSettings(settings)
-  return Backend.requestJson({
-    path = "/settings",
-    method = 'PUT',
-    body = settings
-  })
+  return put_json("/settings", settings)
 end
 
 --- @class TestProxyResponse: { ok: boolean, message: string }
@@ -1154,41 +1028,29 @@ end
 --- @param config MountTmpFSConfig
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.mountFS(config)
-  return Backend.requestJson({
-    path = "/settings/mount-tmpfs",
-    method = 'POST',
-    body = config
-  })
+  return post_json("/settings/mount-tmpfs", config)
 end
 
 --- Creates a new download chapter job. Returns the job's UUID.
 --- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.createDownloadChapterJob(source_id, manga_id, chapter_id, chapter_num, current_chapter_id)
-  return Backend.requestJson({
-    path = "/jobs/download-chapter",
-    method = 'POST',
-    body = {
-      source_id = source_id,
-      manga_id = manga_id,
-      chapter_id = chapter_id,
-      chapter_num = chapter_num,
-      current_chapter_id = current_chapter_id,
-    }
+  return post_json("/jobs/download-chapter", {
+    source_id = source_id,
+    manga_id = manga_id,
+    chapter_id = chapter_id,
+    chapter_num = chapter_num,
+    current_chapter_id = current_chapter_id,
   })
 end
 
 --- Creates a new download unread chapters job. Returns the job's UUID.
 --- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.createDownloadUnreadChaptersJob(source_id, manga_id, amount, langs)
-  return Backend.requestJson({
-    path = "/jobs/download-unread-chapters",
-    method = 'POST',
-    body = {
-      source_id = source_id,
-      manga_id = manga_id,
-      amount = amount,
-      langs = #langs > 0 and langs or nil,
-    }
+  return post_json("/jobs/download-unread-chapters", {
+    source_id = source_id,
+    manga_id = manga_id,
+    amount = amount,
+    langs = #langs > 0 and langs or nil,
   })
 end
 
@@ -1199,15 +1061,11 @@ end
 --- @param langs string[] The languages to download. Empty selects all languages.
 --- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.createDownloadSpecificChaptersJob(source_id, manga_id, chapter_ranges, langs)
-  return Backend.requestJson({
-    path = "/jobs/download-specific-chapters",
-    method = 'POST',
-    body = {
-      source_id = source_id,
-      manga_id = manga_id,
-      chapter_ranges = chapter_ranges,
-      langs = #langs > 0 and langs or nil,
-    }
+  return post_json("/jobs/download-specific-chapters", {
+    source_id = source_id,
+    manga_id = manga_id,
+    chapter_ranges = chapter_ranges,
+    langs = #langs > 0 and langs or nil,
   })
 end
 
@@ -1222,29 +1080,19 @@ function Backend.createDownloadScanlatorChaptersJob(source_id, manga_id, scanlat
     langs = #langs > 0 and langs or nil,
   }
 
-  return Backend.requestJson({
-    path = "/jobs/download-scanlator-chapters",
-    method = 'POST',
-    body = body
-  })
+  return post_json("/jobs/download-scanlator-chapters", body)
 end
 
 --- Creates a new refresh library chapters job. Returns the job's UUID.
 --- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.refreshLibraryChaptersJob()
-  return Backend.requestJson({
-    path = "/jobs/refresh-library-chapters",
-    method = 'POST',
-  })
+  return post_json("/jobs/refresh-library-chapters")
 end
 
 --- Creates a new refresh library details job. Returns the job's UUID.
 --- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.refreshLibraryDetailsJob()
-  return Backend.requestJson({
-    path = "/jobs/refresh-library-details",
-    method = 'POST',
-  })
+  return post_json("/jobs/refresh-library-details")
 end
 
 --- @class DownloadProgress: { type: 'INITIALIZING' }|{ type: 'DOWNLOADING', processed: number, total: number }
@@ -1262,19 +1110,13 @@ function Backend.getJobDetails(id)
   if id == nil then
     return { type = 'ERROR', message = 'job id is nil' }
   end
-  return Backend.requestJson({
-    path = "/jobs/" .. id,
-    method = 'GET'
-  })
+  return get_json("/jobs/" .. id)
 end
 
 --- Requests for a job to be cancelled.
 --- @return SuccessfulResponse<DownloadChapterJobDetails>|ErrorResponse
 function Backend.requestJobCancellation(id)
-  return Backend.requestJson({
-    path = "/jobs/" .. id,
-    method = 'DELETE'
-  })
+  return delete_json("/jobs/" .. id)
 end
 
 --- @class UpdateInfo
@@ -1287,10 +1129,7 @@ end
 --- Checks if there is an update available for rakuyomi
 --- @return SuccessfulResponse<UpdateInfo>|ErrorResponse
 function Backend.checkForUpdates()
-  return Backend.requestJson({
-    path = "/update/check",
-    method = "GET"
-  })
+  return get_json("/update/check")
 end
 
 --- Updates the plugin to the given version.
@@ -1307,6 +1146,7 @@ function Backend.installUpdate(version)
 end
 
 function Backend.cleanup()
+  invalidate_settings_cache()
   if Backend.server ~= nil then
     -- The process may already be gone (OOM-killed, crashed); stopping a dead
     -- child raises, so never let it escape into the caller.
@@ -1327,10 +1167,7 @@ end
 
 --- @return SuccessfulResponse<number>|ErrorResponse
 function Backend.getCountNotification()
-  return Backend.requestJson({
-    path = "/count-notifications",
-    method = 'GET'
-  })
+  return get_json("/count-notifications")
 end
 
 --- @class MangaId
@@ -1353,26 +1190,17 @@ end
 
 --- @return SuccessfulResponse<Notification[]>|ErrorResponse
 function Backend.getNotifications()
-  return Backend.requestJson({
-    path = "/notifications",
-    method = 'GET'
-  })
+  return get_json("/notifications")
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeNotification(id)
-  return Backend.requestJson({
-    path = "/notifications/" .. id,
-    method = 'DELETE'
-  })
+  return delete_json("/notifications/" .. id)
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.clearNotifications()
-  return Backend.requestJson({
-    path = "/clear-notifications",
-    method = 'POST'
-  })
+  return post_json("/clear-notifications")
 end
 
 local idx = 0
@@ -1384,11 +1212,7 @@ end
 --- @param cancel_id number
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.cancel(cancel_id)
-  return Backend.requestJson({
-    path = "/cancel-request",
-    method = 'POST',
-    body = cancel_id,
-  })
+  return post_json("/cancel-request", cancel_id)
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
@@ -1397,7 +1221,7 @@ end
 ---@param key string
 function Backend.handleSourceNotification(cancel_id, source_id, key)
   return Backend.requestJson({
-    path         = "/" .. source_id .. "/handle-source-notification/" .. key,
+    path         = "/" .. util.urlEncode(source_id) .. "/handle-source-notification/" .. key,
     query_params = { cancel_id = cancel_id },
     method       = 'POST'
   })
@@ -1409,62 +1233,40 @@ end
 
 --- @return SuccessfulResponse<Playlist[]>|ErrorResponse
 function Backend.getPlaylists()
-  return Backend.requestJson({
-    path = "/playlists",
-  })
+  return get_json("/playlists")
 end
 
 --- @return SuccessfulResponse<Playlist>|ErrorResponse
 function Backend.createPlaylist(name)
-  return Backend.requestJson({
-    path = "/playlists",
-    method = 'POST',
-    body = { name = name },
-  })
+  return post_json("/playlists", { name = name })
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.deletePlaylist(id)
-  return Backend.requestJson({
-    path = "/playlists/" .. id,
-    method = 'DELETE',
-  })
+  return delete_json("/playlists/" .. id)
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.renamePlaylist(id, name)
-  return Backend.requestJson({
-    path = "/playlists/" .. id,
-    method = 'PUT',
-    body = { name = name },
-  })
+  return put_json("/playlists/" .. id, { name = name })
 end
 
 --- @return SuccessfulResponse<Manga[]>|ErrorResponse
 function Backend.getMangasInPlaylist(id)
-  return Backend.requestJson({
-    path = "/playlists/" .. id .. "/mangas",
-  })
+  return get_json("/playlists/" .. id .. "/mangas")
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.addMangaToPlaylist(playlist_id, source_id, manga_id)
-  return Backend.requestJson({
-    path = "/playlists/" .. playlist_id .. "/mangas",
-    method = 'POST',
-    body = {
-      source_id = source_id,
-      manga_id = manga_id,
-    },
+  return post_json("/playlists/" .. playlist_id .. "/mangas", {
+    source_id = source_id,
+    manga_id = manga_id,
   })
 end
 
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeMangaFromPlaylist(playlist_id, source_id, manga_id)
-  return Backend.requestJson({
-    path = "/playlists/" .. playlist_id .. "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id),
-    method = 'DELETE',
-  })
+  return delete_json("/playlists/" .. playlist_id .. "/mangas/" .. util.urlEncode(source_id) .. "/" .. util.urlEncode(manga_id))
 end
 
 --- @class ReadingStatus
@@ -1473,9 +1275,7 @@ end
 
 --- @return SuccessfulResponse<ReadingStatus[]>|ErrorResponse
 function Backend.getReadingStatuses()
-  return Backend.requestJson({
-    path = "/reading-statuses",
-  })
+  return get_json("/reading-statuses")
 end
 
 --- @param source_id string
@@ -1483,11 +1283,7 @@ end
 --- @param status_id number
 --- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setMangaStatus(source_id, manga_id, status_id)
-  return Backend.requestJson({
-    path = "/mangas/" .. source_id .. "/" .. util.urlEncode(manga_id) .. "/status",
-    method = 'PUT',
-    body = { status_id = status_id },
-  })
+  return put_json(manga_path(source_id, manga_id, "/status"), { status_id = status_id })
 end
 
 --- @param status_ids number[]
@@ -1512,10 +1308,7 @@ end
 
 --- @return SuccessfulResponse<CookieSyncStatus>|ErrorResponse
 function Backend.getCookieSyncStatus()
-  return Backend.requestJson({
-    path = "/cookie-sync/status",
-    method = "GET",
-  })
+  return get_json("/cookie-sync/status")
 end
 
 --- @class GenerateCodeResponse
@@ -1575,10 +1368,7 @@ end
 
 --- @return SuccessfulResponse<ListCookiesResponse>|ErrorResponse
 function Backend.listCookies()
-  return Backend.requestJson({
-    path = "/cookie-sync/cookies",
-    method = "GET",
-  })
+  return get_json("/cookie-sync/cookies")
 end
 
 --- @alias OAuthServiceName 'anilist' | 'myanimelist' | 'shikimori' | 'bangumi' | 'mangabaka'
@@ -1611,11 +1401,13 @@ end
 --- @param session_id string
 --- @return SuccessfulResponse<OAuthPollResponse>|ErrorResponse
 function Backend.pollOAuthStatus(session_id)
-  return Backend.requestJson({
+  local response = Backend.requestJson({
     path = "/settings/oauth/status/" .. session_id,
-    method = "GET",
     timeout = 10,
   })
+  invalidate_settings_cache()
+
+  return response
 end
 
 -- we can't really rely upon Koreader informing us it has terminated because

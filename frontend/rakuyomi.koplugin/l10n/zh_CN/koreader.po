@@ -380,22 +380,6 @@ msgstr "章节数量无效！"
 msgid "No unread chapters found for"
 msgstr "未找到未读章节"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "下载所有章节，这将需要一段时间......"
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "正在等待下载被取消..."
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "下载所有章节，这需要一段时间……（"
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "点击此消息外部即可取消。"
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Cookie 同步"
@@ -564,10 +548,6 @@ msgstr "下载完成！"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "下载章节时出错"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "下载已取消！"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1646,10 +1626,6 @@ msgstr "粘贴式森刷新令牌"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "粘贴 Bangumi 刷新令牌"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "粘贴 MangaBaka 刷新令牌"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

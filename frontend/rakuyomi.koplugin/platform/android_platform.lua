@@ -74,33 +74,27 @@ local function launch_android_service()
   return true
 end
 
+local function is_server_running(server, timeout)
+  local success, resp = pcall(server.request, server, {
+    path = "/health-check",
+    timeout_seconds = timeout,
+  })
+
+  return success and resp and resp.type == "RESPONSE"
+end
+
 function AndroidPlatform:startServer()
   local temp_server = AndroidServer:new({ "Checking server status…" })
 
-  local success, resp = pcall(function()
-    return temp_server:request({
-      path = "/health-check",
-      timeout_seconds = 2,
-    })
-  end)
-
-  local is_running = success and resp and resp.type == "RESPONSE"
+  local is_running = is_server_running(temp_server, 2)
 
   if not is_running then
     logger.info("Rakuyomi Bridge server not responding. Attempting to wake up service...")
 
-    local launched = launch_android_service()
-
-    if launched then
+    if launch_android_service() then
       ffiutil.sleep(1)
 
-      success, resp = pcall(function()
-        return temp_server:request({
-          path = "/health-check",
-          timeout_seconds = 3,
-        })
-      end)
-      is_running = success and resp and resp.type == "RESPONSE"
+      is_running = is_server_running(temp_server, 3)
     end
   end
 

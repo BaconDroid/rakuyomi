@@ -64,6 +64,7 @@ function MangaReader:show(options)
   self.chapter = options.chapter
   self.chapters = options.chapters
   self.path = options.path
+  self._end_of_book_handled = false
   CbzDocument:registerChapterFile(options.path, options.chapter)
   -- Global viewer override takes priority over per-manga/source viewer.
   local global_viewer = G_reader_settings:readSetting('rakuyomi_global_viewer')
@@ -175,8 +176,6 @@ function MangaReader:hookWithPriorityOntoReaderUiEvents(ui)
 
   local eventListener = WidgetContainer:new({})
   eventListener.onEndOfBook = function()
-    -- FIXME this makes `self:onEndOfBook()` get called twice if it does not
-    -- return true in the first invocation...
     return self:onEndOfBook()
   end
   eventListener.onCloseWidget = function()
@@ -300,6 +299,7 @@ function MangaReader:clean()
   self.on_end_of_book_callback = nil
   self.on_beginning_of_book_callback = nil
   self.on_close_book_callback = nil
+  self._end_of_book_handled = false
 end
 
 --- Keeps the chapters opened by Rakuyomi out of KOReader's reading history when the
@@ -351,12 +351,20 @@ end
 
 --- To be called when the last page of the manga is read.
 function MangaReader:onEndOfBook()
-  if self.is_showing then
-    logger.info("Got end of book")
+  if not self.is_showing then
+    return
+  end
 
-    self.on_end_of_book_callback(false)
+  if self._end_of_book_handled then
     return true
   end
+
+  logger.info("Got end of book")
+
+  self._end_of_book_handled = true
+  self.on_end_of_book_callback(false)
+
+  return true
 end
 
 --- To be called when the user navigates before the first page of the manga.
@@ -397,15 +405,10 @@ function MangaReader:overrideBtnFileManager(menu)
           cancel_text = _("No"),
           ok_callback = function()
             UIManager:close(confirm_dialog)
-
             G_reader_settings:saveSetting(key, true)
             self:onReturn()
           end,
-          cancel_callback = function()
-            UIManager:close(confirm_dialog)
-
-            old_callback()
-          end
+          cancel_callback = function() UIManager:close(confirm_dialog) old_callback() end
         }
 
         UIManager:show(confirm_dialog)

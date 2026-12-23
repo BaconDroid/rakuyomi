@@ -67,16 +67,6 @@ function SubprocessOutputCapturer:new()
   return obj
 end
 
-function SubprocessOutputCapturer:setupChildProcess()
-  -- Redirect stdout to write end of pipe
-  util.must("dup2 stdout", C.dup2(self.stdout_pipe[1], 1))
-  util.must("dup2 stderr", C.dup2(self.stderr_pipe[1], 2))
-
-  -- Close reading ends in child
-  C.close(self.stdout_pipe[0])
-  C.close(self.stderr_pipe[0])
-end
-
 function SubprocessOutputCapturer:setupParentProcess()
   -- Close writing ends in parent
   C.close(self.stdout_pipe[1])

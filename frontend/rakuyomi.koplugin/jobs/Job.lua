@@ -2,7 +2,7 @@ local ffiutil = require('ffi/util')
 
 local Backend = require('Backend')
 
-local JOB_POLLING_INTERVAL_SECONDS = 1
+local JOB_POLLING_INTERVAL_SECONDS = 2
 
 -- FIXME this is way too similar to the CompletedJob|PendingJob|ErroredJob thingy
 -- maybe make them the same..?
@@ -19,6 +19,20 @@ function Job:extend()
   self.__index = self
 
   return o
+end
+
+--- Creates a subclass instance from `fields` and starts it.
+--- @param fields table
+--- @return self|nil job
+function Job:spawn(fields)
+  setmetatable(fields, self)
+  self.__index = self
+
+  if not fields:start() then
+    return nil
+  end
+
+  return fields
 end
 
 --- @return SuccessfulResponse<unknown>|PendingResponse<unknown>|ErrorResponse

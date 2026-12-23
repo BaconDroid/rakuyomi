@@ -1,26 +1,20 @@
 local ButtonDialog = require("ui/widget/buttondialog")
 local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
-local Screen = require("device").screen
 local _ = require("gettext+")
 
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
-local Menu = require("widgets/Menu")
-local Testing = require("testing")
+local Listing = require("widgets/Listing")
 
 --- @class SourceListsListing: { [any]: any }
 --- @field settings Settings
 --- @field on_return_callback fun(): nil
-local SourceListsListing = Menu:extend {
+local SourceListsListing = Listing:extend {
   name = "source_lists_listing",
-  is_enable_shortcut = false,
-  is_popout = false,
   title = _("Source lists"),
 
   settings = nil,
-  -- callback to be called when pressing the back button
-  on_return_callback = nil,
 }
 
 --- @type table<string, string>
@@ -31,48 +25,25 @@ local SOURCE_LIST_TYPE_LABELS = {
   keiyoushi = "Keiyoushi",
 }
 
+local SOURCE_LIST_TYPES = { "aidoku", "lnreader", "mangayomi", "keiyoushi" }
+
 function SourceListsListing:init()
   self.title_bar_left_icon = "plus"
   self.onLeftButtonTap = function()
     self:showAddSourceList()
   end
 
-  self.width = Screen:getWidth()
-  self.height = Screen:getHeight()
-  Menu.init(self)
-
+  self:initMenu()
   self:updateItems()
-
-  -- see `ChapterListing` for an explanation on this
-  -- FIXME we could refactor this into a single class
   self.paths = { 0 }
-end
-
-function SourceListsListing:onClose()
-  UIManager:close(self)
-  if self.on_return_callback then
-    self.on_return_callback()
-  end
 end
 
 --- Updates the menu item contents with the source lists information.
 --- @private
 function SourceListsListing:updateItems()
   local source_lists = self.settings.source_lists or {}
-  if #source_lists > 0 then
-    self.item_table = self:generateItemTable(source_lists)
-    self.multilines_show_more_text = false
-    self.items_per_page = nil
-    -- post_text (the list type) is only rendered on single-line items
-    self.single_line = true
-  else
-    self.item_table = self:generateEmptyViewItemTable()
-    self.multilines_show_more_text = true
-    self.items_per_page = 1
-    self.single_line = false
-  end
-
-  Menu.updateItems(self)
+  -- post_text (the list type) is only rendered on single-line items
+  self:updateListingItems(self:generateItemTable(source_lists), self:generateEmptyViewItemTable())
 end
 
 --- @private
@@ -94,42 +65,14 @@ end
 
 --- @private
 function SourceListsListing:generateEmptyViewItemTable()
-  return {
-    {
-      text = _("No source lists configured.") .. " " .. _("Tap the top-left button to add one."),
-      dim = true,
-      select_enabled = false,
-    }
-  }
+  return Listing.emptyItemTable(_("No source lists configured.") .. " " .. _("Tap the top-left button to add one."))
 end
 
 --- @private
 function SourceListsListing:onPrimaryMenuChoice(item)
-  local dialog_context_menu
-
-  dialog_context_menu = ButtonDialog:new {
-    title = item.source_list.url,
-    buttons = {
-      {
-        {
-          text = _("Remove"),
-          callback = function()
-            UIManager:close(dialog_context_menu)
-
-            self:removeSourceList(item.index)
-          end
-        },
-        {
-          text = _("Cancel"),
-          callback = function()
-            UIManager:close(dialog_context_menu)
-          end
-        }
-      }
-    }
-  }
-
-  UIManager:show(dialog_context_menu)
+  Listing.showRemoveDialog(item.source_list.url, function()
+    self:removeSourceList(item.index)
+  end)
 end
 
 --- Opens the input dialog to add a new source list.
@@ -151,9 +94,7 @@ function SourceListsListing:showAddSourceList()
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(input_dialog)
-          end,
+          callback = function() UIManager:close(input_dialog) end,
         },
         {
           text = _("Next"),
@@ -184,45 +125,17 @@ end
 --- @param url string
 function SourceListsListing:chooseSourceListType(url)
   local dialog_context_menu
+  local row = {}
+  for _, source_type in ipairs(SOURCE_LIST_TYPES) do
+    table.insert(row, {
+      text = SOURCE_LIST_TYPE_LABELS[source_type],
+      callback = function() UIManager:close(dialog_context_menu) self:addSourceList(url, source_type) end,
+    })
+  end
 
   dialog_context_menu = ButtonDialog:new {
     title = url,
-    buttons = {
-      {
-        {
-          text = "Aidoku",
-          callback = function()
-            UIManager:close(dialog_context_menu)
-
-            self:addSourceList(url, "aidoku")
-          end
-        },
-        {
-          text = "LNReader",
-          callback = function()
-            UIManager:close(dialog_context_menu)
-
-            self:addSourceList(url, "lnreader")
-          end
-        },
-        {
-          text = "MangaYomi",
-          callback = function()
-            UIManager:close(dialog_context_menu)
-
-            self:addSourceList(url, "mangayomi")
-          end
-        },
-        {
-          text = "Keiyoushi",
-          callback = function()
-            UIManager:close(dialog_context_menu)
-
-            self:addSourceList(url, "keiyoushi")
-          end
-        }
-      }
-    }
+    buttons = { row },
   }
 
   UIManager:show(dialog_context_menu)
@@ -249,45 +162,16 @@ function SourceListsListing:removeSourceList(index)
   self:persist()
 end
 
---- Saves the settings and refreshes the listing.
---- @private
 function SourceListsListing:persist()
-  local response = Backend.setSettings(self.settings)
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-
-    return
-  end
-
-  self:updateItems()
-end
-
---- @private
-function SourceListsListing:onReturn()
-  table.remove(self.paths)
-
-  self:onClose()
+  Listing.persistSettings(self)
 end
 
 --- Fetches the settings and shows the source lists.
 --- @param onReturnCallback fun(): nil
 function SourceListsListing:fetchAndShow(onReturnCallback)
-  local response = Backend.getSettings()
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-
-    return
-  end
-
-  local ui = SourceListsListing:new {
-    settings = response.body,
-    on_return_callback = onReturnCallback,
-    covers_fullscreen = true, -- hint for UIManager:_repaint()
-  }
-  ui.on_return_callback = onReturnCallback
-  UIManager:show(ui)
-
-  Testing:emitEvent("source_lists_listing_shown")
+  Listing.fetchAndShow(SourceListsListing, Backend.getSettings, function(body)
+    return { settings = body }
+  end, onReturnCallback, "source_lists_listing_shown")
 end
 
 return SourceListsListing

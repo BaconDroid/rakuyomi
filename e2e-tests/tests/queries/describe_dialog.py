@@ -26,6 +26,9 @@ async def describe_dialog(driver: KOReaderDriver) -> DialogVisibleResponse | NoD
     Returns NoDialogResponse if no dialog is shown.
     """
     return await driver.query(
-        "Is there a dialog visible on screen? If yes, describe: 1) The dialog text, and 2) For each button in the dialog, provide its text and location (x, y coordinates, width, and height). If no dialog is visible, indicate that.",
+        "Is there a dialog or popup context menu visible on screen? If yes, describe: "
+        "1) The dialog text (use an empty string if it has no text), and "
+        "2) For each button or menu item in it, provide its text and location "
+        "(x, y coordinates, width, and height). If no dialog or menu is visible, indicate that.",
         DialogResponse
     )

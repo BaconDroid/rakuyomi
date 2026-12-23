@@ -55,7 +55,7 @@ pcall(ffi.cdef, [[
 local P_PID = 1
 local WNOHANG = 1
 local WEXITED = 4
-local WNOWAIT = ffi.os == "OSX" and 0x20 or 0x01000000
+local WNOWAIT = 0x01000000
 local ECHILD = 10
 local EPERM = 1
 
@@ -419,29 +419,26 @@ function UnixServer:terminate_process()
   return true
 end
 
-function UnixServer:startLogCapture()
-  if self.disable_logging then return end
+local function log_pipe_callbacks(server)
   local onOutput = function(contents)
-    self:handleLogOutput(contents)
+    server:handleLogOutput(contents)
   end
-
   local onEof = function(stream_name)
     logger.warn("Server output pipe closed (" .. stream_name .. "); check the backend process")
   end
 
+  return onOutput, onEof
+end
+
+function UnixServer:startLogCapture()
+  if self.disable_logging then return end
+  local onOutput, onEof = log_pipe_callbacks(self)
   self.outputCapturer:periodicallyPipeOutput(onOutput, onOutput, onEof)
 end
 
 function UnixServer:flushLogBuffer()
   if self.disable_logging then return end
-  local onOutput = function(contents)
-    self:handleLogOutput(contents)
-  end
-
-  local onEof = function(stream_name)
-    logger.warn("Server output pipe closed (" .. stream_name .. "); check the backend process")
-  end
-
+  local onOutput, onEof = log_pipe_callbacks(self)
   for _ = 1, MAX_FLUSH_READS do
     if self.outputCapturer:pipeOutput(onOutput, onOutput, onEof) == 0 then
       return

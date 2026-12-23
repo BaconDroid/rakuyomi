@@ -4,8 +4,6 @@ import json
 import logging
 import hashlib
 import os
-import subprocess
-import platform
 import pyautogui
 import pywinctl
 import signal
@@ -37,10 +35,7 @@ class KOReaderDriver:
     async def __aenter__(self):
         """Context manager enter - starts the KOReader process."""
         # Set up IPC socket
-        try:
-            os.unlink(self.ipc_socket_path)
-        except OSError:
-            pass
+        Path(self.ipc_socket_path).unlink(missing_ok=True)
 
         # Start server
         server = await asyncio.start_unix_server(
@@ -64,7 +59,7 @@ class KOReaderDriver:
         # Write settings file
         settings = {
             "source_lists": [
-                "https://raw.githubusercontent.com/Skittyblock/aidoku-community-sources/refs/heads/gh-pages/index.min.json",
+                "https://aidoku-community.github.io/sources/index.min.json",
             ],
             "languages": ["en"],
             "storage_size_limit": "2GB",
@@ -127,10 +122,7 @@ class KOReaderDriver:
             self._server.close()
             await self._server.wait_closed()
 
-        try:
-            os.unlink(self.ipc_socket_path)
-        except OSError:
-            pass
+        Path(self.ipc_socket_path).unlink(missing_ok=True)
 
         await self._stop_process()
 
@@ -240,10 +232,11 @@ class KOReaderDriver:
         """
         self.activate_window()
 
-        if platform.system() == 'Darwin':
-            # Workaround for https://github.com/asweigart/pyautogui/issues/796
-            pyautogui.keyUp('fn')
         pyautogui.write(text)
+
+    def press_key(self, key: str):
+        self.activate_window()
+        pyautogui.press(key)
 
     def click_element(self, element_location, hold: float = 0.0):
         """
@@ -251,20 +244,11 @@ class KOReaderDriver:
 
         Args:
             element_location: A LocateButtonResponse or similar object containing x, y, width, height
-            duration: Duration to wait between clicks
+            hold: How long to hold the mouse button down
         """
         self.activate_window()
         window_offset_x = element_location.x + element_location.width // 2
         window_offset_y = element_location.y + element_location.height // 2
-
-        # Handle retina displays on macOS
-        is_retina = platform.system() == 'Darwin' and subprocess.call(
-            "system_profiler SPDisplaysDataType | grep 'retina'",
-            shell=True
-        )
-        if is_retina:
-            window_offset_x /= 2
-            window_offset_y /= 2
 
         window_area = self._get_window_frame()
         x = window_area.left + window_offset_x
@@ -273,22 +257,9 @@ class KOReaderDriver:
         logger.info(f'Clicking on {window_offset_x}x{window_offset_y} inside the window -> {x}x{y} real position (window frame: {window_area})')
 
         pyautogui.moveTo(x=x, y=y)
-
-        if hold > 0:
-            pyautogui.mouseDown()
-            pyautogui.sleep(hold)
-            pyautogui.mouseUp()
-        else:
-            pyautogui.click()
-
-    def click_and_hold_element(self, element_location):
-        """
-        Clicks and holds on an element based on its location response.
-
-        Args:
-            element_location: A LocateButtonResponse or similar object containing x, y, width, height
-        """
-        self.click_element(element_location, hold=2.5)
+        pyautogui.mouseDown()
+        pyautogui.sleep(hold if hold > 0 else 0.1)
+        pyautogui.mouseUp()
 
     async def wait_for_event(self, event_type: str, timeout: float = 15.0) -> dict:
         """
@@ -325,7 +296,7 @@ class KOReaderDriver:
 
     def _get_window_frame(self) -> WindowFrame:
         if 'CI' in os.environ:
-            # pywinctl fucks up when we're running under Fluxbox.
+            # pywinctl fucks up when we're running under openbox.
             # For now, hardcode the window dimensions when under CI.
             return WindowFrame(
                 left=1,
@@ -334,10 +305,11 @@ class KOReaderDriver:
                 bottom=23 + 600,
             )
 
-        frame = self.window.getClientFrame()
+        left = self.window.left
+        top = self.window.top
         return WindowFrame(
-            left=frame.left,
-            top=frame.top,
-            right=frame.right,
-            bottom=frame.bottom
+            left=left,
+            top=top,
+            right=left + self.window.width,
+            bottom=top + self.window.height,
         )

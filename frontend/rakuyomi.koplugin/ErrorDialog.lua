@@ -14,15 +14,24 @@ function ErrorDialog:show(message, try_refresh)
     icon = "notice-warning",
     ok_text = _("Retry"),
     ok_callback = try_refresh,
-    cancel_callback = function()
-      UIManager:close(dialog)
-    end
+    cancel_callback = function() UIManager:close(dialog) end
   }) or InfoMessage:new({
     text = message,
     icon = "notice-warning",
   })
 
   UIManager:show(dialog)
+end
+
+---@param response { type: string, message: string? }
+---@return boolean
+function ErrorDialog:showIfError(response)
+  if response.type ~= 'ERROR' then
+    return false
+  end
+
+  self:show(response.message)
+  return true
 end
 
 return ErrorDialog

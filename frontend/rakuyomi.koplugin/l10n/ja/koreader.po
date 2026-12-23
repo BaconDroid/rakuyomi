@@ -386,22 +386,6 @@ msgstr "チャプター数が無効です！"
 msgid "No unread chapters found for"
 msgstr "未読チャプターが見つかりません："
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "すべてのチャプターをダウンロード中、しばらくかかります…"
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "ダウンロードのキャンセル待ち…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "すべてのチャプターをダウンロード中、しばらくかかります… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "メッセージの外側をタップしてキャンセル。"
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "クッキー同期"
@@ -570,10 +554,6 @@ msgstr "ダウンロード完了！"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "チャプターのダウンロード中にエラーが発生しました"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "ダウンロードをキャンセルしました！"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1653,10 +1633,6 @@ msgstr "式守リフレッシュトークンを貼り付けます"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "バングミリフレッシュトークンを貼り付けます"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "MangaBaka リフレッシュ トークンを貼り付けます"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

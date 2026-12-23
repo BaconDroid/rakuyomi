@@ -23,21 +23,13 @@ local DownloadUnreadChapters = Job:extend()
 --- @param params  DownloadUnreadChaptersParams
 --- @return self|nil job A new job, or `nil`, if the job could not be created.
 function DownloadUnreadChapters:new(params)
-  local o = {
+  return self:spawn({
     source_id = params.source_id,
     manga_id = params.manga_id,
     amount = params.amount,
     scanlator = params.scanlator,
     langs = params.langs,
-  }
-  setmetatable(o, self)
-  self.__index = self
-
-  if not o:start() then
-    return nil
-  end
-
-  return o
+  })
 end
 
 --- Starts the job. Should be called automatically when instantiating a job with `new()`.
@@ -74,18 +66,6 @@ function DownloadUnreadChapters:start()
   self.job_id = response.body
 
   return true
-end
-
---- @alias PendingState { type: 'INITIALIZING' }|{ type: 'DOWNLOADING', downloaded: number, total: number }
-
---- @return SuccessfulResponse<nil>|PendingResponse<PendingState>|ErrorResponse
-function DownloadUnreadChapters:poll()
-  return Job.poll(self)
-end
-
---- @return SuccessfulResponse<nil>|ErrorResponse
-function DownloadUnreadChapters:runUntilCompletion()
-  return Job.runUntilCompletion(self)
 end
 
 return DownloadUnreadChapters

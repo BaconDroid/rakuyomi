@@ -381,22 +381,6 @@ msgstr "Neteisingas skyrių skaičius!"
 msgid "No unread chapters found for"
 msgstr "Nerasta neskaitytų skyrių"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Atsisiunčiami visi skyriai, tai užtruks..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Laukiama, kol atsisiuntimas bus atšauktas…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Atsisiunčiami visi skyriai, tai užtruks... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Norėdami atšaukti, palieskite už šio pranešimo ribų."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Slapukų sinchronizavimas"
@@ -565,10 +549,6 @@ msgstr "Atsisiuntimas baigtas!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Atsisiunčiant skyrius įvyko klaida"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Atsisiuntimas atšauktas!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "Įklijuokite Shikimori atnaujinimo žetoną"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Įklijuokite Bangumi atnaujinimo žetoną"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Įklijuokite MangaBaka atnaujinimo žetoną"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

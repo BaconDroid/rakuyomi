@@ -1,8 +1,9 @@
-import time
-from typing import Optional, Literal, Annotated, Union
+import asyncio
+from typing import Optional, Literal, Annotated
 from pydantic import BaseModel, TypeAdapter, Field
 
 from . import queries
+from .actions import click_button, click_manga, go_to_listing_page, open_library_menu, open_search
 from .queries.locate_button import LocateButtonResponse
 from .koreader_driver import KOReaderDriver
 
@@ -14,9 +15,6 @@ class Chapter(BaseModel):
 
 class ChapterQueryResponse(BaseModel):
     chapters: list[Chapter]
-
-class WindowResponse(BaseModel):
-    title: str
 
 class ReaderVisibleResponse(BaseModel):
     type: Literal['reader_visible']
@@ -32,13 +30,10 @@ async def test_open_chapter(koreader_driver: KOReaderDriver):
     await koreader_driver.open_library_view()
 
     # Click on the menu button
-    menu_button = await queries.locate_button(koreader_driver, "menu")
-    koreader_driver.click_element(menu_button)
-    await koreader_driver.wait_for_event('library_view_menu_opened')
+    await open_library_menu(koreader_driver)
 
-    # Click on the "Manage Sources" button
-    manage_sources_button = await queries.locate_button(koreader_driver, "Manage Sources")
-    koreader_driver.click_element(manage_sources_button)
+    # Click on the "Manage sources" button
+    await click_button(koreader_driver, "Manage sources")
     await koreader_driver.wait_for_event('installed_sources_listing_shown')
 
     # Click on the add button
@@ -46,48 +41,31 @@ async def test_open_chapter(koreader_driver: KOReaderDriver):
     koreader_driver.click_element(add_button)
     await koreader_driver.wait_for_event('available_sources_listing_shown')
 
+    await go_to_listing_page(koreader_driver, 8)
+
     # Get list of sources
     available_sources = await queries.list_available_sources(koreader_driver)
-    batoto_source = next(
-        (source for source in available_sources if source.name == 'Bato.to'),
+    mangapill_source = next(
+        (source for source in available_sources if source.name == 'MangaPill'),
         None
     )
-    assert batoto_source is not None, "Couldn't find the Bato.to source"
+    assert mangapill_source is not None, "Couldn't find the MangaPill source"
 
-    install_batoto_source = await koreader_driver.query(
-        f"Find the menu item with the text '{batoto_source.name} (version {batoto_source.version})'",
+    install_source = await koreader_driver.query(
+        f"Find the menu item with the text '{mangapill_source.name} (version {mangapill_source.version})'",
         LocateButtonResponse
     )
-    koreader_driver.click_element(install_batoto_source)
+    koreader_driver.click_element(install_source)
     await koreader_driver.wait_for_event('source_installed')
 
     # Go back to the Library View
     await koreader_driver.open_library_view()
 
-    # Click on the menu button
-    menu_button = await queries.locate_button(koreader_driver, "menu")
-    koreader_driver.click_element(menu_button)
-    time.sleep(1)
-
-    # Click on the "Search" button in the menu
-    search_button = await queries.locate_button(koreader_driver, "Search")
-    koreader_driver.click_element(search_button)
-    time.sleep(1)
-
-    # Type and click on the search button in the dialog
-    koreader_driver.type('houseki no kuni')
-    search_button = await queries.locate_button(koreader_driver, "Search")
-    koreader_driver.click_element(search_button)
-
-    await koreader_driver.wait_for_event('manga_search_results_shown')
+    await open_search(koreader_driver, 'houseki no kuni')
 
     # Click on first manga
     mangas = await queries.list_mangas(koreader_driver)
-    location = await koreader_driver.query(
-        f"Find the menu item with the text '{mangas[0].name} ({mangas[0].source})'",
-        LocateButtonResponse
-    )
-    koreader_driver.click_element(location)
+    await click_manga(koreader_driver, mangas[0])
     await koreader_driver.wait_for_event('chapter_listing_shown')
 
     # Get chapters and click first one
@@ -99,7 +77,8 @@ async def test_open_chapter(koreader_driver: KOReaderDriver):
     
     # Click on first chapter
     location = await koreader_driver.query(
-        f"Click on the chapter {chapter_response.chapters[0].chapter_number}",
+        f"Find the menu item for chapter {chapter_response.chapters[0].chapter_number} "
+        "and return its bounding box: x and y are the item's top-left corner, plus width and height.",
         LocateButtonResponse
     )
     koreader_driver.click_element(location)
@@ -107,7 +86,7 @@ async def test_open_chapter(koreader_driver: KOReaderDriver):
 
     # After the reader is shown, KOReader inhibits input handling for a while.
     # Wait until input handling is restored.
-    time.sleep(10)
+    await asyncio.sleep(10)
     
     # Verify we're in reader view
     response = await koreader_driver.query(

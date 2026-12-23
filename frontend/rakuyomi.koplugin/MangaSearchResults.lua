@@ -10,6 +10,7 @@ local NetworkMgr = require("ui/network/manager")
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local Menu = require("widgets/Menu")
+local Listing = require("widgets/Listing")
 local MenuCustom = require("patch/MenuCustom")
 local MenuItemCover = require("patch/MenuItemCover")
 local MenuItemGrid = require("patch/MenuItemGrid")
@@ -21,6 +22,8 @@ local MangaInfoWidget = require("MangaInfoWidget")
 local calcLastReadText = require("utils/calcLastReadText")
 local Trapper = require("ui/trapper")
 local format_languages = require("utils/formatLanguages")
+local formatErrors = require("utils/formatErrors")
+local closeThen = require("utils/closeThen")
 
 --- @class MangaSearchResults: { [any]: any }
 --- @field results Manga[]
@@ -62,7 +65,6 @@ function MangaSearchResults:init()
   -- see `ChapterListing` for an explanation on this
   -- FIXME we could refactor this into a single class
   self.paths = { 0 }
-  self.on_return_callback = nil
   self.results = results
   self:updateItems()
 end
@@ -94,12 +96,7 @@ function MangaSearchResults:_recalculateDimen(flag)
   end
 end
 
-function MangaSearchResults:onClose()
-  UIManager:close(self)
-  if self.on_return_callback then
-    self.on_return_callback()
-  end
-end
+MangaSearchResults.onClose = Listing.onClose
 
 --- Updates the menu item contents with the manga information
 --- @private
@@ -186,65 +183,38 @@ function MangaSearchResults:generateItemTableFromSearchResults(results)
   return item_table
 end
 
---- @private
-function MangaSearchResults:onReturn()
-  table.remove(self.paths)
-
-  self:onClose()
-end
+MangaSearchResults.onReturn = Listing.onReturn
 
 --- @param errors SearchError[]
 local function formatSearchErrors(errors)
-  if not errors or #errors == 0 then
-    return _("No errors")
-  end
-
-  local max_items = 5
-  local lines = {}
-
-  for i = 1, math.min(#errors, max_items) do
-    local err = errors[i]
-    table.insert(lines, string.format(
-      "%s | %s",
-      err.source_id,
-      err.reason
-    ))
-  end
-
-  if #errors > max_items then
-    table.insert(lines, string.format(_("… and %d more errors"), #errors - max_items))
-  end
-
-  return table.concat(lines, "\n")
+  return formatErrors(errors, function(err)
+    return string.format("%s | %s", err.source_id, err.reason)
+  end)
 end
+local function runSearch(search_text, exclude, page)
+  local cancel_id = Backend.createCancelId()
+  local response, cancelled = LoadingDialog:showAndRun(
+    _("Searching for") .. " \"" .. search_text .. "\"",
+    function() return Backend.searchMangas(cancel_id, search_text, exclude, page) end,
+    function()
+      Backend.cancel(cancel_id)
+      UIManager:show(InfoMessage:new { text = _("Search cancelled.") })
+    end
+  )
+
+  if cancelled then return nil, true end
+  if ErrorDialog:showIfError(response) then return nil, false end
+  return response, false
+end
+
 --- Searches for mangas and shows the results.
 --- @param search_text string The text to be searched for.
 --- @param exclude string[]
 --- @param onReturnCallback any
 --- @return boolean
 function MangaSearchResults:searchAndShow(search_text, exclude, onReturnCallback)
-  local cancel_id = Backend.createCancelId()
-  local response, cancelled = LoadingDialog:showAndRun(
-    _("Searching for") .. " \"" .. search_text .. "\"",
-    function() return Backend.searchMangas(cancel_id, search_text, exclude) end,
-    function()
-      Backend.cancel(cancel_id)
-      local cancelledMessage = InfoMessage:new {
-        text = _("Search cancelled."),
-      }
-      UIManager:show(cancelledMessage)
-    end
-  )
-
-  if cancelled then
-    return false
-  end
-
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-
-    return false
-  end
+  local response, cancelled = runSearch(search_text, exclude)
+  if cancelled or not response then return false end
 
   local results = response.body[1]
   local has_next_page = response.body[3] == true
@@ -259,7 +229,6 @@ function MangaSearchResults:searchAndShow(search_text, exclude, onReturnCallback
     covers_fullscreen = true, -- hint for UIManager:_repaint()
     page = self.page
   }
-  ui.on_return_callback = onReturnCallback
   UIManager:show(ui)
   if #response.body[2] > 0 then
     UIManager:show(InfoMessage:new {
@@ -273,32 +242,35 @@ function MangaSearchResults:searchAndShow(search_text, exclude, onReturnCallback
   return true
 end
 
+local function loadingState(view)
+  view._loading_state = view._loading_state or { loading = false }
+  return view._loading_state
+end
+
 --- Loads the next page of search results.
 --- @private
 function MangaSearchResults:loadNextPage()
   -- The "Next page" row stays tappable while the request runs, so a second tap
-  -- would append the same page twice.
-  if self.loading_next_page then
+  -- would append the same page twice. `Trapper:wrap` returns at the first
+  -- yield, so the flag must be set inside the wrapped coroutine.
+  local state = loadingState(self)
+  if state.loading then
     return
   end
-  self.loading_next_page = true
-
-  local ok, err = pcall(function()
-    Trapper:wrap(function()
+  Trapper:wrap(function()
+    state.loading = true
+    local ok, err = xpcall(function()
       self:fetchNextPage()
-    end)
+    end, debug.traceback)
+    state.loading = false
+
+    if not ok then
+      error(err)
+    end
   end)
-
-  -- Released in every case, including a raise inside the request, otherwise one
-  -- failure locks "Next page" out for the rest of the session.
-  self.loading_next_page = false
-
-  if not ok then
-    error(err, 0)
-  end
 end
 
---- Fetches the next page and appends it. Must run while `loading_next_page` is set.
+--- Fetches the next page and appends it. Must run while `_loading_state.loading` is set.
 --- @private
 function MangaSearchResults:fetchNextPage()
   local search_text = self.search_text
@@ -306,29 +278,9 @@ function MangaSearchResults:fetchNextPage()
     return
   end
 
-  local cancel_id = Backend.createCancelId()
   local next_page = self.result_page + 1
-  local response, cancelled = LoadingDialog:showAndRun(
-    _("Searching for") .. " \"" .. search_text .. "\"",
-    function() return Backend.searchMangas(cancel_id, search_text, self.exclude, next_page) end,
-    function()
-      Backend.cancel(cancel_id)
-
-      local cancelledMessage = InfoMessage:new {
-        text = _("Search cancelled."),
-      }
-      UIManager:show(cancelledMessage)
-    end
-  )
-
-  if cancelled then
-    return
-  end
-
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-    return
-  end
+  local response, cancelled = runSearch(search_text, self.exclude, next_page)
+  if cancelled or not response then return end
 
   local results = response.body[1]
   self.has_next_page = response.body[3] == true
@@ -349,6 +301,24 @@ function MangaSearchResults:fetchNextPage()
 end
 
 --- @private
+function MangaSearchResults:_reopen()
+  local ui = MangaSearchResults:new {
+    results = self.results,
+    search_text = self.search_text,
+    exclude = self.exclude,
+    result_page = self.result_page,
+    has_next_page = self.has_next_page,
+    -- A pending next-page request appends to the shared `results` table and
+    -- advances `self.result_page`, so both views must share its state.
+    _loading_state = loadingState(self),
+    on_return_callback = self.on_return_callback,
+    covers_fullscreen = true, -- hint for UIManager:_repaint()
+    page = self.page
+  }
+  UIManager:show(ui)
+end
+
+--- @private
 function MangaSearchResults:onPrimaryMenuChoice(item)
   if item.manga and item.manga.callback then
     item.manga.callback()
@@ -359,25 +329,7 @@ function MangaSearchResults:onPrimaryMenuChoice(item)
     --- @type Manga
     local manga = item.manga
 
-    local onReturnCallback = function()
-      local ui = MangaSearchResults:new {
-        results = self.results,
-        search_text = self.search_text,
-        exclude = self.exclude,
-        result_page = self.result_page,
-        has_next_page = self.has_next_page,
-        -- A pending next-page request appends to the shared `results` table and
-        -- advances `self.result_page`, so this view must not start its own.
-        loading_next_page = self.loading_next_page,
-        on_return_callback = self.on_return_callback,
-        covers_fullscreen = true, -- hint for UIManager:_repaint()
-        page = self.page
-      }
-      ui.on_return_callback = self.on_return_callback
-      UIManager:show(ui)
-    end
-
-    if ChapterListing:fetchAndShow(manga, onReturnCallback) then
+    if ChapterListing:fetchAndShow(manga, function() self:_reopen() end) then
       UIManager:close(self)
     end
   end)
@@ -404,9 +356,7 @@ function MangaSearchResults:onContextMenuChoice(item)
 
           return Icons.FA_BELL .. " " .. _("Add to Library")
         end,
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           Trapper:wrap(function()
             --- @type ErrorResponse
             local err
@@ -416,16 +366,15 @@ function MangaSearchResults:onContextMenuChoice(item)
               err = Backend.addMangaToLibrary(manga.source.id, manga.id)
             end
 
-            if err.type == 'ERROR' then
-              ErrorDialog:show(err.message)
-
-              return
-            end
+            if ErrorDialog:showIfError(err) then return end
 
             local added = manga.in_library
             manga.in_library = not added
 
-            if manga.in_library and Backend.getSettings().body.library_view_mode ~= 'base' then
+            local settings_response = Backend.getSettings()
+            local library_view_mode = settings_response.type == 'SUCCESS'
+              and settings_response.body.library_view_mode or 'base'
+            if manga.in_library and library_view_mode ~= 'base' then
               if NetworkMgr:isConnected() then
                 local cancel_id = Backend.createCancelId()
                 local response, cancelled = LoadingDialog:showAndRun(
@@ -445,11 +394,7 @@ function MangaSearchResults:onContextMenuChoice(item)
                   return false
                 end
 
-                if response.type == 'ERROR' then
-                  ErrorDialog:show(response.message)
-
-                  return false
-                end
+                if ErrorDialog:showIfError(response) then return false end
               end
             end
 
@@ -460,53 +405,30 @@ function MangaSearchResults:onContextMenuChoice(item)
               manga_id = manga.id,
             })
           end)
-        end
+        end) end
       },
     },
     {
       {
         text = Icons.FA_PLUS .. " " .. _("Add to Playlist"),
-        callback = function()
-          UIManager:close(dialog)
-          addToPlaylist(manga)
-        end
+        callback = function() return closeThen(dialog, function() addToPlaylist(manga) end) end
       }
     },
     {
       {
         text = _("Set reading status"),
-        callback = function()
-          UIManager:close(dialog)
-          setReadingStatus(manga)
-        end
+        callback = function() return closeThen(dialog, function() setReadingStatus(manga) end) end
       }
     },
     {
       {
         text = Icons.INFO .. " " .. _("Details"),
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           Trapper:wrap(function()
-            local onReturnCallback = function()
-              local ui = MangaSearchResults:new {
-                results = self.results,
-                search_text = self.search_text,
-                exclude = self.exclude,
-                result_page = self.result_page,
-                has_next_page = self.has_next_page,
-                loading_next_page = self.loading_next_page,
-                on_return_callback = self.on_return_callback,
-                covers_fullscreen = true, -- hint for UIManager:_repaint()
-                page = self.page
-              }
-              ui.on_return_callback = self.on_return_callback
-              UIManager:show(ui)
-            end
-            MangaInfoWidget:fetchAndShow(manga, onReturnCallback)
+            MangaInfoWidget:fetchAndShow(manga, function() self:_reopen() end)
             UIManager:close(self)
           end)
-        end
+        end) end
       }
     },
   }

@@ -26,10 +26,7 @@ function UpdateChecker:_checkForUpdates()
 
   local response = Backend.checkForUpdates()
 
-  if response.type == "ERROR" then
-    ErrorDialog:show(response.message)
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   --- @type UpdateInfo
   local update_info = response.body
@@ -55,16 +52,11 @@ function UpdateChecker:_checkForUpdates()
       {
         {
           text = _("Later"),
-          callback = function()
-            UIManager:close(dialog)
-          end
+          callback = function() UIManager:close(dialog) end
         },
         {
           text = _("Update Now"),
-          callback = function()
-            UIManager:close(dialog)
-            self:installUpdate(update_info.latest_version)
-          end
+          callback = function() UIManager:close(dialog) self:installUpdate(update_info.latest_version) end
         }
       }
     }
@@ -80,9 +72,7 @@ function UpdateChecker:_checkForUpdates()
       {
         {
           text = _("OK"),
-          callback = function()
-            UIManager:close(dialog)
-          end
+          callback = function() UIManager:close(dialog) end
         }
       }
     }
@@ -105,10 +95,7 @@ function UpdateChecker:installUpdate(version)
       end
     )
 
-    if response.type == "ERROR" then
-      ErrorDialog:show(response.message)
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     local dialog
     -- Show success and prompt for restart
@@ -116,11 +103,7 @@ function UpdateChecker:installUpdate(version)
       {
         {
           text = _("Restart Now"),
-          callback = function()
-            UIManager:close(dialog)
-
-            self:showMessageAndRestart()
-          end
+          callback = function() UIManager:close(dialog) self:showMessageAndRestart() end
         }
       }
     }

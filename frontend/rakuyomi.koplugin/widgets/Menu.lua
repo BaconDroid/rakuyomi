@@ -22,11 +22,24 @@ function Menu:init()
   TopZoneHandler.enableTopZoneHandler(self)
 end
 
+--- Appends the context-menu affording ellipsis to a menu entry once, so
+--- repeated updates or reused item tables cannot duplicate it.
+--- @param item table
+function Menu.decorateItemForContextMenu(item)
+  if item.context_menu_decorated or item.select_enabled == false then
+    return
+  end
+
+  item.mandatory = (item.mandatory and (item.mandatory .. " ") or "") .. Icons.FA_ELLIPSIS_VERTICAL
+  item.context_menu_decorated = true
+end
+
 function Menu:updateItems(select_number)
-  for __, item in ipairs(self.item_table) do
-    if self.with_context_menu and item.select_enabled ~= false then
-      item.mandatory = (item.mandatory and (item.mandatory .. " ") or "") .. Icons.FA_ELLIPSIS_VERTICAL
+  if self.with_context_menu and self._decorated_item_table ~= self.item_table then
+    for __, item in ipairs(self.item_table) do
+      Menu.decorateItemForContextMenu(item)
     end
+    self._decorated_item_table = self.item_table
   end
 
   BaseMenu.updateItems(self, select_number)

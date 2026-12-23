@@ -35,9 +35,7 @@ local BasicJobDialog = {
 }
 
 function BasicJobDialog:new(o)
-    o = o or {}
-    setmetatable(o, self)
-    self.__index = self
+    o = self:extend(o)
     o.errors = {}
     return o
 end
@@ -66,53 +64,6 @@ local function overrideInfoMessageDismissHandler(widget, new_dismiss_handler)
     end
 end
 
---- @private
-function BasicJobDialog:pollAndCreateTextWidget()
-    local state = self.job:poll()
-    local message = ''
-
-    if state.type == 'SUCCESS' then
-        message = self.cancellation_requested and _("Cancelled!") or (self.success_message or _('Complete!'))
-    elseif state.type == 'PENDING' then
-        if self.cancellation_requested then
-            message = _("Waiting until cancelled…")
-        elseif self.format_progress then
-            local progress_text = self.format_progress(state.body)
-            if progress_text and progress_text ~= "" then
-                message = (self.title or '') .. "\n\n" .. progress_text
-            else
-                message = self.title or _("Processing...")
-            end
-        else
-            message = (self.title or '') .. "\n\n" .. _("Processing...")
-        end
-    elseif state.type == 'ERROR' then
-        message = (self.error_prefix or _("An error occurred")) ..
-            ": " .. (state.message or (state.body and state.body.message) or _("Unknown error"))
-    end
-
-    local is_cancellable = state.type == 'PENDING' and not self.cancellation_requested
-    local is_finished = state.type ~= 'PENDING'
-
-    local widget = InfoMessage:new {
-        modal = false,
-        text = message,
-        dismissable = is_cancellable or is_finished,
-    }
-
-    overrideInfoMessageDismissHandler(widget, function()
-        if is_cancellable then
-            self:onCancellationRequested()
-
-            return
-        end
-
-        self:onDismiss()
-    end)
-
-    return widget, is_finished
-end
-
 function BasicJobDialog:show()
     self:updateProgress()
 end
@@ -138,7 +89,7 @@ function BasicJobDialog:updateProgress()
         self:updateWidget(data)
 
         if not self.is_finished then
-            UIManager:scheduleIn(1, self.updateProgress, self)
+            UIManager:scheduleIn(2, self.updateProgress, self)
         end
     else
         self.is_finished = true
