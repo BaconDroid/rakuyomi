@@ -17,6 +17,10 @@ jobs:
     # the ci job runs the full test suite once for this workflow.
     needs: [ci]
     runs-on: ubuntu-latest
+    # `Get next version` runs `semantic-release --dry-run`, which verifies push
+    # access even in dry-run mode. Grant write to this job only.
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
