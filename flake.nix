@@ -1,5 +1,5 @@
 {
-  description = "Rust example flake for Zero to Nix";
+  description = "RakuYomi - manga reader plugin for KOReader";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -17,7 +17,7 @@
       genericVersion = self.lastModifiedDate + "-" + (self.shortRev or self.dirtyShortRev);
       semanticReleaseVersion = builtins.getEnv "SEMANTIC_RELEASE_VERSION";
       version = if semanticReleaseVersion != "" then semanticReleaseVersion else genericVersion;
-    in flake-utils.lib.eachDefaultSystem (system:
+    in flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         # FIXME probably `armv7-unknown-linux-gnueabihf` is more accurate
         aarch64Target = "aarch64-unknown-linux-musl";
@@ -94,7 +94,6 @@
 
           mkCbzMetadataReaderPackage = buildBackendRustPackage { packageName = "cbz_metadata_reader"; };
           mkServerPackage = buildBackendRustPackage { packageName = "server"; };
-          mkUdsHttpRequestPackage = buildBackendRustPackage { packageName = "uds_http_request"; };
           mkSharedPackage = buildBackendRustPackage { packageName = "shared"; copyTarget = true; };
 
           mkBuildInfoFile = packageName: pkgs.writers.writeJSON "BUILD_INFO.json" {
@@ -104,10 +103,12 @@
 
           pluginFolderWithoutServer = with pkgs; stdenv.mkDerivation {
             name = "rakuyomi-plugin-without-server";
-            # Filter out unittests (*_spec.lua) files.
+            # Filter out unittests (*_spec.lua) and their shared helper.
             src = lib.fileset.toSource {
               root = ./frontend;
-              fileset = (lib.fileset.fileFilter (file: !(lib.strings.hasSuffix "_spec.lua" file.name)) ./frontend);
+              fileset = (lib.fileset.fileFilter (file:
+                !(lib.strings.hasSuffix "_spec.lua" file.name) && file.name != "spec_helper.lua"
+              ) ./frontend);
             };
             phases = [ "unpackPhase" "installPhase" ];
             installPhase = ''
@@ -120,7 +121,6 @@
             let
               cbzMetadataReader = mkCbzMetadataReaderPackage target;
               server = mkServerPackage target;
-              udsHttpRequest = mkUdsHttpRequestPackage target;
               buildInfoFile = mkBuildInfoFile buildName;
             in
               with pkgs; stdenv.mkDerivation {
@@ -131,7 +131,6 @@
                   cp -r ${pluginFolderWithoutServer}/* $out/
                   cp ${cbzMetadataReader}/bin/cbz_metadata_reader $out/cbz_metadata_reader
                   cp ${server}/bin/server $out/server
-                  cp ${udsHttpRequest}/bin/uds_http_request $out/uds_http_request
                   cp ${buildInfoFile} $out/BUILD_INFO.json
                 '';
               };
@@ -170,7 +169,7 @@
                 owner = "jkelleyrtp";
                 repo = "cargo-debugger";
                 rev = "master";
-                sha256 = "sha256-5LJvGy6jZLsN3IhgWktLKvH8seAvee0cAH4Rs+1Wmuk="; # You'll need to replace this with the actual hash
+                sha256 = "sha256-5LJvGy6jZLsN3IhgWktLKvH8seAvee0cAH4Rs+1Wmuk=";
               };
             };
       in

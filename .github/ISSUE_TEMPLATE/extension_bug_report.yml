@@ -59,7 +59,7 @@ body:
     id: rakuyomi_version
     attributes:
       label: RakuYomi version
-      placeholder: e.g. 0.14.0
+      placeholder: e.g. 1.45.1
     validations:
       required: true
 
@@ -72,8 +72,9 @@ body:
         - Kobo
         - PocketBook
         - Cervantes
+        - reMarkable
+        - Desktop Linux
         - Android
-        - Linux (desktop / bridge mode)
         - Other
     validations:
       required: true
@@ -146,8 +147,8 @@ body:
     attributes:
       label: Logs
       description: |
-        Paste the relevant log lines around the failure. On Unix devices `crash.log` lives next to the
-        KOReader directory (`koreader/` on Kindle, `.adds/koreader/` on Kobo); on Android use the app log.
+        Paste the relevant log lines around the failure. `crash.log` lives next to the
+        KOReader directory (`koreader/` on Kindle, `.adds/koreader/` on Kobo).
         Drag and drop `crash.log` here or paste the lines.
       placeholder: Drag and drop crash.log here, or paste the last log lines.
 

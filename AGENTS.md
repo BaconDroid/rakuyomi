@@ -12,7 +12,6 @@ Architecture: `Backend.lua` (Lua) → HTTP/JSON → `server` (axum, Rust) → SQ
 - `backend/` — Rust workspace
   - `server/` — HTTP server (binary + cdylib for Android JNI)
   - `shared/` — core domain: manga models, DB (sqlx/SQLite), source manager (wasmi), downloader, settings
-  - `uds_http_request/` — standalone UDS HTTP proxy binary
   - `cbz_metadata_reader/` — CBZ metadata extraction binary
   - `wasm_macros/` — proc-macro crate for WASM bindings
   - `wasm_shared/` — shared WASM interop types
@@ -54,23 +53,26 @@ scripts/build-all.sh <target>   # cross-compile + package plugin
 ```
 
 CI (root): `.github/workflows/build.yml` - 5 Linux targets via `cross` + Podman
-(`desktop`, `aarch64`, `kindle`, `kindlehf`, `kindlea9`) plus `macos` on a
-`macos-14` runner, built with plain `cargo`. The Android targets are not built:
-no bridge APK is published, and the plugin zip alone is unusable without it.
+(`desktop`, `aarch64`, `kindle`, `kindlehf`, `kindlea9`) plus three Android ABI
+jobs (`armv7` API 18, `aarch64`/`x86_64` API 21) that build the JNI shared
+library with `scripts/build-rust-android.sh` and upload it; CI sets
+`RAKUYOMI_ANDROID_JNILIBS_DIR=build/android-jni`, while the script defaults to
+the sibling `rakuyomi_bridge` checkout for local bridge builds. macOS is
+disabled by policy (matching `yuuki-kagura`): GitHub macOS runners crash/fail
+frequently, so CI builds Linux and Android only.
 Versioning: `semantic-release` from commit messages. A `feat` merge on `main`
 releases one version (including pending fixes); `fix`-only merges wait, and a
 manual `workflow_dispatch` of Build on `main` can release a batch of fixes.
 
 ## Platform Architecture
 
-- **Unix** (Kindle, Kobo, etc.): fork/exec `server` binary, UDS (`/tmp/rakuyomi.sock`), `uds_http_request` binary bridges HTTP→UDS
-- **Android**: `libserver.so` loaded via JNI in companion app TCP `127.0.0.1:8787`
-- **Linux (bridge mode)**: systemd user service runs `server` with TCP on `127.0.0.1:8787`, Lua plugin connects via LuaSocket when `RAKUYOMI_USE_BRIDGE=1`
+- **Unix** (Kindle, Kobo, etc.): fork/exec `server` binary, UDS (`/tmp/rakuyomi.sock`); the Lua plugin talks to it directly over FFI sockets
+- **Android**: `Rakuyomi Bridge` companion app (`yuuki-kagura/rakuyomi_bridge`) loads `librakuyomi_server.so` via JNI and serves the Rust server on TCP `127.0.0.1:8787`
 
-Data directory: `$KOREARCHIVE_DIR/rakuyomi/` (Unix) or `/storage/emulated/0/koreader/rakuyomi` (Android)
+Data directory: `<KOReader data dir>/rakuyomi/` (`Paths.getHomeDirectory()`).
 
 ## Open follow-ups
-- Upstreaming the reading-status feature: tracked in issue #42.
+- Upstreaming the reading-status feature: #42 was closed NOT_PLANNED pointing here.
 - Five `zip` advisories are accepted rather than fixed: see `SECURITY-dependencies.md`.
 
 ## Key Rules

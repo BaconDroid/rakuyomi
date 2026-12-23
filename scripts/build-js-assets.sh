@@ -9,12 +9,10 @@ set -euo pipefail
 # relative to it, because the working directory changes as we build.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-cd "$SCRIPT_DIR/../backend/shared/src/source/lnreader/lnreader_js"
-bun install
-bun run build
-echo "libs.js rebuilt: $(wc -c < ../assets/libs.js) bytes"
-
-cd "$SCRIPT_DIR/../backend/shared/src/source/mangayomi/polyfill"
-bun install
-bun run build
-echo "polyfill.js rebuilt: $(wc -c < ../js_assets/polyfill.js) bytes"
+for spec in "lnreader/lnreader_js|libs.js|../assets/libs.js" "mangayomi/polyfill|polyfill.js|../js_assets/polyfill.js"; do
+  IFS='|' read -r dir name output <<< "$spec"
+  cd "$SCRIPT_DIR/../backend/shared/src/source/$dir"
+  bun install --frozen-lockfile
+  bun run build
+  echo "$name rebuilt: $(wc -c < "$output") bytes"
+done
