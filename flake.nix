@@ -1,5 +1,5 @@
 {
-  description = "Rust example flake for Zero to Nix";
+  description = "RakuYomi - manga reader plugin for KOReader";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -17,7 +17,7 @@
       genericVersion = self.lastModifiedDate + "-" + (self.shortRev or self.dirtyShortRev);
       semanticReleaseVersion = builtins.getEnv "SEMANTIC_RELEASE_VERSION";
       version = if semanticReleaseVersion != "" then semanticReleaseVersion else genericVersion;
-    in flake-utils.lib.eachDefaultSystem (system:
+    in flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         # FIXME probably `armv7-unknown-linux-gnueabihf` is more accurate
         aarch64Target = "aarch64-unknown-linux-musl";
@@ -103,10 +103,12 @@
 
           pluginFolderWithoutServer = with pkgs; stdenv.mkDerivation {
             name = "rakuyomi-plugin-without-server";
-            # Filter out unittests (*_spec.lua) files.
+            # Filter out unittests (*_spec.lua) and their shared helper.
             src = lib.fileset.toSource {
               root = ./frontend;
-              fileset = (lib.fileset.fileFilter (file: !(lib.strings.hasSuffix "_spec.lua" file.name)) ./frontend);
+              fileset = (lib.fileset.fileFilter (file:
+                !(lib.strings.hasSuffix "_spec.lua" file.name) && file.name != "spec_helper.lua"
+              ) ./frontend);
             };
             phases = [ "unpackPhase" "installPhase" ];
             installPhase = ''
@@ -167,7 +169,7 @@
                 owner = "jkelleyrtp";
                 repo = "cargo-debugger";
                 rev = "master";
-                sha256 = "sha256-5LJvGy6jZLsN3IhgWktLKvH8seAvee0cAH4Rs+1Wmuk="; # You'll need to replace this with the actual hash
+                sha256 = "sha256-5LJvGy6jZLsN3IhgWktLKvH8seAvee0cAH4Rs+1Wmuk=";
               };
             };
       in

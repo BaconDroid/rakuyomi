@@ -51,11 +51,11 @@ Use the **Kindle** build.
 
 Use the **desktop** build.
 
+## Android-based e-readers
+
+See [Android Devices](./installing-to-your-device.md#android-devices).
+
 ## Desktop macOS
 
-Use the **macOS** build. It targets Apple Silicon (`aarch64-apple-darwin`); Intel Macs are not built.
-
-## BOOX and other Android-based e-readers
-
-Not supported. Android e-readers need the **Rakuyomi Bridge** companion app to run the rakuyomi server, it is no longer published, and CI does not build the Android target, so no `rakuyomi-android.zip` is released.
+Not supported: macOS builds are disabled because GitHub's macOS runners crash/fail frequently; CI does not build the target.
 

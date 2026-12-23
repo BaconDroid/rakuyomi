@@ -6,9 +6,8 @@ from tempfile import TemporaryDirectory
 from urllib.parse import unquote
 from typing import Any, Dict, List, NoReturn, Tuple
 import json
-import os
 import shutil
-import sys 
+import sys
 import subprocess
 
 @dataclass
@@ -63,9 +62,9 @@ def main(project_path: Path) -> None:
                 ': '
                 f'{diagnostic.message} ({diagnostic.code})'
             )
-        
+
         print()
-    
+
     exit_code = 2 if len(file_diagnostics) > 0 else 0
     sys.exit(exit_code)
 
@@ -158,14 +157,9 @@ def collect_diagnostics(project_path: Path) -> Dict[Path, List[Diagnostic]]:
 
         return diagnostics
 
-def create_argument_parser() -> ArgumentParser:
+if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('project_path', type=Path)
-
-    return parser
-
-if __name__ == '__main__':
-    parser = create_argument_parser()
     args = parser.parse_args()
 
     main(**vars(args))

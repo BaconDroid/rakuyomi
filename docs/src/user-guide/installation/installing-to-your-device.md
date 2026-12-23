@@ -44,10 +44,10 @@ Steps 6 and 7 are only needed if you customised the snippet above. Otherwise, sk
 
 ## Android Devices
 
-Not supported: the **Rakuyomi Bridge** companion app that runs the server on Android is no longer distributed, and CI does not build the Android target.
+Install the **Rakuyomi Bridge** companion app from the [yuuki-kagura releases](https://github.com/yuuki-kagura/rakuyomi_bridge/releases) (Android 5.0+ for the Compose app, Android 4.3+ for Headless), start it and copy `rakuyomi.koplugin` from `rakuyomi-android.zip` into KOReader's `plugins` folder. The fork does not maintain the bridge app; while `tachibana-shin` is unavailable it is hosted under `yuuki-kagura`. The bridge runs the Rust server on `127.0.0.1:8787` and the plugin talks to it over TCP.
 
-## macOS
+## macOS Devices
 
-Use the **macOS** build on Apple Silicon. KOReader runs on macOS, and the plugin talks to the bundled `server` binary like it does on Linux.
+Not supported: macOS builds are disabled because GitHub's macOS runners crash/fail frequently; CI does not build the target.
 
 rakuyomi is now installed on your device! Ready to get started? Check out the [Quickstart Guide](../quickstart.md) to learn how to use it effectively.

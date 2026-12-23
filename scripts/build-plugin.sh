@@ -2,20 +2,15 @@
 
 set -e
 
-TARGET=$1
-BUILD_NAME=$2
-TYPE_BUILD=$3
+TARGET=$1 BUILD_NAME=$2 TYPE_BUILD=$3
 
 OUT="build/${BUILD_NAME}"
 mkdir -p "$OUT"
 
-cd frontend/rakuyomi.koplugin/l10n
-make mo
-rm -rf */*.po .gitignore *.sh Makefile *.md *.po
-
-cd ../../..
-
 cp -r frontend/rakuyomi.koplugin/* "$OUT/"
+find "$OUT" \( -name '*_spec.lua' -o -name 'spec_helper.lua' \) -delete
+
+( cd "$OUT/l10n"; make mo; rm -rf templates ./*/*.po .gitignore ./*.sh Makefile ./*.md ./*.po )
 
 if [ "$TARGET" != "none" ]; then
     cp backend/target/$TARGET/release/cbz_metadata_reader "$OUT/"

@@ -21,8 +21,7 @@ def main(host: str, ssh_port: int) -> None:
     # Use sshpass to provide an empty password
     ssh_command = [
         'sshpass', '-p', '', 'ssh', '-p', str(ssh_port),
-        # Add StrictHostKeyChecking=no to avoid prompt for unknown hosts
-        '-o', 'StrictHostKeyChecking=no',
+        '-o', 'StrictHostKeyChecking=accept-new',
         f'root@{host}', f'rm -rf {REMOTE_OUTPUT_PATH}'
     ]
     print('Removing old plugin files from remote device...')
@@ -30,8 +29,7 @@ def main(host: str, ssh_port: int) -> None:
 
     scp_command = [
         'sshpass', '-p', '', 'scp', '-r', '-P', str(ssh_port),
-        # Add StrictHostKeyChecking=no to avoid prompt for unknown hosts
-        '-o', 'StrictHostKeyChecking=no',
+        '-o', 'StrictHostKeyChecking=accept-new',
         str(plugin_output_path), f'root@{host}:{REMOTE_OUTPUT_PATH}',
     ]
     print('Copying new plugin files into remote device...')
@@ -39,22 +37,12 @@ def main(host: str, ssh_port: int) -> None:
 
     print('Plugin successfully installed! Please restart KOReader on the target device.')
 
-def create_argument_parser() -> ArgumentParser:
-    parser = ArgumentParser()
-
-    parser.add_argument('--host', **environ_or_required('REMOTE_KOREADER_HOST'))
-    parser.add_argument('--ssh-port', type=int, **environ_or_required('REMOTE_KOREADER_SSH_PORT'))
-
-    return parser
-
-def environ_or_required(key: str):
-    return (
-        {'default': os.environ.get(key)} if os.environ.get(key)
-        else {'required': True}
-    )
-
 if __name__ == '__main__':
-    parser = create_argument_parser()
+    parser = ArgumentParser()
+    host = os.environ.get('REMOTE_KOREADER_HOST')
+    ssh_port = os.environ.get('REMOTE_KOREADER_SSH_PORT')
+    parser.add_argument('--host', default=host, required=not host)
+    parser.add_argument('--ssh-port', type=int, default=ssh_port, required=not ssh_port)
     args = parser.parse_args()
 
     main(**vars(args))

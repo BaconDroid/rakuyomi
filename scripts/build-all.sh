@@ -4,15 +4,14 @@ set -e
 # Use Podman as container backend
 export CROSS_CONTAINER_ENGINE=podman
 
-# Generate the LNReader JS runtime bundle on the host (cross containersandroid-armv7 have
-# no bun, and the generated file is mounted into them by cross).
+# Generate the LNReader JS runtime bundle on the host (cross containers have no
+# bun, and the generated file is mounted into them by cross).
 bash ./scripts/build-js-assets.sh
 
 # --- Mapping build names to actual Rust targets ---
 declare -A TARGETS=(
   ["desktop"]="x86_64-unknown-linux-musl"
   ["aarch64"]="aarch64-unknown-linux-musl"
-  ["macos"]="aarch64-apple-darwin"
   ["kindle"]="arm-unknown-linux-musleabi"
   ["kindlehf"]="arm-unknown-linux-musleabihf"
   ["kindlea9"]="arm-unknown-linux-musleabi"
@@ -48,20 +47,9 @@ build_one() {
 [env]
 RUST_FONTCONFIG_DLOPEN = "on"
 FONTCONFIG_NO_PKG_CONFIG = "1"
-
-[profile.release]
-opt-level = 3
-lto = "fat"
-codegen-units = 1
-panic = "abort"
 EOF
 
-  # macOS builds on its own runner: cross has no macOS container.
-  if [[ "$name" == "macos" ]]; then
-    RUSTFLAGS="$base_flags" cargo build --release --target "$target"
-  else
-    RUSTFLAGS="$base_flags" cross build --release --target "$target"
-  fi
+  RUSTFLAGS="$base_flags" cross build --release --target "$target"
   cd ..
 
   # Package osh output
@@ -71,25 +59,19 @@ EOF
   # musl binaries; fail the build instead of shipping a broken plugin.
   if [[ "$name" == "kindle" || "$name" == "kindlea9" || "$name" == "kindlehf" ]]; then
     local server_binary="build/rakuyomi.koplugin/server"
-    local readelf_out
-    if ! readelf_out=$(readelf -d "$server_binary" 2>&1); then
-      echo "❌ $name server binary: readelf inspection failed; refusing to package"
-      echo "$readelf_out"
-      exit 1
-    fi
-    if grep -q NEEDED <<< "$readelf_out"; then
-      echo "❌ $name server binary has dynamic library dependencies; refusing to package"
-      exit 1
-    fi
-    if ! readelf_out=$(readelf -l "$server_binary" 2>&1); then
-      echo "❌ $name server binary: readelf inspection failed; refusing to package"
-      echo "$readelf_out"
-      exit 1
-    fi
-    if grep -q INTERP <<< "$readelf_out"; then
-      echo "❌ $name server binary has a PT_INTERP program header; refusing to package"
-      exit 1
-    fi
+    local readelf_out opt needle message
+    for spec in "-d|NEEDED|has dynamic library dependencies" "-l|INTERP|has a PT_INTERP program header"; do
+      IFS='|' read -r opt needle message <<< "$spec"
+      if ! readelf_out=$(readelf "$opt" "$server_binary" 2>&1); then
+        echo "❌ $name server binary: readelf inspection failed; refusing to package"
+        echo "$readelf_out"
+        exit 1
+      fi
+      if grep -q "$needle" <<< "$readelf_out"; then
+        echo "❌ $name server binary $message; refusing to package"
+        exit 1
+      fi
+    done
   fi
 
   echo "=== DONE: $name ==="
