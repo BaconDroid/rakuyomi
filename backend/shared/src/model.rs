@@ -340,7 +340,6 @@ impl From<SourceChapter> for ChapterInformation {
             id: ChapterId::from_strings(value.source_id, value.manga_id, value.id),
             title: value.title,
             scanlator: value.scanlator,
-            // FIXME is this ever fallible?
             chapter_number: value.chapter_num,
             volume_number: value.volume_num,
             last_updated: value.date_uploaded.map(|d| d.timestamp()),
@@ -368,14 +367,6 @@ pub struct NotificationInformation {
 pub struct Playlist {
     pub id: i64,
     pub name: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
-pub struct PlaylistManga {
-    pub playlist_id: i64,
-    pub source_id: String,
-    pub manga_id: String,
 }
 
 /// A reading status definition (e.g., Unread, Reading, On Hold).

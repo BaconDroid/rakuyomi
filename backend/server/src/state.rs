@@ -12,30 +12,18 @@ use axum::extract::FromRef;
 use crate::job::State as JobState;
 
 /// A shared log of startup warnings/errors to be displayed to the user via Lua.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct StartupLog {
     inner: Arc<Mutex<Vec<String>>>,
 }
 
 impl StartupLog {
-    pub fn new() -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
     pub async fn push(&self, msg: String) {
         self.inner.lock().await.push(msg);
     }
 
     pub async fn drain(&self) -> Vec<String> {
         std::mem::take(&mut *self.inner.lock().await)
-    }
-}
-
-impl Default for StartupLog {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

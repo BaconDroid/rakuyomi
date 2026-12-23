@@ -86,6 +86,26 @@ pub fn get_building_request(
     }
 }
 
+fn request_descriptor(request_descriptor_i32: i32) -> Result<usize> {
+    request_descriptor_i32
+        .try_into()
+        .context("invalid request descriptor")
+}
+
+fn sent_response<'a>(
+    wasm_store: &'a mut WasmStore,
+    request_descriptor: usize,
+    not_sent: &str,
+) -> Result<&'a mut ResponseData> {
+    match wasm_store
+        .get_mut_request(request_descriptor)
+        .context("failed to get request state")?
+    {
+        RequestState::Sent(response) => Ok(response),
+        _ => anyhow::bail!("{not_sent}"),
+    }
+}
+
 #[aidoku_wasm_function]
 fn init(mut caller: Caller<'_, WasmStore>, method: i32) -> Result<i32> {
     let method = method
@@ -165,7 +185,7 @@ pub fn set_body(
 fn set_rate_limit(mut caller: Caller<'_, WasmStore>, rate_limit: i32) -> Result<()> {
     let store = caller.data_mut();
 
-    store.set_rate_limit(None, Some(rate_limit.try_into()?));
+    store.set_rate_limit(Some(rate_limit.try_into()?), None);
 
     Ok(())
 }
@@ -174,7 +194,7 @@ fn set_rate_limit(mut caller: Caller<'_, WasmStore>, rate_limit: i32) -> Result<
 fn set_rate_limit_period(mut caller: Caller<'_, WasmStore>, rate_limit_period: i32) -> Result<()> {
     let store = caller.data_mut();
 
-    store.set_rate_limit(Some(rate_limit_period.try_into()?), None);
+    store.set_rate_limit(None, Some(rate_limit_period.try_into()?));
 
     Ok(())
 }
@@ -218,32 +238,9 @@ pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
         reqwest::Request::try_from(&*request_builder).context("failed to build request")?;
 
     #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    let (override_ua, cookie_value) = request
-        .url()
-        .host_str()
-        .map(crate::cookie_store::get_user_agent_and_cookie_header)
-        .unwrap_or((None, None));
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    if let Some(ref ua) = override_ua {
-        if let Ok(header_val) = reqwest::header::HeaderValue::from_str(ua) {
-            // println!("[cookie] overriding User-Agent for {}: {}", request.url().host_str().unwrap_or("?"), ua);
-            request
-                .headers_mut()
-                .insert(reqwest::header::USER_AGENT, header_val);
-        }
-    }
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    if let Some(ref cval) = cookie_value {
-        if let Ok(header_val) = reqwest::header::HeaderValue::from_str(cval) {
-            // println!(
-            //     "[cookie] setting Cookie header for {}: {} cookies",
-            //     request.url().host_str().unwrap_or("?"),
-            //     cval.matches(';').count() + 1
-            // );
-            request
-                .headers_mut()
-                .insert(reqwest::header::COOKIE, header_val);
-        }
+    {
+        let request_url = request.url().clone();
+        let _ = crate::cookie_store::apply_request_overrides(&request_url, request.headers_mut());
     }
 
     #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
@@ -269,7 +266,6 @@ pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
             }
         };
 
-    // println!("[cookie] response status: {}", response.status());
     // Auto-retry on 403: refresh cookies from the Telegram bot
     #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
     if response.status() == reqwest::StatusCode::FORBIDDEN {
@@ -280,12 +276,6 @@ pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
             let server_url = cookie_sync_server_url.as_deref().unwrap();
             let chat_id = cookie_sync_chat_id.unwrap();
             let device_name = cookie_sync_device_name.as_deref().unwrap();
-            // println!(
-            //     "[cookie] 403 for {}, syncing (chat={}, device={})",
-            //     request_builder.url.as_ref().map(|u| u.to_string()).unwrap_or_default(),
-            //     chat_id,
-            //     device_name
-            // );
             if let Some(Ok(data)) = executor::block_on(cancellation_token.run_until_cancelled(
                 crate::cookie_store::sync_all_cookies(
                     server_url,
@@ -294,42 +284,17 @@ pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
                     cookie_sync_api_token.as_deref(),
                 ),
             )) {
-                // println!("[cookie] sync success, applying {} domains", data.len());
                 crate::cookie_store::apply_synced_cookies(&data);
                 // Rebuild and retry the request with fresh cookies
                 let retry_client = client.clone();
                 let mut retry_request = reqwest::Request::try_from(&*request_builder)
                     .context("failed to build retry request")?;
                 let retry_url = retry_request.url().to_string();
-                let host = retry_request.url().host_str().map(String::from);
-                let (override_ua, cookie_value) = host
-                    .as_deref()
-                    .map(crate::cookie_store::get_user_agent_and_cookie_header)
-                    .unwrap_or((None, None));
-                if let Some(ref ua) = override_ua {
-                    if let Ok(header_val) = reqwest::header::HeaderValue::from_str(ua) {
-                        // println!("[cookie] overriding User-Agent for {} (retry): {}", host.as_deref().unwrap_or("?"), ua);
-                        retry_request
-                            .headers_mut()
-                            .insert(reqwest::header::USER_AGENT, header_val);
-                    }
-                }
-                if let Some(ref cval) = cookie_value {
-                    if let Ok(header_val) = reqwest::header::HeaderValue::from_str(cval) {
-                        // println!(
-                        //     "[cookie] setting Cookie header for {} (retry): {} cookies",
-                        //     host.as_deref().unwrap_or("?"),
-                        //     cval.matches(';').count() + 1
-                        // );
-                        retry_request
-                            .headers_mut()
-                            .insert(reqwest::header::COOKIE, header_val);
-                    }
-                }
-                // println!("[cookie] retry request headers for {}:", retry_url);
-                // for (name, value) in retry_request.headers() {
-                //     println!("  {}: {}", name, value.to_str().unwrap_or("<binary>"));
-                // }
+                let retry_request_url = retry_request.url().clone();
+                let _ = crate::cookie_store::apply_request_overrides(
+                    &retry_request_url,
+                    retry_request.headers_mut(),
+                );
                 if let Some(Some(retry_resp)) = executor::block_on(
                     cancellation_token.run_until_cancelled(retry_client.execute(retry_request)),
                 )
@@ -404,7 +369,7 @@ pub fn get_url(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -
     };
 
     let wasm_store = caller.data_mut();
-    Ok(wasm_store.store_std_value(Value::String(url.to_string()).into(), None) as i32)
+    Ok(wasm_store.store_std_value(Value::String(url.to_string()).into()) as i32)
 }
 
 #[aidoku_wasm_function]
@@ -412,26 +377,21 @@ pub fn get_data_size(
     mut caller: Caller<'_, WasmStore>,
     request_descriptor_i32: i32,
 ) -> Result<i32> {
-    let request_descriptor: usize = request_descriptor_i32
-        .try_into()
-        .context("invalid request descriptor")?;
+    let request_descriptor = request_descriptor(request_descriptor_i32)?;
     let wasm_store = caller.data_mut();
 
-    let request = wasm_store
-        .get_mut_request(request_descriptor)
-        .context("failed to get request state")?;
-    let response = match request {
-        RequestState::Sent(response) => Some(response),
-        _ => None,
-    }
-    .context("request is not in sent state")?;
+    let response = sent_response(
+        wasm_store,
+        request_descriptor,
+        "request is not in sent state",
+    )?;
 
     let bytes_left = response
         .body
         .as_ref()
         .context("response body not found")?
         .len()
-        - response.bytes_read;
+        .saturating_sub(response.bytes_read);
 
     Ok(bytes_left as i32)
 }
@@ -443,35 +403,29 @@ pub fn get_data(
     buffer: i32,
     size: i32,
 ) -> Result<()> {
-    let request_descriptor: usize = request_descriptor_i32
-        .try_into()
-        .context("invalid request descriptor")?;
+    let request_descriptor = request_descriptor(request_descriptor_i32)?;
     let buffer: usize = buffer.try_into().context("invalid buffer")?;
     let size: usize = size.try_into().context("invalid size")?;
 
     let wasm_store = caller.data_mut();
 
-    let request = wasm_store
-        .get_mut_request(request_descriptor)
-        .context("failed to get request state")?;
-    let response = match request {
-        RequestState::Sent(response) => Some(response),
-        _ => None,
-    }
-    .context("request is not in sent state")?;
+    let slice = {
+        let response = sent_response(
+            wasm_store,
+            request_descriptor,
+            "request is not in sent state",
+        )?;
+        let bytes = response.body.as_ref().context("response body not found")?;
+        let start = response.bytes_read.min(bytes.len());
+        let end = start.saturating_add(size).min(bytes.len());
+        let slice = bytes[start..end].to_owned();
+        response.bytes_read = end;
+        slice
+    };
 
-    let bytes = response.body.as_ref().context("response body not found")?;
-    if response.bytes_read + size >= bytes.len() {
-        let slice = bytes[response.bytes_read..response.bytes_read + size].to_owned();
-
-        response.bytes_read += size;
-
-        // FIXME technically we should do this before updating the size, but the
-        // borrow checker gets angy >:(
-        let memory = get_memory(&mut caller).context("failed to get wasm memory")?;
-        write_bytes(&memory, &mut caller, &slice, buffer)
-            .context("failed to write bytes to wasm memory")?;
-    }
+    let memory = get_memory(&mut caller).context("failed to get wasm memory")?;
+    write_bytes(&memory, &mut caller, &slice, buffer)
+        .context("failed to write bytes to wasm memory")?;
 
     Ok(())
 }
@@ -485,13 +439,7 @@ pub fn get_header(
 
     let header_value = {
         let wasm_store = caller.data_mut();
-        let request = wasm_store
-            .get_mut_request(request_descriptor)
-            .context("failed to get request state")?;
-        let response = match request {
-            RequestState::Sent(resp) => resp,
-            _ => anyhow::bail!("request not sent"),
-        };
+        let response = sent_response(wasm_store, request_descriptor, "request not sent")?;
 
         let header_name = name.context("header name required")?;
         response
@@ -504,7 +452,7 @@ pub fn get_header(
     };
 
     let wasm_store = caller.data_mut();
-    Ok(wasm_store.store_std_value(Value::String(header_value).into(), None) as i32)
+    Ok(wasm_store.store_std_value(Value::String(header_value).into()) as i32)
 }
 
 #[aidoku_wasm_function]
@@ -512,19 +460,14 @@ pub fn get_status_code(
     mut caller: Caller<'_, WasmStore>,
     request_descriptor_i32: i32,
 ) -> Result<i32> {
-    let request_descriptor: usize = request_descriptor_i32
-        .try_into()
-        .context("invalid request descriptor")?;
+    let request_descriptor = request_descriptor(request_descriptor_i32)?;
     let wasm_store = caller.data_mut();
 
-    let request = wasm_store
-        .get_mut_request(request_descriptor)
-        .context("failed to get request state")?;
-    let response = match request {
-        RequestState::Sent(response) => Some(response),
-        _ => None,
-    }
-    .context("request is not in sent state")?;
+    let response = sent_response(
+        wasm_store,
+        request_descriptor,
+        "request is not in sent state",
+    )?;
 
     let status_code = response.status_code.as_u16() as i32;
 
@@ -534,13 +477,7 @@ pub fn get_status_code(
 fn json(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> Result<i32> {
     let request_descriptor: usize = request_descriptor_i32.try_into()?;
     let wasm_store = caller.data_mut();
-    let request = wasm_store
-        .get_mut_request(request_descriptor)
-        .context("failed to get request state")?;
-    let response = match request {
-        RequestState::Sent(resp) => resp,
-        _ => anyhow::bail!("request not sent"),
-    };
+    let response = sent_response(wasm_store, request_descriptor, "request not sent")?;
 
     let body = response.body.as_ref().context("no body")?;
 
@@ -549,7 +486,7 @@ fn json(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> Resul
     // Check if Aidoku's source allows us to read from the response _after_ we have read it.
     let value: Value = serde_json::from_slice(body).context("failed to parse json")?;
 
-    Ok(wasm_store.store_std_value(value.into(), None) as i32)
+    Ok(wasm_store.store_std_value(value.into()) as i32)
 }
 
 #[aidoku_wasm_function]
@@ -557,14 +494,7 @@ pub fn html(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
     let request_descriptor: usize = request_descriptor_i32.try_into()?;
     let wasm_store = caller.data_mut();
     let (html_string, url) = {
-        let request = wasm_store
-            .get_mut_request(request_descriptor)
-            .context("failed to get request state")?;
-        let response = match request {
-            RequestState::Sent(resp) => resp,
-            _ => anyhow::bail!("request not sent"),
-        };
-
+        let response = sent_response(wasm_store, request_descriptor, "request not sent")?;
         let body = response.body.as_ref().context("no body")?;
 
         (std::str::from_utf8(body)?, response.url.to_string())
@@ -578,9 +508,5 @@ pub fn html(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
         base_uri: Some(url),
     };
 
-    Ok(wasm_store.store_std_value(
-        Value::from(vec![html_element]).into(),
-        // Some(request_descriptor),
-        None,
-    ) as i32)
+    Ok(wasm_store.store_std_value(Value::from(vec![html_element]).into()) as i32)
 }

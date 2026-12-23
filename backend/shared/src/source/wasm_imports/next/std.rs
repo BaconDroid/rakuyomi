@@ -24,22 +24,14 @@ pub fn register_std_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
 }
 
 enum ResultContext {
-    // Success,
     InvalidDescriptor,
-    // InvalidBufferSize,
-    // FailedMemoryWrite,
-    // InvalidString,
     InvalidDateString,
 }
 
 impl From<ResultContext> for i32 {
     fn from(result: ResultContext) -> i32 {
         match result {
-            // ResultContext::Success => 0,
             ResultContext::InvalidDescriptor => -1,
-            // Result::InvalidBufferSize => -2,
-            // ResultContext::FailedMemoryWrite => -3,
-            // ResultContext::InvalidString => -4,
             ResultContext::InvalidDateString => -5,
         }
     }
@@ -47,17 +39,21 @@ impl From<ResultContext> for i32 {
 
 macro_rules! serialize_variant {
     ($value:expr, $unwrap_fn:ident) => {{
-        postcard::to_allocvec(
-            &$value
-                .into_iter()
-                .map(|v| v.$unwrap_fn().unwrap())
-                .collect::<Vec<_>>(),
-        )
+        match $value
+            .into_iter()
+            .map(|v| v.$unwrap_fn().ok())
+            .collect::<Option<Vec<_>>>()
+        {
+            Some(items) => Ok::<Vec<u8>, anyhow::Error>(postcard::to_allocvec(&items)?),
+            None => anyhow::bail!("buffer array mixes element types"),
+        }
     }};
 }
 macro_rules! serialize_null {
     ($value:expr) => {{
-        postcard::to_allocvec(&$value.into_iter().map(|_| None::<()>).collect::<Vec<_>>())
+        Ok::<Vec<u8>, anyhow::Error>(postcard::to_allocvec(
+            &$value.into_iter().map(|_| None::<()>).collect::<Vec<_>>(),
+        )?)
     }};
 }
 
@@ -268,11 +264,6 @@ fn parse_date(
     let Some(date_time) = parsed.ok() else {
         return Ok((Into::<i32>::into(ResultContext::InvalidDateString) as f64).into());
     };
-    // chrono::NaiveDateTime::parse_from_str(string, &format_string)
-    //     .ok()
-    //     .and_then(|dt| dt.and_local_timezone(timezone).single())
-    //     .context("failed to parse date string in read_date_string")?;
-
     let timestamp = date_time.timestamp() as f64
         + (date_time.timestamp_subsec_nanos() as f64) / (10f64.powi(9));
     Ok(timestamp.into())

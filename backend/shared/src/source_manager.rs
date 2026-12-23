@@ -51,6 +51,30 @@ impl SourceManager {
         })
     }
 
+    fn source_file_path(&self, name: &str, suffix: &str) -> PathBuf {
+        self.sources_folder.join(format!("{name}{suffix}"))
+    }
+
+    fn register_source(&mut self, id: SourceId, source: Source, _target_path: &Path) {
+        self.sources_by_id.insert(id.clone(), source);
+        #[cfg(not(feature = "all"))]
+        self.file_sources.insert(
+            id.value().to_owned(),
+            _target_path.to_string_lossy().to_string(),
+        );
+    }
+
+    fn cleanup_failed_probe(&self, target_path: &Path, probe_path: PathBuf, extra: &[PathBuf]) {
+        let _ = fs::remove_file(target_path);
+        for path in extra {
+            let _ = fs::remove_file(path);
+        }
+        if let Ok(meta_path) = crate::source::BlockingSource::meta_source_path(target_path) {
+            let _ = fs::remove_file(&meta_path);
+        }
+        let _ = fs::remove_file(probe_path);
+    }
+
     pub fn install_source(
         &mut self,
         id: &SourceId,
@@ -64,12 +88,7 @@ impl SourceManager {
         Source::write_meta_file(&target_path, source_of_source, None)?;
 
         let source = Source::from_aix_file(&target_path, self, arc_manager)?;
-        self.sources_by_id.insert(id.clone(), source);
-        #[cfg(not(feature = "all"))]
-        self.file_sources.insert(
-            id.value().to_owned(),
-            target_path.to_string_lossy().to_string(),
-        );
+        self.register_source(id.clone(), source, &target_path);
 
         Ok(())
     }
@@ -98,20 +117,10 @@ impl SourceManager {
         {
             // Probe failed: remove the plugin and metadata files to avoid
             // leaving a partially installed source on disk.
-            let _ = fs::remove_file(&target_path);
-            if let Ok(meta_path) = crate::source::BlockingSource::meta_source_path(&target_path) {
-                let _ = fs::remove_file(&meta_path);
-            }
-            let probe_path = self.lnreader_probe_path(id);
-            let _ = fs::remove_file(&probe_path);
+            self.cleanup_failed_probe(&target_path, self.lnreader_probe_path(id), &[]);
             return Err(e);
         }
-        self.sources_by_id.insert(id.clone(), source);
-        #[cfg(not(feature = "all"))]
-        self.file_sources.insert(
-            id.value().to_owned(),
-            target_path.to_string_lossy().to_string(),
-        );
+        self.register_source(id.clone(), source, &target_path);
 
         Ok(())
     }
@@ -177,21 +186,14 @@ impl SourceManager {
         {
             // Probe failed: remove the extension, metadata, and meta files to
             // avoid leaving a partially installed source on disk.
-            let _ = fs::remove_file(&target_path);
-            let _ = fs::remove_file(target_path.with_extension("json"));
-            if let Ok(meta_path) = crate::source::BlockingSource::meta_source_path(&target_path) {
-                let _ = fs::remove_file(&meta_path);
-            }
-            let probe_path = self.mangayomi_probe_path(id);
-            let _ = fs::remove_file(&probe_path);
+            self.cleanup_failed_probe(
+                &target_path,
+                self.mangayomi_probe_path(id),
+                &[target_path.with_extension("json")],
+            );
             return Err(e);
         }
-        self.sources_by_id.insert(id.clone(), source);
-        #[cfg(not(feature = "all"))]
-        self.file_sources.insert(
-            id.value().to_owned(),
-            target_path.to_string_lossy().to_string(),
-        );
+        self.register_source(id.clone(), source, &target_path);
 
         Ok(())
     }
@@ -245,12 +247,7 @@ impl SourceManager {
         let sources = Source::from_keiyoushi_file(&target_path, self, arc_manager)?;
         for source in sources {
             let source_id = SourceId::new(source.manifest().info.id.clone());
-            #[cfg(not(feature = "all"))]
-            self.file_sources.insert(
-                source_id.value().to_owned(),
-                target_path.to_string_lossy().to_string(),
-            );
-            self.sources_by_id.insert(source_id, source);
+            self.register_source(source_id, source, &target_path);
         }
 
         Ok(())
@@ -557,49 +554,35 @@ impl SourceManager {
     }
 
     pub fn source_path(&self, id: &SourceId) -> PathBuf {
-        self.sources_folder.join(format!("{}.aix", id.value()))
+        self.source_file_path(id.value(), ".aix")
     }
 
     pub fn lnreader_source_path(&self, id: &SourceId) -> PathBuf {
-        self.sources_folder.join(format!(
-            "{}{}",
-            id.value(),
-            crate::source::lnreader::LNREADER_FILE_SUFFIX
-        ))
+        self.source_file_path(id.value(), crate::source::lnreader::LNREADER_FILE_SUFFIX)
     }
 
     /// The path of the probe cache sidecar of an LNReader plugin.
     pub fn lnreader_probe_path(&self, id: &SourceId) -> PathBuf {
-        self.sources_folder.join(format!(
-            "{}{}",
-            id.value(),
-            crate::source::lnreader::LNREADER_PROBE_SUFFIX
-        ))
+        self.source_file_path(id.value(), crate::source::lnreader::LNREADER_PROBE_SUFFIX)
     }
 
     pub fn mangayomi_source_path(&self, id: &SourceId) -> PathBuf {
-        self.sources_folder.join(format!(
-            "{}{}",
-            id.value(),
-            crate::source::mangayomi::MANGA_YOMI_FILE_SUFFIX
-        ))
+        self.source_file_path(id.value(), crate::source::mangayomi::MANGA_YOMI_FILE_SUFFIX)
     }
 
     pub fn mangayomi_js_source_path(&self, id: &SourceId) -> PathBuf {
-        self.sources_folder.join(format!(
-            "{}{}",
+        self.source_file_path(
             id.value(),
-            crate::source::mangayomi::MANGA_YOMI_JS_FILE_SUFFIX
-        ))
+            crate::source::mangayomi::MANGA_YOMI_JS_FILE_SUFFIX,
+        )
     }
 
     /// The path of the probe cache sidecar of a MangaYomi extension.
     pub fn mangayomi_probe_path(&self, id: &SourceId) -> PathBuf {
-        self.sources_folder.join(format!(
-            "{}{}",
+        self.source_file_path(
             id.value(),
-            crate::source::mangayomi::MANGA_YOMI_PROBE_SUFFIX
-        ))
+            crate::source::mangayomi::MANGA_YOMI_PROBE_SUFFIX,
+        )
     }
 
     /// The path of the keiyoushi extension APK of a source id. Multi-source
@@ -607,20 +590,14 @@ impl SourceManager {
     /// `<pkg>.keiyoushi.apk` file.
     pub fn keiyoushi_source_path(&self, id: &SourceId) -> PathBuf {
         let pkg = id.value().split(':').next().unwrap_or(id.value());
-        self.sources_folder.join(format!(
-            "{pkg}{}",
-            crate::source::keiyoushi::KEIYOUSHI_FILE_SUFFIX
-        ))
+        self.source_file_path(pkg, crate::source::keiyoushi::KEIYOUSHI_FILE_SUFFIX)
     }
 
     /// The path of the probe cache sidecar of a keiyoushi extension APK
     /// (one per extension package).
     pub fn keiyoushi_probe_path(&self, id: &SourceId) -> PathBuf {
         let pkg = id.value().split(':').next().unwrap_or(id.value());
-        self.sources_folder.join(format!(
-            "{pkg}{}",
-            crate::source::keiyoushi::KEIYOUSHI_PROBE_SUFFIX
-        ))
+        self.source_file_path(pkg, crate::source::keiyoushi::KEIYOUSHI_PROBE_SUFFIX)
     }
 }
 

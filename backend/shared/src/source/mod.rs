@@ -18,7 +18,7 @@ use wasmi::*;
 use zip::ZipArchive;
 
 use crate::{
-    settings::{Settings, SourceSettingValue},
+    settings::SourceSettingValue,
     source::{
         next_reader::read_next,
         wasm_imports::next as sdk_next,
@@ -44,7 +44,7 @@ use self::{
     },
     wasm_store::{
         ObjectValue, OperationContext, OperationContextObject, RequestBuildingState, RequestState,
-        Value, ValueMap, WasmStore,
+        RuntimeSettings, Value, ValueMap, WasmStore,
     },
 };
 use crate::resource_usage::ResourceRegistry;
@@ -53,6 +53,7 @@ pub(crate) mod decode_image;
 pub mod keiyoushi;
 pub mod lnreader;
 pub mod mangayomi;
+pub(crate) mod probe_cache;
 
 #[cfg(not(feature = "all"))]
 pub mod html_element;
@@ -246,10 +247,6 @@ impl Source {
         manager: &SourceManager,
         arc_manager: &Arc<tokio::sync::Mutex<SourceManager>>,
     ) -> Result<Self> {
-        #[cfg(feature = "all")]
-        let blocking_source = BlockingSource::from_aix_file(path, manager, arc_manager)?;
-
-        #[cfg(not(feature = "all"))]
         let blocking_source = BlockingSource::from_aix_file(path, manager, arc_manager)?;
 
         // `SourceFeatures` shares an `Arc`-backed cell, so this clone links
@@ -603,6 +600,24 @@ pub struct NextMangaPageResult {
     pub has_next_page: bool,
 }
 
+pub(crate) fn manga_to_aidoku(manga: Manga) -> aidoku::Manga {
+    aidoku::Manga {
+        key: manga.id.clone(),
+        title: manga.title.unwrap_or_default(),
+        cover: manga.cover_url.map(|u| u.to_string()),
+        artists: manga.artist.map(|a| vec![a]),
+        authors: manga.author.map(|a| vec![a]),
+        description: manga.description,
+        url: manga.url.map(|u| u.to_string()),
+        tags: manga.tags,
+        status: aidoku::MangaStatus::Unknown,
+        content_rating: aidoku::ContentRating::Unknown,
+        viewer: aidoku::Viewer::Unknown,
+        update_strategy: aidoku::UpdateStrategy::Never,
+        ..Default::default()
+    }
+}
+
 #[cfg(not(feature = "all"))]
 pub struct BlockingSource {
     pub id: String,
@@ -616,7 +631,7 @@ pub struct BlockingSource {
     pub features: SourceFeatures,
     path: PathBuf,
     pub(crate) source_settings: Option<SourceSettings>,
-    manager_settings: Settings,
+    manager_settings: RuntimeSettings,
     /// The SDK mode recorded in the sidecar meta file after the first boot
     /// (`None` until then), so the first boot attempt matches the mode the
     /// module actually instantiated with, without re-detecting.
@@ -635,7 +650,7 @@ pub struct BlockingSource {
     pub features: SourceFeatures,
     path: PathBuf,
     pub(crate) source_settings: Option<SourceSettings>,
-    manager_settings: Settings,
+    manager_settings: RuntimeSettings,
     /// The SDK mode recorded in the sidecar meta file after the first boot
     /// (`None` until then), so the first boot attempt matches the mode the
     /// module actually instantiated with, without re-detecting.
@@ -743,7 +758,7 @@ impl BlockingSource {
             features: SourceFeatures::default(),
             path: path.to_path_buf(),
             source_settings: Some(source_settings),
-            manager_settings: manager.settings.clone(),
+            manager_settings: RuntimeSettings::from(&manager.settings),
             aidoku_sdk_next_from_meta,
         })
     }
@@ -867,8 +882,6 @@ impl BlockingSource {
         let mut linker = Linker::new(&engine);
 
         if aidoku_sdk_next {
-            // register_aidoku_imports(&mut linker)?;
-            // register_json_imports(&mut linker)?;
             sdk_next::register_std_imports(&mut linker)?; // ok
             sdk_next::register_canvas_imports(&mut linker)?; // check
             sdk_next::register_defaults_imports(&mut linker)?; // ok
@@ -988,7 +1001,6 @@ impl BlockingSource {
                     .collect::<Vec<_>>(),
             )
             .into(),
-            None,
         );
 
         let mangas = call_cleanup!(
@@ -1049,10 +1061,10 @@ impl BlockingSource {
         let mut manga_hashmap = ValueMap::new();
         manga_hashmap.insert("id".to_string(), manga_id.into());
 
-        let manga_descriptor = self.engine_store_mut()?.data_mut().store_std_value(
-            Value::Object(ObjectValue::ValueMap(manga_hashmap)).into(),
-            None,
-        );
+        let manga_descriptor = self
+            .engine_store_mut()?
+            .data_mut()
+            .store_std_value(Value::Object(ObjectValue::ValueMap(manga_hashmap)).into());
 
         let wasm_function = self
             .engine_instance()?
@@ -1154,10 +1166,10 @@ impl BlockingSource {
         let mut manga_hashmap = ValueMap::new();
         manga_hashmap.insert("id".to_string(), manga_id.into());
 
-        let manga_descriptor = self.engine_store_mut()?.data_mut().store_std_value(
-            Value::Object(ObjectValue::ValueMap(manga_hashmap)).into(),
-            None,
-        );
+        let manga_descriptor = self
+            .engine_store_mut()?
+            .data_mut()
+            .store_std_value(Value::Object(ObjectValue::ValueMap(manga_hashmap)).into());
 
         // FIXME what the fuck is chapter counter, aidoku sets it here
         let wasm_function = self
@@ -1260,10 +1272,10 @@ impl BlockingSource {
             chapter_hashmap.insert("chapterNum".to_string(), Value::Float(chapter_num as f64));
         }
 
-        let chapter_descriptor = self.engine_store_mut()?.data_mut().store_std_value(
-            Value::Object(ObjectValue::ValueMap(chapter_hashmap)).into(),
-            None,
-        );
+        let chapter_descriptor = self
+            .engine_store_mut()?
+            .data_mut()
+            .store_std_value(Value::Object(ObjectValue::ValueMap(chapter_hashmap)).into());
 
         // FIXME what the fuck is chapter counter, aidoku sets it here
         let wasm_function = self
@@ -1462,8 +1474,8 @@ impl BlockingSource {
 
         let store = self.engine_store_mut()?.data_mut();
 
-        let keyword = store.store_std_value(Value::from(keyword).into(), None);
-        let filters = store.store_std_value(Value::NextFilters(filters).into(), None);
+        let keyword = store.store_std_value(Value::from(keyword).into());
+        let filters = store.store_std_value(Value::NextFilters(filters).into());
 
         let result = call_cleanup!(
         blocking = self,
@@ -1501,7 +1513,7 @@ impl BlockingSource {
     ) -> Result<aidoku::Manga> {
         let store = self.engine_store_mut()?.data_mut();
 
-        let manga = store.store_std_value(Value::NextManga(manga).into(), None);
+        let manga = store.store_std_value(Value::NextManga(manga).into());
 
         let wasm_function = self
             .engine_instance()?
@@ -1545,8 +1557,8 @@ impl BlockingSource {
     ) -> Result<Vec<aidoku::Page>> {
         let store = self.engine_store_mut()?.data_mut();
 
-        let manga = store.store_std_value(Value::NextManga(manga).into(), None);
-        let chapter = store.store_std_value(Value::NextChapter(chapter).into(), None);
+        let manga = store.store_std_value(Value::NextManga(manga).into());
+        let chapter = store.store_std_value(Value::NextChapter(chapter).into());
 
         let wasm_function = self
             .engine_instance()?
@@ -1584,10 +1596,10 @@ impl BlockingSource {
         let (url_key, context_key) = {
             let store = self.engine_store_mut()?.data_mut();
 
-            let url_key = store.store_std_value(Value::String(url.clone().into()).into(), None);
+            let url_key = store.store_std_value(Value::String(url.clone().into()).into());
             store.mark_str_encode(url_key);
             let context_key = if let Some(context) = context {
-                store.store_std_value(Value::NextPageContext(context).into(), None) as i32
+                store.store_std_value(Value::NextPageContext(context).into()) as i32
             } else {
                 -1
             };
@@ -1743,10 +1755,10 @@ impl BlockingSource {
             };
 
             let image_id =
-                store.store_std_value(Value::NextImageResponse(image_response).into(), None) as i32;
+                store.store_std_value(Value::NextImageResponse(image_response).into()) as i32;
 
             let context_id = if let Some(context) = context {
-                store.store_std_value(Value::NextPageContext(context).into(), None) as i32
+                store.store_std_value(Value::NextPageContext(context).into()) as i32
             } else {
                 -1
             };
@@ -1832,7 +1844,7 @@ impl BlockingSource {
 
         let store = self.engine_store_mut()?.data_mut();
 
-        let listing = store.store_std_value(Value::NextListing(listing).into(), None);
+        let listing = store.store_std_value(Value::NextListing(listing).into());
 
         let result = call_cleanup!(
         blocking = self,
@@ -1867,7 +1879,7 @@ impl BlockingSource {
 
         let store = self.engine_store_mut()?.data_mut();
 
-        let key = store.store_std_value(Value::from(key).into(), None);
+        let key = store.store_std_value(Value::from(key).into());
 
         wasm_function.call(self.engine_store_mut()?, key as i32)?;
         self.engine_store_mut()?.data_mut().take_std_value(key);

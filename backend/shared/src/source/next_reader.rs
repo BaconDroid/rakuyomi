@@ -22,9 +22,14 @@ pub fn read_next_raw(memory: &Memory, store: &impl AsContext, ptr: i32) -> Resul
 
     let tag = i32::from_le_bytes(tag_bytes);
 
+    let memory_len = memory.data_size(store);
+    let ptr = ptr as usize;
+
     if tag == -1 {
         let mut hdr = [0u8; 8];
-        memory.read(store, ptr as usize + 4, &mut hdr)?;
+        memory
+            .read(store, ptr + 4, &mut hdr)
+            .context("Failed to read memory error header")?;
 
         let _cap = i32::from_le_bytes(hdr[0..4].try_into().unwrap()) as usize;
         let total_len = i32::from_le_bytes(hdr[4..8].try_into().unwrap());
@@ -33,9 +38,14 @@ pub fn read_next_raw(memory: &Memory, store: &impl AsContext, ptr: i32) -> Resul
             bail!("Invalid next error result length: {total_len}");
         }
         let total_len = total_len as usize;
+        ptr.checked_add(total_len)
+            .filter(|&end| end <= memory_len)
+            .with_context(|| {
+                format!("next error result exceeds memory: {total_len} bytes at {ptr}")
+            })?;
 
         let mut buf = vec![0u8; total_len];
-        memory.read(store, ptr as usize, &mut buf)?;
+        memory.read(store, ptr, &mut buf)?;
 
         let msg = String::from_utf8_lossy(&buf[12..]).to_string();
         bail!(msg);
@@ -46,13 +56,18 @@ pub fn read_next_raw(memory: &Memory, store: &impl AsContext, ptr: i32) -> Resul
         bail!("Invalid next result length: {total_len}");
     }
     let len = total_len as usize;
+    ptr.checked_add(len)
+        .filter(|&end| end <= memory_len)
+        .with_context(|| format!("next result exceeds memory: {len} bytes at {ptr}"))?;
 
     let mut cap_bytes = [0u8; 4];
-    memory.read(store, ptr as usize + 4, &mut cap_bytes)?;
+    memory
+        .read(store, ptr + 4, &mut cap_bytes)
+        .context("Failed to read memory length header")?;
     let _cap = i32::from_le_bytes(cap_bytes) as usize;
 
     let mut buffer = vec![0u8; len];
-    memory.read(store, ptr as usize, &mut buffer)?;
+    memory.read(store, ptr, &mut buffer)?;
 
     Ok(buffer[8..].to_vec())
 }

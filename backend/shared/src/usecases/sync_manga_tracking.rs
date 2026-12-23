@@ -4,8 +4,8 @@ use crate::{
     chapter_storage::ChapterStorage,
     database::Database,
     model::{
-        Chapter, ChapterId, MangaId, TrackingProgressSnapshot, TrackingService, TrackingStatus,
-        TrackingSyncDirection, TrackingSyncResult,
+        Chapter, ChapterId, MangaId, TrackingBinding, TrackingProgressSnapshot, TrackingService,
+        TrackingStatus, TrackingSyncDirection, TrackingSyncResult,
     },
     settings::Settings,
     tracking,
@@ -26,28 +26,8 @@ pub async fn sync_manga_tracking(
         let local_snapshot = db.get_local_tracking_progress(manga_id).await?;
 
         for binding in bindings {
-            let result = (async {
-                let local_snapshot =
-                    derive_remote_snapshot(local_snapshot.clone(), binding.total_chapters)?;
-                // Carry dates from the binding so push doesn't overwrite them with null.
-                let local_snapshot = TrackingProgressSnapshot {
-                    started_at: binding.started_at.or(local_snapshot.started_at),
-                    completed_at: binding.completed_at.or(local_snapshot.completed_at),
-                    ..local_snapshot
-                };
-                let remote = tracking::push_progress(settings, &binding, &local_snapshot).await?;
-                db.set_tracking_sync_state(
-                    manga_id,
-                    binding.service,
-                    remote.chapter_progress,
-                    remote.updated_at,
-                    remote.started_at,
-                    remote.completed_at,
-                )
-                .await?;
-                Ok::<_, anyhow::Error>((local_snapshot, remote))
-            })
-            .await;
+            let result =
+                push_binding(db, settings, manga_id, &binding, local_snapshot.clone()).await;
 
             match result {
                 Ok((local_snapshot, remote)) => {
@@ -138,24 +118,8 @@ pub async fn sync_manga_tracking_push(
     let local_snapshot = db.get_local_tracking_progress(manga_id).await?;
     let mut results = Vec::with_capacity(bindings.len());
     for binding in bindings {
-        let local_snapshot =
-            derive_remote_snapshot(local_snapshot.clone(), binding.total_chapters)?;
-        // Carry dates from the binding so push doesn't overwrite them with null.
-        let local_snapshot = TrackingProgressSnapshot {
-            started_at: binding.started_at.or(local_snapshot.started_at),
-            completed_at: binding.completed_at.or(local_snapshot.completed_at),
-            ..local_snapshot
-        };
-        let remote = tracking::push_progress(settings, &binding, &local_snapshot).await?;
-        db.set_tracking_sync_state(
-            manga_id,
-            binding.service,
-            remote.chapter_progress,
-            remote.updated_at,
-            remote.started_at,
-            remote.completed_at,
-        )
-        .await?;
+        let (local_snapshot, remote) =
+            push_binding(db, settings, manga_id, &binding, local_snapshot.clone()).await?;
 
         results.push(TrackingSyncResult {
             service: binding.service,
@@ -167,6 +131,33 @@ pub async fn sync_manga_tracking_push(
     }
 
     Ok(results)
+}
+
+async fn push_binding(
+    db: &Database,
+    settings: &mut Settings,
+    manga_id: &MangaId,
+    binding: &TrackingBinding,
+    local_snapshot: TrackingProgressSnapshot,
+) -> Result<(TrackingProgressSnapshot, TrackingProgressSnapshot)> {
+    let local_snapshot = derive_remote_snapshot(local_snapshot, binding.total_chapters)?;
+    // Carry dates from the binding so push doesn't overwrite them with null.
+    let local_snapshot = TrackingProgressSnapshot {
+        started_at: binding.started_at.or(local_snapshot.started_at),
+        completed_at: binding.completed_at.or(local_snapshot.completed_at),
+        ..local_snapshot
+    };
+    let remote = tracking::push_progress(settings, binding, &local_snapshot).await?;
+    db.set_tracking_sync_state(
+        manga_id,
+        binding.service,
+        remote.chapter_progress,
+        remote.updated_at,
+        remote.started_at,
+        remote.completed_at,
+    )
+    .await?;
+    Ok((local_snapshot, remote))
 }
 
 /// Pulls the tracker's progress after a link, then pushes the local one when it

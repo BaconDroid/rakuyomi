@@ -5,12 +5,11 @@
 //! details, chapter list, chapter html, and search. Requires network access;
 //! a test is skipped when its fixture is missing.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+mod common;
 
-use shared::{
-    settings::Settings, source_collection::SourceCollection, source_manager::SourceManager,
-};
+use std::path::PathBuf;
+
+use shared::source_collection::SourceCollection;
 use tokio_util::sync::CancellationToken;
 
 fn fixture(name: &str) -> Option<PathBuf> {
@@ -32,15 +31,9 @@ async fn run_plugin_smoke(
         return;
     };
 
-    let settings = Settings::default();
-    let dir = std::env::temp_dir().join(format!(
-        "rakuyomi-lnreader-e2e-{plugin_id}-{}",
-        std::process::id()
-    ));
+    let dir = common::temp_sources_dir("rakuyomi-lnreader-e2e", plugin_id);
     let _ = std::fs::remove_dir_all(&dir);
-    let manager = Arc::new(tokio::sync::Mutex::new(
-        SourceManager::from_folder(dir.clone(), settings).unwrap(),
-    ));
+    let manager = common::manager(&dir);
 
     let contents = std::fs::read(&fixture).unwrap();
     let id = shared::model::SourceId::new(plugin_id.to_string());

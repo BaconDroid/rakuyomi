@@ -14,11 +14,10 @@ use tempfile::NamedTempFile;
 use tokio_util::sync::CancellationToken;
 use walkdir::{DirEntry, WalkDir};
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::Request;
 
 use crate::model::{ChapterId, MangaId};
-use crate::source::decode_image::{decode_argb_to_rgb, decode_image_fast};
+use crate::source::decode_image::{decode_argb_to_rgb, decode_image_fast, encode_rgb_to_jpeg};
 
 const CHAPTER_FILE_EXTENSION: [&str; 2] = ["cbz", "epub"];
 
@@ -33,6 +32,23 @@ pub struct ChapterStorage {
     tmpfs_mount_error: Option<String>,
     storage_size_limit: Size,
     cached_storage_size: Arc<AtomicU64>,
+    persist_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Snapshot of the poster directory contents keyed by poster filename.
+pub struct PosterIndex {
+    dir: PathBuf,
+    files: std::collections::HashSet<String>,
+}
+
+impl PosterIndex {
+    /// Returns the local poster path for a manga when the indexed directory contains it.
+    pub fn path_for(&self, manga_id: &MangaId) -> Option<PathBuf> {
+        let file_name = ChapterStorage::poster_file_name(manga_id);
+        self.files
+            .contains(&file_name)
+            .then(|| self.dir.join(file_name))
+    }
 }
 
 impl Clone for ChapterStorage {
@@ -44,6 +60,7 @@ impl Clone for ChapterStorage {
             tmpfs_mount_error: self.tmpfs_mount_error.clone(),
             storage_size_limit: self.storage_size_limit,
             cached_storage_size: Arc::clone(&self.cached_storage_size),
+            persist_lock: Arc::clone(&self.persist_lock),
         }
     }
 }
@@ -68,7 +85,10 @@ impl ChapterStorage {
         fs::create_dir_all(&downloads_folder_path)
             .with_context(|| "while trying to ensure chapter storage exists")?;
 
-        let mut folders = vec![downloads_folder_path.clone()];
+        let mut folders = vec![
+            downloads_folder_path.clone(),
+            downloads_folder_path.join(".posters"),
+        ];
         if let Some(tmpfs) = tmpfs_sibling(&downloads_folder_path) {
             folders.push(tmpfs);
         }
@@ -89,11 +109,9 @@ impl ChapterStorage {
             tmpfs_mount_error: None,
             storage_size_limit,
             cached_storage_size: Arc::new(AtomicU64::new(0)),
+            persist_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
-        storage.cached_storage_size.store(
-            storage.calculate_storage_size().bytes() as u64,
-            Ordering::Relaxed,
-        );
+        storage.refresh_storage_size();
 
         Ok(storage)
     }
@@ -106,7 +124,13 @@ impl ChapterStorage {
     fn cleanup_orphan_temp_files(downloads_folder_path: &Path) -> Result<()> {
         use log::warn;
 
-        for entry in fs::read_dir(downloads_folder_path)? {
+        let entries = match fs::read_dir(downloads_folder_path) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
+
+        for entry in entries {
             let entry = entry?;
             let is_regular_file = match entry.file_type() {
                 Ok(file_type) => file_type.is_file(),
@@ -439,21 +463,25 @@ impl ChapterStorage {
         Ok(())
     }
 
-    fn path_for_poster(&self, manga_id: &MangaId) -> PathBuf {
-        let mut hasher = Sha256::new();
-
-        hasher.update(manga_id.source_id().value().as_bytes());
-        hasher.update(manga_id.value().as_bytes());
-
-        let encoded_hash = URL_SAFE_NO_PAD.encode(hasher.finalize());
-
-        let poster_dir = self.downloads_folder().join(".posters");
-
-        let file = poster_dir.join(format!("{}.jpg", encoded_hash));
-
-        file
+    fn poster_dir(&self) -> PathBuf {
+        self.downloads_folder().join(".posters")
     }
 
+    fn poster_file_name(manga_id: &MangaId) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(manga_id.source_id().value().as_bytes());
+        hasher.update(manga_id.value().as_bytes());
+        format!(
+            "{}.jpg",
+            general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize())
+        )
+    }
+
+    fn path_for_poster(&self, manga_id: &MangaId) -> PathBuf {
+        self.poster_dir().join(Self::poster_file_name(manga_id))
+    }
+
+    /// Returns the local poster path for a manga, if one exists.
     pub fn poster_exists(&self, manga_id: &MangaId) -> Option<PathBuf> {
         let file = self.path_for_poster(manga_id);
 
@@ -462,6 +490,39 @@ impl ChapterStorage {
         } else {
             None
         }
+    }
+
+    /// Scans the poster directory once so listings can resolve covers without
+    /// one filesystem lookup per manga. The returned index fails closed on a
+    /// missing directory and logs other read errors.
+    pub async fn poster_index(&self) -> PosterIndex {
+        let dir = self.poster_dir();
+        let mut files = std::collections::HashSet::new();
+        match tokio::fs::read_dir(&dir).await {
+            Ok(mut entries) => loop {
+                match entries.next_entry().await {
+                    Ok(Some(entry)) => {
+                        if let Ok(name) = entry.file_name().into_string() {
+                            files.insert(name);
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(err) => {
+                        log::warn!(
+                            "Failed to read poster index entry in {}: {}",
+                            dir.display(),
+                            err
+                        );
+                        break;
+                    }
+                }
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                log::warn!("Failed to read poster index in {}: {}", dir.display(), err);
+            }
+        }
+        PosterIndex { dir, files }
     }
 
     pub async fn cached_poster<F, Fut>(
@@ -500,12 +561,29 @@ impl ChapterStorage {
                 .await
                 .context("spawn_blocking panicked in JPEG conversion")??;
 
-        tokio::fs::write(&file, jpeg_data).await?;
+        let file_for_write = file.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            use std::io::Write as _;
+
+            let parent = file_for_write
+                .parent()
+                .context("poster path has no parent directory")?;
+            let mut temporary =
+                NamedTempFile::new_in(parent).context("failed to create temporary poster file")?;
+            temporary.write_all(&jpeg_data)?;
+            temporary
+                .persist(&file_for_write)
+                .map_err(|err| err.error)?;
+            Ok(())
+        })
+        .await
+        .context("spawn_blocking panicked while writing poster")??;
 
         Ok(file)
     }
 
     fn convert_image_data_to_jpeg(data: &[u8]) -> Result<Vec<u8>> {
+        const MAX_POSTER_HEIGHT: u32 = 512;
         let (width, height, rgb_pixels) = {
             if let Some(data) = decode_image_fast(data) {
                 let image = data?;
@@ -530,14 +608,43 @@ impl ChapterStorage {
             }
         };
 
-        let mut comp = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
-        comp.set_size(width as usize, height as usize);
-        comp.set_fastest_defaults();
+        let (width, height, rgb_pixels) =
+            Self::resize_poster(width, height, rgb_pixels, MAX_POSTER_HEIGHT)?;
 
-        let mut comp = comp.start_compress(Vec::new())?;
-        comp.write_scanlines(&rgb_pixels)?;
+        encode_rgb_to_jpeg(width, height, &rgb_pixels)
+    }
 
-        Ok(comp.finish()?)
+    fn resize_poster(
+        width: u32,
+        height: u32,
+        rgb_pixels: Vec<u8>,
+        max_height: u32,
+    ) -> Result<(u32, u32, Vec<u8>)> {
+        if height <= max_height {
+            return Ok((width, height, rgb_pixels));
+        }
+        let target_height = max_height;
+        let target_width = ((u64::from(width) * u64::from(target_height) + u64::from(height) / 2)
+            / u64::from(height))
+        .max(1) as u32;
+        let expected_len = width as usize * height as usize * 3;
+        if rgb_pixels.len() != expected_len {
+            anyhow::bail!(
+                "RGB buffer length {} does not match {}x{} image",
+                rgb_pixels.len(),
+                width,
+                height
+            );
+        }
+        let img = image::RgbImage::from_raw(width, height, rgb_pixels)
+            .context("failed to create RGB image buffer")?;
+        let resized = image::imageops::resize(
+            &img,
+            target_width,
+            target_height,
+            image::imageops::FilterType::Triangle,
+        );
+        Ok((target_width, target_height, resized.into_raw()))
     }
 
     pub fn get_stored_chapter_and_errors(
@@ -596,21 +703,6 @@ impl ChapterStorage {
         }
     }
 
-    pub fn is_stored_chapter_in_index(
-        &self,
-        id: &ChapterId,
-        index: &std::collections::HashSet<PathBuf>,
-    ) -> bool {
-        let candidates = [
-            self.path_for_chapter(id, false, false),
-            self.path_for_chapter(id, true, false),
-            self.path_for_chapter_legacy(id, false),
-            self.path_for_chapter_legacy(id, true),
-        ];
-
-        candidates.into_iter().any(|path| index.contains(&path))
-    }
-
     pub fn get_path_to_store_chapter(
         &self,
         id: &ChapterId,
@@ -646,6 +738,7 @@ impl ChapterStorage {
         errors: &Vec<crate::chapter_downloader::DownloadError>,
         use_ram: bool,
     ) -> Result<PathBuf> {
+        let _persist_guard = self.persist_lock.lock().await;
         let mut current_size = self.cached_storage_size();
         let persisted_chapter_size = Size::from_bytes(temporary_file.as_file().metadata()?.len());
 
@@ -656,7 +749,7 @@ impl ChapterStorage {
                 self.storage_size_limit
             );
 
-            let evicted_size = self
+            let evicted_bytes = self
                 .evict_least_recently_modified_chapter()
                 .await
                 .with_context(|| format!(
@@ -666,11 +759,16 @@ impl ChapterStorage {
                     persisted_chapter_size,
                 ))?;
 
-            let evicted_bytes = evicted_size.bytes() as u64;
+            if evicted_bytes == 0 {
+                break;
+            }
             let current_bytes = current_size.bytes() as u64;
             current_size = Size::from_bytes(current_bytes.saturating_sub(evicted_bytes));
-            self.cached_storage_size
-                .fetch_sub(evicted_bytes, Ordering::Relaxed);
+            let _ =
+                self.cached_storage_size
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |size| {
+                        Some(size.saturating_sub(evicted_bytes))
+                    });
         }
 
         // Persist using the new path format
@@ -714,8 +812,7 @@ impl ChapterStorage {
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = path;
 
-        let size = self.calculate_storage_size().bytes() as u64;
-        self.cached_storage_size.store(size, Ordering::Relaxed);
+        self.refresh_storage_size();
 
         self.ram_enabled = false;
         self.ram_size_mb = None;
@@ -790,8 +887,7 @@ impl ChapterStorage {
 
         // Update the shared counter in place: replacing the Arc would leave
         // running jobs counting into an orphaned one.
-        let size = self.calculate_storage_size().bytes() as u64;
-        self.cached_storage_size.store(size, Ordering::Relaxed);
+        self.refresh_storage_size();
 
         Ok(())
     }
@@ -863,14 +959,14 @@ impl ChapterStorage {
         self.cached_storage_size.load(Ordering::Relaxed)
     }
 
-    pub fn refresh_storage_size(&self) {
+    fn refresh_storage_size(&self) {
         self.cached_storage_size.store(
             self.calculate_storage_size().bytes() as u64,
             Ordering::Relaxed,
         );
     }
 
-    async fn evict_least_recently_modified_chapter(&self) -> Result<Size> {
+    async fn evict_least_recently_modified_chapter(&self) -> Result<u64> {
         let chapter_to_evict = self
             .find_least_recently_modified_chapter()?
             .ok_or_else(|| anyhow!("couldn't find any chapters to evict from storage"))?;
@@ -880,27 +976,23 @@ impl ChapterStorage {
             chapter_to_evict.display()
         );
 
-        let evicted_size = Size::from_bytes(
-            std::fs::metadata(&chapter_to_evict)
-                .map(|m| m.len())
-                .unwrap_or(0),
-        );
+        let evicted_bytes = std::fs::metadata(&chapter_to_evict)
+            .map(|m| m.len())
+            .unwrap_or(0);
 
-        let cloned_path = chapter_to_evict.clone();
-        let _ = match tokio::fs::remove_file(&chapter_to_evict).await {
+        match tokio::fs::remove_file(&chapter_to_evict).await {
             Ok(_) => {
                 let _ = tokio::fs::remove_dir_all(sdr_path(&chapter_to_evict)).await;
-                Ok(())
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()), // Already deleted
-            Err(e) => Err(anyhow!(
-                "Failed to delete file {}: {}",
-                cloned_path.display(),
-                e
-            )),
-        };
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!("Failed to delete file {}", chapter_to_evict.display())
+                });
+            }
+        }
 
-        Ok(evicted_size)
+        Ok(evicted_bytes)
     }
 
     fn find_least_recently_modified_chapter(&self) -> Result<Option<PathBuf>> {
@@ -912,9 +1004,8 @@ impl ChapterStorage {
 
                 Some((path, modified))
             })
-            // FIXME i dont think we need to clone here
             .min_by_key(|(_, modified)| *modified)
-            .map(|(path, _)| path.to_owned());
+            .map(|(path, _)| path);
 
         Ok(chapter_path)
     }
@@ -1033,6 +1124,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn poster_temp_files_are_swept_on_startup() {
+        let dir = tempdir().unwrap();
+        let poster_dir = dir.path().join(".posters");
+        fs::create_dir_all(&poster_dir).unwrap();
+        let orphan = poster_dir.join(".tmpAb3dE9");
+        fs::write(&orphan, b"partial").unwrap();
+
+        let _storage = ChapterStorage::new(dir.keep(), Size::from_mebibytes(100.0), false).unwrap();
+
+        assert!(!orphan.exists());
+    }
+
     fn make_storage() -> ChapterStorage {
         let dir = tempdir().unwrap();
         ChapterStorage::new(dir.keep(), Size::from_mebibytes(100.0), false).unwrap()
@@ -1106,6 +1210,39 @@ mod tests {
         let output = ChapterStorage::convert_image_data_to_jpeg(&input).unwrap();
         let (w, h) = output_dimensions(&output);
         assert_eq!((w, h), (200, 300));
+    }
+
+    #[test]
+    fn tall_poster_is_capped_to_thumbnail_height() {
+        let input = make_rgb_jpeg(400, 1200);
+        let output = ChapterStorage::convert_image_data_to_jpeg(&input).unwrap();
+        let (w, h) = output_dimensions(&output);
+        assert_eq!((w, h), (171, 512));
+    }
+
+    #[tokio::test]
+    async fn poster_index_finds_written_poster_by_id() {
+        let storage = make_storage();
+        let manga_id = MangaId::from_strings("source".into(), "manga".into());
+        let path = storage.path_for_poster(&manga_id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"poster").unwrap();
+
+        let index = storage.poster_index().await;
+        assert_eq!(index.path_for(&manga_id), Some(path));
+        assert_eq!(
+            index.path_for(&MangaId::from_strings("source".into(), "other".into())),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn poster_keeps_legacy_file_name_and_directory() {
+        let storage = make_storage();
+        let manga_id = MangaId::from_strings("source".into(), "manga".into());
+        let path = storage.path_for_poster(&manga_id);
+        assert_eq!(path.parent().unwrap().file_name().unwrap(), ".posters");
+        assert!(!path.exists());
     }
 
     /// The cross-device fallback is the only branch that reads the staged file,
