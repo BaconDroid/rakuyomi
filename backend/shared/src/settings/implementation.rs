@@ -2,7 +2,8 @@ use std::{fs::File, path::Path};
 
 use anyhow::{Context, Result};
 
-use super::schema::{default_oauth_server_url, Settings};
+use super::schema::{default_oauth_server_url, Settings, TrackingServiceSettings};
+use crate::model::TrackingService;
 
 /// Host of the cookie sync bot before it moved to Cloudflare Workers. Saved
 /// settings that still point at it are rewritten on load, otherwise installs
@@ -36,6 +37,41 @@ impl Settings {
         atomic_write(path, serialized.as_bytes())
     }
 
+    /// Copies server-refreshed tracking credentials from a snapshot back into
+    /// the live settings.
+    pub fn merge_tracking_tokens_from(&mut self, other: &Settings) {
+        fn merge(target: &mut TrackingServiceSettings, source: &TrackingServiceSettings) {
+            target.access_token = source.access_token.clone();
+            target.refresh_token = source.refresh_token.clone();
+            target.username = source.username.clone();
+        }
+        merge(&mut self.anilist, &other.anilist);
+        merge(&mut self.myanimelist, &other.myanimelist);
+        merge(&mut self.shikimori, &other.shikimori);
+        merge(&mut self.kavita, &other.kavita);
+        merge(&mut self.bangumi, &other.bangumi);
+        merge(&mut self.mangabaka, &other.mangabaka);
+        merge(&mut self.komga, &other.komga);
+        merge(&mut self.suwayomi, &other.suwayomi);
+    }
+
+    /// Returns the tracking credentials block for `service`.
+    pub fn tracking_settings_mut(
+        &mut self,
+        service: TrackingService,
+    ) -> &mut TrackingServiceSettings {
+        match service {
+            TrackingService::Anilist => &mut self.anilist,
+            TrackingService::MyAnimeList => &mut self.myanimelist,
+            TrackingService::Shikimori => &mut self.shikimori,
+            TrackingService::Kavita => &mut self.kavita,
+            TrackingService::Bangumi => &mut self.bangumi,
+            TrackingService::Mangabaka => &mut self.mangabaka,
+            TrackingService::Komga => &mut self.komga,
+            TrackingService::Suwayomi => &mut self.suwayomi,
+        }
+    }
+
     /// Drops the Deno Deploy URL in favour of the current default. Only the
     /// known legacy value is touched, so a self-hosted URL is left alone.
     pub(crate) fn migrate_deprecated_bot_url(&mut self) {
@@ -56,10 +92,7 @@ impl Settings {
 /// Compares two URLs ignoring the trailing slash, so both
 /// `https://host` and `https://host/` match.
 fn same_origin(url: &str, legacy: &str) -> bool {
-    fn strip_slash(value: &str) -> &str {
-        value.trim_end_matches('/')
-    }
-    !url.is_empty() && strip_slash(url) == strip_slash(legacy)
+    !url.is_empty() && url.trim_end_matches('/') == legacy.trim_end_matches('/')
 }
 
 /// Replaces `path` with `contents` without ever leaving it truncated.

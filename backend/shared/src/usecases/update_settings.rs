@@ -86,7 +86,12 @@ pub struct UpdateableSettings {
     optimize_image: bool,
     library_view_mode: LibraryViewMode,
     search_view_mode: SearchViewMode,
+    /// Read-only here: RAM storage is reconfigured through
+    /// `POST /settings/mount-tmpfs`, and the GET response still exposes both
+    /// values for the settings UI.
+    #[serde(skip_deserializing)]
     ram_storage_enabled: bool,
+    #[serde(skip_deserializing)]
     ram_storage_size_mb: usize,
     cookie_sync_server_url: Option<String>,
     cookie_sync_device_name: Option<String>,
@@ -256,11 +261,10 @@ mod tests {
     #[test]
     fn test_update_settings_applies_source_lists() {
         let mut settings = Settings::default();
-        let mut source_lists = Vec::new();
-        source_lists.push(crate::settings::SourceList {
+        let source_lists = vec![crate::settings::SourceList {
             url: Url::parse("https://github.com/lnreader/lnreader-plugins").unwrap(),
             source_type: crate::settings::SourceListType::LnReader,
-        });
+        }];
         let updateable = UpdateableSettings {
             source_lists: source_lists.clone(),
             ..UpdateableSettings::from(&settings)

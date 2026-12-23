@@ -10,8 +10,8 @@ use crate::{
     model::{InstallOutcome, SourceId},
     settings::SourceList,
     source_manager::SourceManager,
-    usecases::fetch_source_list::fetch_source_list,
-    usecases::resolve_source_list::{resolve_source_list, source_list_key},
+    usecases::fetch_source_list::fetch_source_list_entries,
+    usecases::resolve_source_list::source_list_key,
 };
 
 /// Installs the source identified by `source_id` from the source list
@@ -36,26 +36,9 @@ pub async fn install_source(
             .filter(|list| source_list_key(list) == source_of_source),
     )
     .then(|source_list| async move {
-        let resolved_list = resolve_source_list(source_list).await;
         let key = source_list_key(source_list);
-
-        let client = crate::tls::client_builder()
-            .build()
-            .with_context(|| "failed to create HTTP client".to_string())?;
-        let value = fetch_source_list(&client, &resolved_list).await?;
-
-        // Try both formats
-        let mut source_list_items = if value.is_array() {
-            serde_json::from_value::<Vec<SourceListItem>>(value)?
-        } else if let Some(arr) = value.get("sources").and_then(|v| v.as_array()) {
-            serde_json::from_value::<Vec<SourceListItem>>(Value::Array(arr.clone()))?
-        } else {
-            anyhow::bail!(
-                "unexpected JSON format for source list at {}: {}",
-                resolved_list,
-                value
-            );
-        };
+        let entries = fetch_source_list_entries(source_list).await?;
+        let mut source_list_items = serde_json::from_value::<Vec<SourceListItem>>(entries)?;
 
         // Match the id expansion `list_available_sources` applies: entries
         // of a keiyoushi package published with several languages are named

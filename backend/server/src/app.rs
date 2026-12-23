@@ -237,7 +237,7 @@ pub async fn build_state(home_path: PathBuf) -> Result<State> {
         .clone()
         .unwrap_or(default_downloads_folder_path);
 
-    let startup_log = crate::state::StartupLog::new();
+    let startup_log = crate::state::StartupLog::default();
 
     let mut chapter_storage = ChapterStorage::new(
         downloads_folder_path,

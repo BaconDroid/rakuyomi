@@ -345,6 +345,9 @@ where
                     async move {
                         let page_index = page.index;
                         let page_url = page.image_url.clone();
+                        if cancel_token.is_cancelled() {
+                            return;
+                        }
 
                         match async {
                             let image_url = page.image_url.ok_or(anyhow!("page has no image URL"))?;
@@ -533,19 +536,11 @@ where
                                                         image.width, image.height, &image.data,
                                                     ) {
                                                         Ok(rgb_pixels) => {
-                                                            let mut comp = mozjpeg::Compress::new(
-                                                                mozjpeg::ColorSpace::JCS_RGB,
-                                                            );
-                                                            comp.set_size(
-                                                                image.width as usize,
-                                                                image.height as usize,
-                                                            );
-                                                            comp.set_fastest_defaults();
-
-                                                            let mut comp = comp.start_compress(Vec::new())?;
-                                                            comp.write_scanlines(&rgb_pixels)?;
-
-                                                            Ok(comp.finish()?)
+                                                            crate::source::decode_image::encode_rgb_to_jpeg(
+                                                                image.width as u32,
+                                                                image.height as u32,
+                                                                &rgb_pixels,
+                                                            )
                                                         }
                                                         Err(e) => {
                                                             eprintln!("failed to convert ARGB to RGB: {e}");
@@ -759,7 +754,6 @@ where
         epub.set_title(book_name);
 
         let mut index_image = 0;
-        // epub.inline_toc().set_toc_name("Map");
 
         if let Some(cursor) = cover_img {
             epub.add_cover_image("cover.jpg", Cursor::new(cursor), "image/jpeg")?;

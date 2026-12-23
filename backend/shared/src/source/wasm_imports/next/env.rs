@@ -37,7 +37,10 @@ pub(crate) fn print(caller: Caller<'_, WasmStore>, string: Option<String>) -> Re
 }
 #[aidoku_wasm_function]
 pub fn sleep(_caller: Caller<'_, WasmStore>, seconds: i32) {
-    std::thread::sleep(std::time::Duration::from_secs(seconds as u64));
+    if seconds <= 0 {
+        return;
+    }
+    std::thread::sleep(std::time::Duration::from_secs(seconds.min(60) as u64));
 }
 #[aidoku_wasm_function]
 fn send_partial_result(mut _caller: Caller<'_, WasmStore>, _i: i32) -> Result<()> {
