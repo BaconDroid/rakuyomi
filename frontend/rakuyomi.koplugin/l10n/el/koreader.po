@@ -385,22 +385,6 @@ msgstr "Μη έγκυρος αριθμός κεφαλαίων!"
 msgid "No unread chapters found for"
 msgstr "Δεν βρέθηκαν μη αναγνωσμένα κεφάλαια για"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Η λήψη όλων των κεφαλαίων, θα διαρκέσει λίγο…"
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Αναμονή για ακύρωση λήψης…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Η λήψη όλων των κεφαλαίων, θα διαρκέσει λίγο… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Πατήστε έξω από αυτό το μήνυμα για ακύρωση."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr ""
@@ -571,10 +555,6 @@ msgstr "Η λήψη ολοκληρώθηκε!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Παρουσιάστηκε σφάλμα κατά τη λήψη κεφαλαίων"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Η λήψη ακυρώθηκε!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1671,10 +1651,6 @@ msgstr ""
 
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
-msgstr ""
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
 msgstr ""
 
 #: ../TrackingSettings.lua:129

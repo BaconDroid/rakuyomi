@@ -22,6 +22,7 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local _ = require("gettext+")
 
 local Backend = require("Backend")
+local uiDialogs = require("utils/uiDialogs")
 
 local CookieSyncView = FocusManager:extend {
   cookie_sync_status = nil,
@@ -270,9 +271,7 @@ function CookieSyncView:startPairing()
       {
         {
           text = _("Cancel"),
-          callback = function()
-            UIManager:close(dialog)
-          end,
+          callback = function() UIManager:close(dialog) end,
         },
         {
           text = _("Generate Code"),
@@ -295,21 +294,12 @@ end
 function CookieSyncView:doGenerateCode(server_url)
   self.server_url = server_url
 
-  local loading = InfoMessage:new {
-    text = _("Generating pairing code..."),
-    dismissable = false,
-  }
-  UIManager:show(loading)
-  UIManager:forceRePaint()
-
-  local resp = Backend.generatePairingCode(server_url)
-
-  UIManager:close(loading)
+  local resp = uiDialogs.withLoading(_("Generating pairing code..."), function()
+    return Backend.generatePairingCode(server_url)
+  end)
 
   if resp.type == 'ERROR' then
-    UIManager:show(InfoMessage:new {
-      text = _("Failed to generate pairing code: ") .. (resp.message or "unknown error"),
-    })
+    uiDialogs.showErrorInfo(_("Failed to generate pairing code: "), resp)
     return
   end
 
@@ -334,21 +324,12 @@ function CookieSyncView:doGenerateCode(server_url)
 end
 
 function CookieSyncView:pollPairing()
-  local loading = InfoMessage:new {
-    text = _("Checking pairing status..."),
-    dismissable = false,
-  }
-  UIManager:show(loading)
-  UIManager:forceRePaint()
-
-  local resp = Backend.pollPairingStatus(self.server_url, self.pairing_code)
-
-  UIManager:close(loading)
+  local resp = uiDialogs.withLoading(_("Checking pairing status..."), function()
+    return Backend.pollPairingStatus(self.server_url, self.pairing_code)
+  end)
 
   if resp.type == 'ERROR' then
-    UIManager:show(InfoMessage:new {
-      text = _("Failed to check pairing: ") .. (resp.message or "unknown error"),
-    })
+    uiDialogs.showErrorInfo(_("Failed to check pairing: "), resp)
     return
   end
 
@@ -371,22 +352,13 @@ function CookieSyncView:pollPairing()
   end
 end
 
-function CookieSyncView:doSync()
-  local loading = InfoMessage:new {
-    text = _("Syncing cookies..."),
-    dismissable = false,
-  }
-  UIManager:show(loading)
-  UIManager:forceRePaint()
-
-  local resp = Backend.syncCookies()
-
-  UIManager:close(loading)
+function CookieSyncView.syncCookies(on_success)
+  local resp = uiDialogs.withLoading(_("Syncing cookies..."), function()
+    return Backend.syncCookies()
+  end)
 
   if resp.type == 'ERROR' then
-    UIManager:show(InfoMessage:new {
-      text = _("Failed to sync cookies: ") .. (resp.message or "unknown error"),
-    })
+    uiDialogs.showErrorInfo(_("Failed to sync cookies: "), resp)
     return
   end
 
@@ -394,7 +366,11 @@ function CookieSyncView:doSync()
   UIManager:show(InfoMessage:new {
     text = _("Synced cookies for ") .. count .. _(" domain(s)."),
   })
-  self:fetchAndShow()
+  if on_success then on_success() end
+end
+
+function CookieSyncView:doSync()
+  CookieSyncView.syncCookies(function() self:fetchAndShow() end)
 end
 
 function CookieSyncView:doUnpair()
@@ -404,9 +380,7 @@ function CookieSyncView:doUnpair()
     ok_callback = function()
       local resp = Backend.unpairDevice()
       if resp.type == 'ERROR' then
-        UIManager:show(InfoMessage:new {
-          text = _("Failed to unpair: ") .. (resp.message or "unknown error"),
-        })
+        uiDialogs.showErrorInfo(_("Failed to unpair: "), resp)
         return
       end
       UIManager:show(InfoMessage:new {
@@ -422,9 +396,7 @@ function CookieSyncView:showCookies()
   local resp = Backend.listCookies()
 
   if resp.type == 'ERROR' then
-    UIManager:show(InfoMessage:new {
-      text = _("Failed to list cookies: ") .. (resp.message or "unknown error"),
-    })
+    uiDialogs.showErrorInfo(_("Failed to list cookies: "), resp)
     return
   end
 

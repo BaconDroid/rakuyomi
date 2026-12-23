@@ -23,13 +23,15 @@ local Trapper = require("ui/trapper")
 local _ = require("gettext+")
 
 local Backend = require("Backend")
+local TrackingServices = require("TrackingServices")
+local uiDialogs = require("utils/uiDialogs")
 
-local SERVICE_NAMES = {
-  anilist = "AniList",
-  myanimelist = "MyAnimeList",
-  shikimori = "Shikimori",
-  bangumi = "Bangumi",
-  mangabaka = "MangaBaka",
+local TOKEN_FIELDS = {
+  anilist = {},
+  myanimelist = { "refresh_token", "client_id" },
+  shikimori = { "refresh_token" },
+  bangumi = { "refresh_token" },
+  mangabaka = { "refresh_token", "client_id" },
 }
 
 local OAuthFlowView = FocusManager:extend {
@@ -37,7 +39,6 @@ local OAuthFlowView = FocusManager:extend {
   session_id = nil,
   bridge_url = nil,
   on_return_callback = nil,
-  poll_timer = nil,
 }
 
 function OAuthFlowView:init()
@@ -58,7 +59,7 @@ function OAuthFlowView:init()
     h = self.dimen.h - 2 * border_size,
   }
 
-  local service_name = SERVICE_NAMES[self.service] or self.service
+  local service_name = TrackingServices.getLabel(self.service)
 
   local title_bar = TitleBar:new {
     width = self.dimen.w,
@@ -171,30 +172,9 @@ function OAuthFlowView:init()
   scrollable.show_parent = self
 
   UIManager:setDirty(self, "ui")
-
-  -- self:startPoll()
-end
-
-function OAuthFlowView:startPoll()
-  self:stopPoll()
-  self.poll_timer = UIManager:scheduleIn(3, function()
-    if not self.session_id then return end
-    self:doPoll()
-    if self.session_id then
-      self:startPoll()
-    end
-  end)
-end
-
-function OAuthFlowView:stopPoll()
-  if self.poll_timer then
-    UIManager:unschedule(self.poll_timer)
-    self.poll_timer = nil
-  end
 end
 
 function OAuthFlowView:onClose()
-  self:stopPoll()
   UIManager:close(self)
   if self.on_return_callback then
     self.on_return_callback()
@@ -227,7 +207,6 @@ function OAuthFlowView:doPoll()
     if body.status == "pending" then
       self:updateStatus(_("Waiting for sign-in. Scan the QR code, then tap Check."))
     elseif body.status == "completed" then
-      self:stopPoll()
       local success = self:saveTokens(body)
       if success then
         self:updateStatus(_("Sign-in successful!"))
@@ -257,42 +236,17 @@ function OAuthFlowView:saveTokens(body)
   local s = settings.body
   if not s then return false end
 
-  if self.service == "anilist" and body.tokens then
-    s.anilist = s.anilist or {}
-    s.anilist.access_token = body.tokens.access_token
-  elseif self.service == "myanimelist" and body.tokens then
-    s.myanimelist = s.myanimelist or {}
-    s.myanimelist.access_token = body.tokens.access_token
-    if body.tokens.refresh_token then
-      s.myanimelist.refresh_token = body.tokens.refresh_token
+  if not body.tokens or not TOKEN_FIELDS[self.service] then return false end
+
+  local fields = TOKEN_FIELDS[self.service]
+  local target = s[self.service] or {}
+  target.access_token = body.tokens.access_token
+  for _, field in ipairs(fields) do
+    if body.tokens[field] then
+      target[field] = body.tokens[field]
     end
-    if body.tokens.client_id then
-      s.myanimelist.client_id = body.tokens.client_id
-    end
-  elseif self.service == "shikimori" and body.tokens then
-    s.shikimori = s.shikimori or {}
-    s.shikimori.access_token = body.tokens.access_token
-    if body.tokens.refresh_token then
-      s.shikimori.refresh_token = body.tokens.refresh_token
-    end
-  elseif self.service == "bangumi" and body.tokens then
-    s.bangumi = s.bangumi or {}
-    s.bangumi.access_token = body.tokens.access_token
-    if body.tokens.refresh_token then
-      s.bangumi.refresh_token = body.tokens.refresh_token
-    end
-  elseif self.service == "mangabaka" and body.tokens then
-    s.mangabaka = s.mangabaka or {}
-    s.mangabaka.access_token = body.tokens.access_token
-    if body.tokens.refresh_token then
-      s.mangabaka.refresh_token = body.tokens.refresh_token
-    end
-    if body.tokens.client_id then
-      s.mangabaka.client_id = body.tokens.client_id
-    end
-  else
-    return false
   end
+  s[self.service] = target
 
   Backend.setSettings(s)
   return true
@@ -302,21 +256,12 @@ end
 --- @param service string "anilist" | "myanimelist" | "shikimori" | "bangumi" | "mangabaka"
 --- @param on_return_callback function|nil
 function OAuthFlowView:startFlow(service, on_return_callback)
-  local loading = InfoMessage:new {
-    text = _("Creating sign-in session..."),
-    dismissable = false,
-  }
-  UIManager:show(loading)
-  UIManager:forceRePaint()
-
-  local resp = Backend.startOAuthSession(service)
-
-  UIManager:close(loading)
+  local resp = uiDialogs.withLoading(_("Creating sign-in session..."), function()
+    return Backend.startOAuthSession(service)
+  end)
 
   if resp.type == "ERROR" then
-    UIManager:show(InfoMessage:new {
-      text = _("Failed to start sign-in: ") .. (resp.message or "unknown error"),
-    })
+    uiDialogs.showErrorInfo(_("Failed to start sign-in: "), resp)
     return
   end
 

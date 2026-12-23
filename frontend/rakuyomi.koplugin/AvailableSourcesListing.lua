@@ -8,13 +8,13 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local LoadingDialog = require("LoadingDialog")
-local Menu = require("widgets/Menu")
+local Listing = require("widgets/Listing")
 local NetworkMgr = require("ui/network/manager")
 local _ = require("gettext+")
 local Testing = require("testing")
 local CheckboxDialog = require("CheckboxDialog")
 local titleBarTextButtonHeight = require("widgets/TitleBarButtonHeight")
-local format_languages = require("utils/formatLanguages")
+local formatSourceInformation = require("utils/formatSourceInformation")
 local langNames = require("utils/languageNames")
 ---@diagnostic disable-next-line: different-requires
 local util = require("util")
@@ -108,10 +108,8 @@ end
 --- @field installed_sources SourceInformation[]
 --- @field available_sources SourceInformation[]
 --- @field on_return_callback fun(): nil
-local AvailableSourcesListing = Menu:extend {
+local AvailableSourcesListing = Listing:extend {
   name = "available_sources_listing",
-  is_enable_shortcut = false,
-  is_popout = false,
   title = _("Available sources"),
 
   available_sources = nil,
@@ -136,14 +134,8 @@ function AvailableSourcesListing:init()
   self.available_sources = self.available_sources or {}
   self.installed_sources = self.installed_sources or {}
 
-  self.width = Screen:getWidth()
-  self.height = Screen:getHeight()
-  Menu.init(self)
-
-  -- see `ChapterListing` for an explanation on this
-  -- FIXME we could refactor this into a single class
+  self:initMenu()
   self.paths = { 0 }
-  self.on_return_callback = nil
 
   self:extractAvailableLangs()
   self:extractAvailableRepos()
@@ -151,54 +143,34 @@ function AvailableSourcesListing:init()
   self.repos_selected = sanitize_selection(self.repos_selected, self.repos, function(id) return id end)
   self:patchTitleBar()
 
-  -- self:updateItems()
-end
-
-function AvailableSourcesListing:onClose()
-  UIManager:close(self)
-  if self.on_return_callback then
-    self.on_return_callback()
-  end
+  self:updateItems()
 end
 
 --- Updates the menu item contents with the sources information.
 --- @private
 function AvailableSourcesListing:updateItems()
   local available_sources = self:filterAvailableSources()
-  if #available_sources > 0 then
-    self.item_table = self:generateItemTableFromInstalledAndAvailableSources(self.installed_sources,
-      available_sources)
-    self.multilines_show_more_text = false
-    self.items_per_page = nil
-    self.single_line = true
-  else
-    self.item_table = self:generateEmptyViewItemTable()
-    self.multilines_show_more_text = true
-    self.items_per_page = 1
-    self.single_line = false
-  end
-
-  Menu.updateItems(self)
+  self:updateListingItems(
+    self:generateItemTableFromInstalledAndAvailableSources(self.installed_sources, available_sources),
+    self:generateEmptyViewItemTable()
+  )
 end
 
 --- Builds the list of selectable languages from the user-configured
---- languages in the reader settings (managed in the plugin's Settings screen)
+--- languages in the settings (managed in the plugin's Settings screen)
 --- plus the languages found in the available sources.
 ---
 --- The dialog displays each entry's `name` (e.g. "English", "Chinese"), so
 --- the list is sorted by displayed label, with the normalised `id` as a
 --- deterministic tie-breaker for any two entries that share a name. Sorting
 --- by the underlying code alone would order e.g. "Arabic", "English",
---- "French", "Chinese" — which is not alphabetical by what users see.
+--- "French", "Chinese" - which is not alphabetical by what users see.
 --- @private
 function AvailableSourcesListing:extractAvailableLangs()
   local langs_set = {}
   local langs_list = {}
 
-  -- The languages managed in the Languages screen are stored in the
-  -- global reader settings; read them from there so both screens share one
-  -- source of truth.
-  for __, lang in ipairs(G_reader_settings:readSetting("rakuyomi_languages", {})) do
+  for __, lang in ipairs(self.settings.languages or {}) do
     local key = langNames.normalize(lang)
     if not langs_set[key] then
       langs_set[key] = true
@@ -286,19 +258,15 @@ function AvailableSourcesListing:filterAvailableSources()
   return filtered
 end
 
---- Opens the language selection dialog and applies the filter. The
---- selection is persisted in the reader settings under the
---- `rakuyomi_langs_selected` key.
---- @private
-function AvailableSourcesListing:showSelectLanguage()
+function AvailableSourcesListing:_showFilterDialog(setting_key, title, options, selected, field)
   ---@diagnostic disable-next-line: redundant-parameter
   local dialog = CheckboxDialog:new {
-    title = _("Languages"),
-    current = self.langs_selected,
-    options = self.langs,
+    title = title,
+    current = selected,
+    options = options,
     update_callback = function(value)
-      self.langs_selected = value
-      G_reader_settings:saveSetting("rakuyomi_langs_selected", value)
+      self[field] = value
+      G_reader_settings:saveSetting(setting_key, value)
       self:updateItems()
       self:patchTitleBar()
       UIManager:setDirty(self.show_parent, "ui", self.dimen)
@@ -308,26 +276,20 @@ function AvailableSourcesListing:showSelectLanguage()
   UIManager:show(dialog)
 end
 
+--- Opens the language selection dialog and applies the filter. The
+--- selection is persisted in the reader settings under the
+--- `rakuyomi_langs_selected` key.
+--- @private
+function AvailableSourcesListing:showSelectLanguage()
+  self:_showFilterDialog("rakuyomi_langs_selected", _("Languages"), self.langs, self.langs_selected, "langs_selected")
+end
+
 --- Opens the repository selection dialog and applies the filter. The
 --- selection is persisted in the reader settings under the
 --- `rakuyomi_repos_selected` key.
 --- @private
 function AvailableSourcesListing:showSelectRepos()
-  ---@diagnostic disable-next-line: redundant-parameter
-  local dialog = CheckboxDialog:new {
-    title = _("Repositories"),
-    current = self.repos_selected,
-    options = self.repos,
-    update_callback = function(value)
-      self.repos_selected = value
-      G_reader_settings:saveSetting("rakuyomi_repos_selected", value)
-      self:updateItems()
-      self:patchTitleBar()
-      UIManager:setDirty(self.show_parent, "ui", self.dimen)
-    end,
-  }
-
-  UIManager:show(dialog)
+  self:_showFilterDialog("rakuyomi_repos_selected", _("Repositories"), self.repos, self.repos_selected, "repos_selected")
 end
 
 --- Adds the language and repository filter buttons to the title bar.
@@ -343,38 +305,21 @@ function AvailableSourcesListing:patchTitleBar()
   local text_button_height = titleBarTextButtonHeight(self.title_bar, left_icon_size, button_padding)
 
   local buttons = {}
-
-  if #self.langs > 0 then
-    local count = #self.langs_selected
+  local function addFilterButton(icon, count, visible, callback)
+    if not visible then return end
     buttons[#buttons + 1] = Button:new {
-      text = Icons.LANG .. (count > 0 and " " .. count or ""),
+      text = icon .. (count > 0 and " " .. count or ""),
       face = SMALL_FONT_FACE,
       bordersize = 0,
       enabled = true,
       height = text_button_height,
       padding = button_padding,
       text_font_bold = false,
-      callback = function()
-        self:showSelectLanguage()
-      end,
+      callback = callback,
     }
   end
-
-  if #self.repos > 0 then
-    local repo_count = #self.repos_selected
-    buttons[#buttons + 1] = Button:new {
-      text = Icons.REPO .. (repo_count > 0 and " " .. repo_count or ""),
-      face = SMALL_FONT_FACE,
-      bordersize = 0,
-      enabled = true,
-      height = text_button_height,
-      padding = button_padding,
-      text_font_bold = false,
-      callback = function()
-        self:showSelectRepos()
-      end,
-    }
-  end
+  addFilterButton(Icons.LANG, #self.langs_selected, #self.langs > 0, function() self:showSelectLanguage() end)
+  addFilterButton(Icons.REPO, #self.repos_selected, #self.repos > 0, function() self:showSelectRepos() end)
 
   -- HorizontalGroup centres its children, which would push the shorter ones
   -- down into the margin above the bottom line.
@@ -413,17 +358,11 @@ function AvailableSourcesListing:makeItem(source_information, installed_info)
     callback = function() self:installSource(source_information) end
   end
 
-  local languages_text = format_languages(source_information.languages)
-  local post_text = source_information.source_of_source
-      and string.sub(source_information.source_of_source, 1, 6) .. "..." or
-      _("Unknown")
-  if languages_text then
-    post_text = languages_text .. " · " .. post_text
-  end
+  local text, post_text = formatSourceInformation(source_information)
 
   return {
     source_information = source_information,
-    text = source_information.name .. " (" .. _("version") .. " " .. tostring(source_information.version) .. ")",
+    text = text,
     mandatory = mandatory,
     post_text = post_text,
     callback = callback,
@@ -470,19 +409,9 @@ end
 
 --- @private
 function AvailableSourcesListing:generateEmptyViewItemTable()
-  return {
-    {
-      text = _("No available sources found.") .. " " .. _("Try adding some source lists by looking at our README!"),
-      dim = true,
-      select_enabled = false,
-    }
-  }
-end
-
---- @private
-function AvailableSourcesListing:onReturn()
-  table.remove(self.paths, 1)
-  self:onClose()
+  return Listing.emptyItemTable(
+    _("No available sources found.") .. " " .. _("Try adding some source lists by looking at our README!")
+  )
 end
 
 --- @private
@@ -501,11 +430,7 @@ function AvailableSourcesListing:installSourceWithLanguages(source_information, 
       function() return Backend.installSource(source_information.id, source_information.source_of_source, languages) end
     )
 
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     if response.body.type == 'selection_required' then
       self:showLanguageSelection(source_information, response.body)
@@ -610,11 +535,7 @@ end
 --- @param source_information SourceInformation
 function AvailableSourcesListing:refreshAfterInstall(source_information)
   local installed_sources_response = Backend.listInstalledSources()
-  if installed_sources_response.type == 'ERROR' then
-    ErrorDialog:show(installed_sources_response.message)
-
-    return
-  end
+  if ErrorDialog:showIfError(installed_sources_response) then return end
 
   self.installed_sources = installed_sources_response.body
 
@@ -643,11 +564,7 @@ function AvailableSourcesListing:fetchAndShow(onReturnCallback, retried)
   -- `LoadingDialog:showAndRun` requires a `Trapper:wrap()` context.
   Trapper:wrap(function()
     local installed_sources_response = Backend.listInstalledSources()
-    if installed_sources_response.type == 'ERROR' then
-      ErrorDialog:show(installed_sources_response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(installed_sources_response) then return end
 
     local installed_sources = installed_sources_response.body
 
@@ -693,11 +610,7 @@ function AvailableSourcesListing:fetchAndShow(onReturnCallback, retried)
     local available_sources = available_sources_response.body
 
     local settings_response = Backend.getSettings()
-    if settings_response.type == 'ERROR' then
-      ErrorDialog:show(settings_response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(settings_response) then return end
     local settings = settings_response.body
 
     local ui = AvailableSourcesListing:new {
@@ -709,7 +622,6 @@ function AvailableSourcesListing:fetchAndShow(onReturnCallback, retried)
       on_return_callback = onReturnCallback,
       covers_fullscreen = true, -- hint for UIManager:_repaint()
     }
-    ui.on_return_callback = onReturnCallback
     UIManager:show(ui)
 
     Testing:emitEvent("available_sources_listing_shown")

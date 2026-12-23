@@ -1,23 +1,6 @@
 ---@diagnostic disable: undefined-global, undefined-field
 local findPreviousChapter = require('chapters/findPreviousChapter')
-
---- @return Chapter
-local function makeChapter(fields)
-  local chapter = {
-    source_id = 'test',
-    manga_id = 'test',
-    downloaded = false,
-    read = false,
-    id = 'id-' .. (fields.volume_num or 'unknown') .. '-' .. (fields.chapter_num or 'unknown'),
-    scanlator = 'test',
-  }
-
-  for key, value in pairs(fields) do
-    chapter[key] = value
-  end
-
-  return chapter
-end
+local makeChapter = require('chapters/chapterFixture')
 
 describe('findPreviousChapter', function()
   it('steps back through an ascending list when the caller passes no direction', function()

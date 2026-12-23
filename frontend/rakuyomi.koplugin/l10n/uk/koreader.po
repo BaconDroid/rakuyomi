@@ -381,22 +381,6 @@ msgstr "Неправильна кількість розділів!"
 msgid "No unread chapters found for"
 msgstr "Непрочитаних розділів не знайдено"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Завантаження всіх розділів, це займе деякий час…"
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Очікування скасування завантаження…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Завантаження всіх розділів займе деякий час… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Торкніться за межами цього повідомлення, щоб скасувати."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Синхронізація файлів cookie"
@@ -565,10 +549,6 @@ msgstr "Завантаження завершено!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Під час завантаження розділів сталася помилка"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Завантаження скасовано!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "Вставте маркер оновлення Shikimori"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Вставте маркер оновлення Bangumi"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Вставте маркер оновлення MangaBaka"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

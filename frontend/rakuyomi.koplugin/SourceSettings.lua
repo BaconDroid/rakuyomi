@@ -28,7 +28,7 @@ local function mapSettingDefinitionToValueDefinition(setting_definition)
     return {
       type = 'boolean'
     }
-  elseif setting_definition.type == 'select' then
+  elseif setting_definition.type == 'select' or setting_definition.type == 'multi-select' then
     local options = {}
 
     for index, value in ipairs(setting_definition.values) do
@@ -42,25 +42,7 @@ local function mapSettingDefinitionToValueDefinition(setting_definition)
     end
 
     return {
-      type = 'enum',
-      title = setting_definition.title,
-      options = options,
-    }
-  elseif setting_definition.type == 'multi-select' then
-    local options = {}
-
-    for index, value in ipairs(setting_definition.values) do
-      local title = value
-
-      if setting_definition.titles ~= nil then
-        title = setting_definition.titles[index]
-      end
-
-      table.insert(options, { label = title, value = value })
-    end
-
-    return {
-      type = 'multi-enum',
+      type = setting_definition.type == 'select' and 'enum' or 'multi-enum',
       title = setting_definition.title,
       options = options,
     }
@@ -280,16 +262,10 @@ end
 --- @private
 function SourceSettings:fetchAndShow(source_id, on_return_callback)
   local setting_definitions_response = Backend.getSourceSettingDefinitions(source_id)
-  if setting_definitions_response.type == 'ERROR' then
-    ErrorDialog:show(setting_definitions_response.message)
-    return
-  end
+  if ErrorDialog:showIfError(setting_definitions_response) then return end
 
   local stored_settings_response = Backend.getSourceStoredSettings(source_id)
-  if stored_settings_response.type == 'ERROR' then
-    ErrorDialog:show(stored_settings_response.message)
-    return
-  end
+  if ErrorDialog:showIfError(stored_settings_response) then return end
 
   local setting_definitions = setting_definitions_response.body
   local stored_settings = stored_settings_response.body
@@ -300,7 +276,6 @@ function SourceSettings:fetchAndShow(source_id, on_return_callback)
     stored_settings = stored_settings,
     on_return_callback = on_return_callback,
   }
-  ui.on_return_callback = on_return_callback
   UIManager:show(ui)
 end
 

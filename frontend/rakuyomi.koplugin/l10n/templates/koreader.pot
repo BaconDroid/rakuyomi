@@ -386,22 +386,6 @@ msgstr ""
 msgid "No unread chapters found for"
 msgstr ""
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr ""
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr ""
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr ""
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr ""
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr ""
@@ -569,10 +553,6 @@ msgstr ""
 
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
-msgstr ""
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
 msgstr ""
 
 #: ../ErrorDialog.lua:15
@@ -1648,10 +1628,6 @@ msgstr ""
 
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
-msgstr ""
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
 msgstr ""
 
 #: ../TrackingSettings.lua:129

@@ -2,7 +2,6 @@ local InfoMessage = require("ui/widget/infomessage")
 local ConfirmBox = require("ui/widget/confirmbox")
 local UIManager = require("ui/uimanager")
 local Trapper = require("ui/trapper")
-local _ = require("gettext+")
 local Backend = require("Backend")
 local ffi = require("ffi")
 local bit = require("bit")
@@ -203,10 +202,10 @@ local function schedule_progress_poll(shm, message, set_dialog, last_text_ref)
         shm.updated = 0
       end
     end
-    UIManager:scheduleIn(0.1, poll_action)
+    UIManager:scheduleIn(0.5, poll_action)
   end
 
-  UIManager:scheduleIn(0.1, poll_action)
+  UIManager:scheduleIn(0.5, poll_action)
 
   return poll_action
 end
@@ -290,41 +289,6 @@ function LoadingDialog:showAndRunWithProgress(message, runnable, onCancel, onCon
   else
     return nil, cancelled
   end
-end
-
---- @param message string The message to be shown on the dialog.
---- @param onCancel fun()?: T An optional function to be called if the dialog is dismissed/cancelled.
---- @param onConfirmCancel (fun(any): any)?
---- @diagnostic disable-next-line: undefined-doc-name
---- @return InfoMessage|ConfirmBox, InfoMessage|ConfirmBox|nil
-function LoadingDialog:simple(message, onCancel, onConfirmCancel)
-  local conConfirmCancel = nil
-  local message_dialog = onCancel == nil and InfoMessage:new {
-    text = message,
-    dismissable = false,
-  } or ConfirmBox:new {
-    text = message,
-    icon = "notice-info",
-    no_ok_button = true,
-    dismissable = false,
-    cancel_callback = function()
-      local cancel = function()
-        if onCancel ~= nil then
-          onCancel()
-        end
-      end
-
-      if onConfirmCancel ~= nil then
-        conConfirmCancel = onConfirmCancel(cancel)
-      else
-        cancel()
-      end
-    end
-  }
-
-  UIManager:show(message_dialog)
-
-  return message_dialog, conConfirmCancel
 end
 
 return LoadingDialog

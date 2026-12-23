@@ -50,17 +50,13 @@ end
 
 function MenuItem:onFocus()
   self._underline_container.color = Blitbuffer.COLOR_BLACK
-  -- NOTE: Medium is really, really, really thin; so we'd ideally swap to something thicker...
-  --       Unfortunately, this affects vertical text positioning,
-  --       leading to an unsightly refresh of the item :/.
-  --self._underline_container.linesize = Size.line.thick
+  -- Line thickness stays as configured: changing it here shifts vertical text
+  -- positioning and forces an unsightly refresh of the item.
   return true
 end
 
 function MenuItem:onUnfocus()
   self._underline_container.color = self.line_color
-  -- See above for reasoning.
-  --self._underline_container.linesize = self.linesize
   return true
 end
 
@@ -72,71 +68,41 @@ function MenuItem:getGesPosition(ges)
   }
 end
 
-function MenuItem:onTapSelect(__, ges)
-  -- Abort if the menu hasn't been painted yet.
-  if not self[1].dimen then return end
+local function activate_item(item, ges, action)
+  if not item[1].dimen then return end
 
-  local pos = self:getGesPosition(ges)
+  local pos = item:getGesPosition(ges)
   if G_reader_settings:isFalse("flash_ui") then
-    self.menu:onMenuSelect(self.entry, pos)
-  else
-    -- c.f., ui/widget/iconbutton for the canonical documentation about the flash_ui code flow
-
-    -- Highlight
-    --
-    self[1].invert = true
-    UIManager:widgetInvert(self[1], self[1].dimen.x, self[1].dimen.y)
-    UIManager:setDirty(nil, "fast", self[1].dimen)
-
-    UIManager:forceRePaint()
-    UIManager:yieldToEPDC()
-
-    -- Unhighlight
-    --
-    self[1].invert = false
-    UIManager:widgetInvert(self[1], self[1].dimen.x, self[1].dimen.y)
-    UIManager:setDirty(nil, "ui", self[1].dimen)
-
-    -- Callback
-    --
-    self.menu:onMenuSelect(self.entry, pos)
-
-    UIManager:forceRePaint()
+    action(pos)
+    return true
   end
+
+  -- c.f., ui/widget/iconbutton for the canonical documentation about the flash_ui code flow
+  item[1].invert = true
+  UIManager:widgetInvert(item[1], item[1].dimen.x, item[1].dimen.y)
+  UIManager:setDirty(nil, "fast", item[1].dimen)
+
+  UIManager:forceRePaint()
+  UIManager:yieldToEPDC()
+
+  item[1].invert = false
+  UIManager:widgetInvert(item[1], item[1].dimen.x, item[1].dimen.y)
+  UIManager:setDirty(nil, "ui", item[1].dimen)
+
+  action(pos)
+  UIManager:forceRePaint()
   return true
+end
+
+function MenuItem:onTapSelect(__, ges)
+  return activate_item(self, ges, function(pos)
+    self.menu:onMenuSelect(self.entry, pos)
+  end)
 end
 
 function MenuItem:onHoldSelect(__, ges)
-  if not self[1].dimen then return end
-
-  local pos = self:getGesPosition(ges)
-  if G_reader_settings:isFalse("flash_ui") then
+  return activate_item(self, ges, function(pos)
     self.menu:onMenuHold(self.entry, pos)
-  else
-    -- c.f., ui/widget/iconbutton for the canonical documentation about the flash_ui code flow
-
-    -- Highlight
-    --
-    self[1].invert = true
-    UIManager:widgetInvert(self[1], self[1].dimen.x, self[1].dimen.y)
-    UIManager:setDirty(nil, "fast", self[1].dimen)
-
-    UIManager:forceRePaint()
-    UIManager:yieldToEPDC()
-
-    -- Unhighlight
-    --
-    self[1].invert = false
-    UIManager:widgetInvert(self[1], self[1].dimen.x, self[1].dimen.y)
-    UIManager:setDirty(nil, "ui", self[1].dimen)
-
-    -- Callback
-    --
-    self.menu:onMenuHold(self.entry, pos)
-
-    UIManager:forceRePaint()
-  end
-  return true
+  end)
 end
-
 return MenuItem

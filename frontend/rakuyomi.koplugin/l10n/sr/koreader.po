@@ -381,22 +381,6 @@ msgstr "Неважећи број поглавља!"
 msgid "No unread chapters found for"
 msgstr "Нису пронађена непрочитана поглавља за"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Преузимање свих поглавља, ово ће потрајати..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Чека се отказивање преузимања…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Преузимање свих поглавља, ово ће потрајати... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Додирните изван ове поруке да бисте отказали."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Цоокие Синц"
@@ -565,10 +549,6 @@ msgstr "Преузимање је завршено!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Дошло је до грешке при преузимању поглавља"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Преузимање је отказано!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "Налепите токен за освежавање Шикимори"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Налепите токен за освежавање Бангумија"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Налепите токен за освежавање МангаБака"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

@@ -21,7 +21,10 @@ local function isBeforeChapter(a, b)
   -- Last resort: keep the order the source returned. Source order is not
   -- reliable across sources (some return newest first, some oldest first),
   -- so we do not guess.
-  return a.index < b.index
+  if a.index ~= nil and b.index ~= nil then
+    return a.index < b.index
+  end
+  return false
 end
 
 

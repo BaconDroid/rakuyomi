@@ -15,6 +15,16 @@ local NullTesting = {
 
 local Testing = {}
 
+local function logErrno(context)
+  local errno = ffi.errno()
+  logger.warn(context, ffi.string(C.strerror(errno)), " (errno: ", errno, ")")
+end
+
+local function closeSocket(testing)
+  C.close(testing.socket_fd)
+  testing.socket_fd = nil
+end
+
 local function describeCurrentUI()
   local visible_windows = {}
   for i = #UIManager._window_stack, 0, -1 do
@@ -96,9 +106,7 @@ function Testing:setupIPC()
 
   self.socket_fd = C.socket(AF_UNIX, SOCK_STREAM, 0)
   if self.socket_fd < 0 then
-    local errno = ffi.errno()
-    local err_msg = ffi.string(C.strerror(errno))
-    logger.warn("Socket creation error: ", err_msg, " (errno: ", errno, ")")
+    logErrno("Socket creation error: ")
     return
   end
 
@@ -110,8 +118,7 @@ function Testing:setupIPC()
   local addr_size = ffi.sizeof("struct sockaddr_un")
   if C.connect(self.socket_fd, ffi.cast("struct sockaddr *", addr), addr_size) < 0 then
     logger.warn("Failed to connect to socket at " .. socket_path)
-    C.close(self.socket_fd)
-    self.socket_fd = nil
+    closeSocket(self)
     return
   end
 
@@ -136,8 +143,30 @@ function Testing:periodicallyReadIPC()
             local Backend = require("Backend")
             local source_id = decoded.params.source_id
             local languages = decoded.params.languages
+            local source_of_source = decoded.params.source_of_source
 
-            local response = Backend.installSource(source_id, "", languages)
+            if not source_of_source or source_of_source == "" then
+              local available = Backend.listAvailableSources()
+              if available.type == 'ERROR' then
+                logger.warn("Failed to list sources:", available.message)
+
+                return
+              end
+              local matches = 0
+              for _, source in ipairs(available.body or {}) do
+                if source.id == source_id then
+                  source_of_source = source.source_of_source or ""
+                  matches = matches + 1
+                end
+              end
+              if matches ~= 1 then
+                logger.warn("Cannot resolve unique source_of_source for", source_id, "matches:", matches)
+
+                return
+              end
+            end
+
+            local response = Backend.installSource(source_id, source_of_source or "", languages)
             if response.type == 'ERROR' then
               logger.warn("Failed to install source:", response.message)
 
@@ -156,7 +185,6 @@ function Testing:periodicallyReadIPC()
               source_id = source_id,
             })
           end,
-          ping = function() self:emitEvent("pong", { timestamp = os.time() }) end
         }
 
         local handler = commands[decoded.type]
@@ -192,11 +220,8 @@ function Testing:_readNonBlockingFromIPC()
 
   if ret < 0 then
     -- Poll error
-    local errno = ffi.errno()
-    local err_msg = ffi.string(C.strerror(errno))
-    logger.warn("Poll error: ", err_msg, " (errno: ", errno, ")")
-    C.close(self.socket_fd)
-    self.socket_fd = nil
+    logErrno("Poll error: ")
+    closeSocket(self)
     return nil
   elseif ret == 0 then
     -- No data available
@@ -209,15 +234,12 @@ function Testing:_readNonBlockingFromIPC()
 
   if bytes_read <= 0 then
     -- Connection closed or error
-    local errno = ffi.errno()
     if bytes_read < 0 then
-      local err_msg = ffi.string(C.strerror(errno))
-      logger.warn("Socket read error: ", err_msg, " (errno: ", errno, ")")
+      logErrno("Socket read error: ")
     else
       logger.info("IPC connection closed by peer")
     end
-    C.close(self.socket_fd)
-    self.socket_fd = nil
+    closeSocket(self)
     return nil
   end
 

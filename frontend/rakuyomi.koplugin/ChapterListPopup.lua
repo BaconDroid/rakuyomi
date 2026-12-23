@@ -56,21 +56,29 @@ local function estimateChromeHeights(title_bar)
   return top_height, bottom_height
 end
 
---- Compute items_per_page from screen and chrome heights.
-local function calcItemsPerPage(screen_h, top_height, bottom_height, font_size, item_width)
-  local text_h = TextWidget:new {
+local function measureTextHeight(font_size)
+  return TextWidget:new {
     text = "Xg",
     face = Font:getFace(SMALL_FONT_NAME, font_size),
   }:getSize().h
-  local sample = ChapterMenuItem:new {
+end
+
+local function buildItemSample(font_size, infont_size, width, height)
+  return ChapterMenuItem:new {
     text = "Xg",
     mandatory = "X",
     font_size = font_size,
-    infont_size = Menu.getItemMandatoryFontSize(math.floor(screen_h / 30)),
-    dimen = Geom:new { w = item_width, h = text_h * 1.5 },
+    infont_size = infont_size,
+    dimen = Geom:new { w = width, h = height },
     single_line = true,
   }
-  local item_h = sample:getSize().h
+end
+
+--- Compute items_per_page from screen and chrome heights.
+local function calcItemsPerPage(screen_h, top_height, bottom_height, font_size, item_width)
+  local text_h = measureTextHeight(font_size)
+  local item_h = buildItemSample(font_size, Menu.getItemMandatoryFontSize(math.floor(screen_h / 30)),
+    item_width, text_h * 1.5):getSize().h
   local available = screen_h - top_height - bottom_height
   return math.max(1, math.floor(available * 0.9 / item_h))
 end
@@ -138,18 +146,8 @@ function ChapterListPopup:init()
   self.font_size = Menu.getItemFontSize(self.items_per_page)
   self.infont_size = Menu.getItemMandatoryFontSize(self.items_per_page)
 
-  local item_text_h = TextWidget:new {
-    text = "Xg",
-    face = Font:getFace(SMALL_FONT_NAME, self.font_size),
-  }:getSize().h
-  local item_sample = ChapterMenuItem:new {
-    text = "Xg",
-    mandatory = "X",
-    font_size = self.font_size,
-    infont_size = self.infont_size,
-    dimen = Geom:new { w = self.popup_width, h = item_text_h },
-    single_line = true,
-  }
+  local item_sample = buildItemSample(self.font_size, self.infont_size, self.popup_width,
+    measureTextHeight(self.font_size))
   self.item_dimen = Geom:new { w = self.popup_width, h = item_sample:getSize().h }
 
   self.total_pages = math.max(1, math.ceil(#self.display_chapters / self.items_per_page))
@@ -325,19 +323,11 @@ function ChapterListPopup:onSwipe(__, ges)
 end
 
 function ChapterListPopup:prevPage()
-  if self.current_page > 1 then
-    self.current_page = self.current_page - 1
-    self:renderPage()
-    UIManager:setDirty("all", "partial", self[1].dimen)
-  end
+  self:goToPage(self.current_page - 1)
 end
 
 function ChapterListPopup:nextPage()
-  if self.current_page < self.total_pages then
-    self.current_page = self.current_page + 1
-    self:renderPage()
-    UIManager:setDirty("all", "partial", self[1].dimen)
-  end
+  self:goToPage(self.current_page + 1)
 end
 
 function ChapterListPopup:goToPage(page)

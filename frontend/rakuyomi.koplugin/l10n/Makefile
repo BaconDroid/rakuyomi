@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 
-.PHONY: all translate template update extract-untranslated ai-translate check-ai-results import-translation check clean init-dirs fmt
+.PHONY: all translate update-trans template update extract-untranslated import-translation g-translate check clean init-dirs fmt mo
 
 all: translate
 
@@ -10,28 +10,29 @@ all: translate
 # 1. Extracts strings from source code into a .pot template.
 # 2. Merges the template into language .po files.
 # 3. Extracts all untranslated strings.
-# 4. Runs the Google translation script on them.
-# 5. Verifies that Google translation produced output files.
-# 6. Merges the new translations back into the .po files.
-# 7. Checks the syntax of the final .po files.
-# 8. Cleans up all intermediate files.
+# 4. Runs the translation script and verifies its output files.
+# 5. Merges the new translations back into the .po files.
+# 6. Checks the syntax of the final .po files.
+# 7. Cleans up all intermediate files.
+# 8. Formats the .po files.
 translate:
-	@echo "[1/7] Generating POT template file..."
+	@echo "[1/8] Generating POT template file..."
 	@$(MAKE) template
-	@echo "[2/7] Merging POT file into PO files..."
+	@echo "[2/8] Merging POT file into PO files..."
 	@$(MAKE) update
-	@echo "[3/7] Generating untranslated files..."
+	@echo "[3/8] Generating untranslated files..."
 	@$(MAKE) extract-untranslated
-	@echo "[4/7] Running Google translation and verifying results..."
+	@echo "[4/8] Running translation and verifying results..."
 	@$(MAKE) g-translate
-	@echo "[5/7] Merging untranslated files..."
+	@echo "[5/8] Merging untranslated files..."
 	@$(MAKE) import-translation
-	@echo "[6/7] Checking PO files..."
+	@echo "[6/8] Checking PO files..."
 	@$(MAKE) check
-	@echo "[7/7] Cleaning up intermediate files..."
+	@echo "[7/8] Cleaning up intermediate files..."
 	@$(MAKE) clean
-	@echo "\nTranslation process completed successfully!"
+	@echo "[8/8] Formatting PO files..."
 	@$(MAKE) fmt
+	@echo "\nTranslation process completed successfully!"
 
 update-trans:
 	@$(MAKE) clean
@@ -48,13 +49,11 @@ MSGINIT_BIN = msginit
 MSGFMT_BIN = msgfmt
 MSGMERGE_BIN = msgmerge
 MSGATTRIB_BIN = msgattrib
-MSGFILTER_BIN = msgfilter
 MSGCAT_BIN = msgcat
 XGETTEXT_BIN = xgettext
 
 LANGS :=  zh_CN zh_TW ar bg_BG bn ca cs da de el eo es eu fa fi fr gl he hi hr hu it_IT ja ka kk ko_KR lt_LT lv nb_NO nl_NL pl pt_BR pt_PT ro ro_MD ru sk sr sv th tr uk vi
 
-PO_FILES  := $(wildcard */$(DOMAIN).po)
 
 init-dirs: template
 	@echo "Ensuring language directories and initial .po files exist..."
@@ -137,7 +136,7 @@ g-translate:
 				echo "File '$$lang/updated_translated.po' was not created, but '$$lang/untranslated.po' was not empty."; \
 				echo "This might be due to an API error or network issue."; \
 				echo "Please check the output above for any error messages from the Google translation script."; \
-				echo "You can try running the translation for this language again with: make ai-translate L10N_LANG=$$lang"; \
+				echo "You can try running the translation for this language again with: make g-translate L10N_LANG=$$lang"; \
 				exit 1; \
 			fi; \
 			done; \
@@ -167,8 +166,6 @@ fmt:
 		$(MSGCAT_BIN) --no-wrap $$file -o $$file; \
 	done
 	@echo "Done!"
-
-check:
 
 # Compile .po files to .mo files
 # for future use

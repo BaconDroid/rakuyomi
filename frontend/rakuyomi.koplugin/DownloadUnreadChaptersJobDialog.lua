@@ -18,9 +18,4 @@ function DownloadUnreadChaptersJobDialog:format_progress(data)
   return data.downloaded .. ' / ' .. data.total
 end
 
-function DownloadUnreadChaptersJobDialog:onCancellationRequested()
-  BasicJobDialog.onCancellationRequested(self)
-  self.success_message = _("Download cancelled!")
-end
-
 return DownloadUnreadChaptersJobDialog

@@ -380,22 +380,6 @@ msgstr "अध्यायों की अमान्य संख्या!"
 msgid "No unread chapters found for"
 msgstr "इसके लिए कोई अपठित अध्याय नहीं मिला"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "सभी अध्याय डाउनलोड करने में कुछ समय लगेगा..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "डाउनलोड रद्द होने की प्रतीक्षा की जा रही है..."
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "सभी अध्यायों को डाउनलोड करने में कुछ समय लगेगा... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "रद्द करने के लिए इस संदेश के बाहर टैप करें."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "कुकी सिंक"
@@ -564,10 +548,6 @@ msgstr "डाउनलोड पूर्ण!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "अध्याय डाउनलोड करते समय एक त्रुटि उत्पन्न हुई"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "डाउनलोड रद्द!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1646,10 +1626,6 @@ msgstr "शिकिमोरी ताज़ा टोकन चिपकाए
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "बंगुमी रिफ्रेश टोकन चिपकाएँ"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "मंगाबाका ताज़ा टोकन चिपकाएँ"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

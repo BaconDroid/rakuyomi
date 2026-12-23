@@ -25,6 +25,7 @@ local DownloadSpecificChapters = require("jobs/DownloadSpecificChapters")
 local DownloadUnreadChaptersJobDialog = require("DownloadUnreadChaptersJobDialog")
 local Icons = require("Icons")
 local Menu = require("widgets/Menu")
+local Listing = require("widgets/Listing")
 local ErrorDialog = require("ErrorDialog")
 local MangaReader = require("MangaReader")
 local MangaInfoWidget = require("MangaInfoWidget")
@@ -32,10 +33,12 @@ local CheckboxDialog = require("CheckboxDialog")
 local titleBarTextButtonHeight = require("widgets/TitleBarButtonHeight")
 local Testing = require("testing")
 local calcLastReadText = require("utils/calcLastReadText")
-local isBeforeChapter = require("utils/isBeforeChapter")
 local filterChaptersByLang = require("utils/filterChaptersByLang")
 local findLastRead = require("utils/findLastRead")
 local getChapterDisplayName = require("utils/getChapterDisplayName")
+local formatErrors = require("utils/formatErrors")
+local closeThen = require("utils/closeThen")
+local OrderedChapters = require("chapters/orderedChapters")
 
 local TrackingMenu = require("TrackingMenu")
 local findNextChapter = require("chapters/findNextChapter")
@@ -52,10 +55,8 @@ local SMALL_FONT_FACE = Font:getFace("smallffont")
 --- @field langs BaseOption[]
 --- @field chapter_sorting_mode ChapterSortingMode
 --- @field preload_jobs {[string]: DownloadChapter}
-local ChapterListing = Menu:extend {
+local ChapterListing = Listing:extend {
   name = "chapter_listing",
-  is_enable_shortcut = false,
-  is_popout = false,
   title = _("Chapter listing"),
   align_baselines = true,
 
@@ -83,30 +84,17 @@ function ChapterListing:init()
     self:openMenu()
   end
 
-  self.width = Screen:getWidth()
-  self.height = Screen:getHeight()
-
-  -- FIXME `Menu` calls `updateItems()` during init, but we haven't fetched any items yet, as
-  -- we do it in `updateChapterList`. Not sure if there's any downside to it, but here's a notice.
-  local page = self.page
-  Menu.init(self)
-  self.page = page
+  -- `Menu.init` calls `updateItems()` before any chapters have been fetched, so
+  -- that pass is skipped and the first real render happens in `updateChapterList`.
+  self._chapters_loaded = false
+  self:initMenu(true)
 
   self.paths = { 0 }
-  -- idk might make some gc shenanigans actually work
-  self.on_return_callback = nil
 
   -- we need to do this after updating
   self:updateChapterList()
 
   self.preload_jobs = {}
-end
-
-function ChapterListing:onClose(call_return)
-  UIManager:close(self)
-  if self.on_return_callback and call_return ~= false then
-    self.on_return_callback()
-  end
 end
 
 function ChapterListing:readSettings()
@@ -119,11 +107,14 @@ end
 
 --- Fetches the cached chapter list from the backend and updates the menu items.
 function ChapterListing:updateChapterList()
+  self._chapters_loaded = true
+
   if #self.raw_chapters < 1 then
     local response = Backend.listCachedChapters(self.manga.source.id, self.manga.id)
 
     if response.type == 'ERROR' then
       ErrorDialog:show(response.message)
+      self:updateItems()
 
       return
     else
@@ -172,6 +163,7 @@ function ChapterListing:updateChapterList()
     self._refresh_langs_selected = false
   end
 
+  self._item_table_cache = nil
   self:updateItems()
 end
 
@@ -313,12 +305,26 @@ end
 --- Updates the menu item contents with the chapter information
 --- @private
 function ChapterListing:updateItems()
+  if not self._chapters_loaded then
+    self.item_table = Listing.emptyItemTable(
+      _("No chapters found") .. ". " .. _("Try swiping down to refresh the chapter list.")
+    )
+    self.multilines_show_more_text = true
+    self.items_per_page = 1
+    Menu.updateItems(self)
+
+    return
+  end
+
   if #self.chapters > 0 then
-    self.item_table = self:generateItemTableFromChapters(self.chapters)
+    self:ensureItemTable()
     self.multilines_show_more_text = false
     self.items_per_page = nil
   else
-    self.item_table = self:generateEmptyViewItemTable()
+    self.item_table = Listing.emptyItemTable(
+      _("No chapters found") .. ". " .. _("Try swiping down to refresh the chapter list.")
+    )
+    self._item_table_cache = nil
     self.multilines_show_more_text = true
     self.items_per_page = 1
   end
@@ -326,72 +332,112 @@ function ChapterListing:updateItems()
   Menu.updateItems(self)
 end
 
--- ---@private
--- ---@param chapter Chapter
--- ---@return Chapter
--- function ChapterListing:findRootChapter(chapter)
---   for __, root in ipairs(self.chapters) do
---     if root.id == chapter.id then
---       return root
---     end
---   end
-
---   ---@diagnostic disable-next-line: missing-return
---   assert(false, "not found chapter reference")
--- end
-
 --- @private
-function ChapterListing:generateEmptyViewItemTable()
-  return {
-    {
-      text = _("No chapters found") .. ". " .. _("Try swiping down to refresh the chapter list."),
-      dim = true,
-      select_enabled = false,
-    }
-  }
+--- @param chapter Chapter
+function ChapterListing:createChapterItem(chapter)
+  local item = ChapterListing.renderChapterItem(chapter, #self.langs >= 2, not self.selected_scanlator)
+  item.chapter = chapter
+  if self.with_context_menu then
+    Menu.decorateItemForContextMenu(item)
+  end
+
+  return item
 end
 
 --- @private
-function ChapterListing:generateItemTableFromChapters(chapters)
-  -- Filter chapters by selected scanlator
-  local filtered_chapters = chapters
-  if self.selected_scanlator then
-    filtered_chapters = {}
-    for __, chapter in ipairs(chapters) do
-      local chapter_scanlator = chapter.scanlator or _("Unknown")
-      if chapter_scanlator == self.selected_scanlator then
-        table.insert(filtered_chapters, chapter)
-      end
+function ChapterListing:generateItemTableFromChapters()
+  local item_table = {}
+  local index_by_chapter_id = {}
+
+  for i, chapter in ipairs(self._ordered_chapters) do
+    item_table[i] = self:createChapterItem(chapter)
+    if chapter.id ~= nil then
+      index_by_chapter_id[chapter.id] = i
     end
   end
 
-  local indexed = {}
-  for i, ch in ipairs(filtered_chapters) do
-    indexed[i] = {
-      index = i,
-      volume_num = ch.volume_num,
-      chapter_num = ch.chapter_num,
-      last_updated = ch.last_updated,
-      ch = ch,
-    }
-  end
-
-  if self.chapter_sorting_mode == 'chapter_ascending' then
-    table.sort(indexed, isBeforeChapter)
-  else
-    table.sort(indexed, function(a, b) return not isBeforeChapter(a, b) end)
-  end
-
-  local item_table = {}
-
-  for __, entry in ipairs(indexed) do
-    local chapter = entry.ch
-    local item = self.renderChapterItem(chapter, #self.langs >= 2, not self.selected_scanlator)
-    item.chapter = chapter
-    table.insert(item_table, item)
-  end
+  self._item_index_by_chapter_id = index_by_chapter_id
 
   return item_table
+end
+
+--- Rebuilds the sorted/filtered item table only when the sort mode, language
+--- selection, scanlator filter or chapter data changed.
+--- @private
+function ChapterListing:ensureItemTable()
+  local key = OrderedChapters.cacheKey(
+    self.chapter_sorting_mode,
+    self.selected_scanlator,
+    self.langs_selected
+  )
+  local cache = self._item_table_cache
+  if cache ~= nil
+      and self.item_table == cache.item_table
+      and cache.key == key
+      and cache.source == self.chapters
+      and cache.count == #self.chapters
+      and cache.show_langs == (#self.langs >= 2) then
+    return
+  end
+
+  self._ordered_chapters = OrderedChapters.order(
+    self.chapters,
+    self.chapter_sorting_mode,
+    self.selected_scanlator,
+    _("Unknown")
+  )
+  local item_table = self:generateItemTableFromChapters()
+  self.item_table = item_table
+  self._item_table_cache = {
+    key = key,
+    source = self.chapters,
+    count = #self.chapters,
+    show_langs = #self.langs >= 2,
+    item_table = item_table,
+  }
+end
+
+--- Updates the cached menu entry of `chapter` when the listing cache exists.
+--- @private
+--- @param chapter Chapter
+function ChapterListing:refreshChapterItemCache(chapter)
+  local cache = self._item_table_cache
+  if cache == nil or self.item_table ~= cache.item_table or cache.source ~= self.chapters then
+    return
+  end
+
+  local index = chapter.id ~= nil
+      and self._item_index_by_chapter_id
+      and self._item_index_by_chapter_id[chapter.id]
+  if index == nil then
+    return
+  end
+
+  cache.item_table[index] = self:createChapterItem(chapter)
+end
+
+--- Re-renders only the menu entry of `chapter`, for actions that only change
+--- its read/download state and cannot reorder or filter the listing.
+--- @private
+--- @param chapter Chapter
+function ChapterListing:updateChapterItem(chapter)
+  if not self._chapters_loaded then
+    self:updateItems()
+
+    return
+  end
+
+  if #self.chapters > 0 then
+    self:ensureItemTable()
+  else
+    self:updateItems()
+
+    return
+  end
+
+  self:refreshChapterItemCache(chapter)
+
+  Menu.updateItems(self)
 end
 
 ---@param chapter Chapter
@@ -400,9 +446,11 @@ end
 function ChapterListing.renderChapterItem(chapter, show_langs, show_scanlator)
   local text_parts = {}
   if chapter.volume_num ~= nil then
-    -- FIXME we assume there's a chapter number if there's a volume number
-    -- might not be true but who knows
-    table.insert(text_parts, _("Volume") .. " " .. chapter.volume_num .. ", ")
+    if chapter.chapter_num ~= nil then
+      table.insert(text_parts, _("Volume") .. " " .. chapter.volume_num .. ", ")
+    else
+      table.insert(text_parts, _("Volume") .. " " .. chapter.volume_num .. " - ")
+    end
   end
 
   if chapter.chapter_num ~= nil then
@@ -447,10 +495,20 @@ function ChapterListing.renderChapterItem(chapter, show_langs, show_scanlator)
   }
 end
 
---- @private
-function ChapterListing:onReturn()
-  table.remove(self.paths, 1)
-  self:onClose()
+local function refreshChapters(manga, on_cancelled)
+  local cancel_id = Backend.createCancelId()
+  return LoadingDialog:showAndRun(
+    _("Refreshing chapters..."),
+    function() return Backend.refreshChapters(cancel_id, manga.source.id, manga.id) end,
+    function()
+      Backend.cancel(cancel_id)
+      on_cancelled()
+    end
+  )
+end
+
+local function showCancelled()
+  UIManager:show(InfoMessage:new { text = _("Cancelled.") })
 end
 
 --- Shows the chapter list for a given manga. Must be called from a function wrapped with `Trapper:wrap()`.
@@ -465,22 +523,7 @@ function ChapterListing:fetchAndShow(manga, onReturnCallback, accept_cached_resu
   accept_cached_results = accept_cached_results or false
 
   if NetworkMgr:isConnected() then
-    local cancel_id = Backend.createCancelId()
-    local refresh_chapters_response, cancelled = LoadingDialog:showAndRun(
-      _("Refreshing chapters..."),
-      function()
-        return Backend.refreshChapters(cancel_id, manga.source.id, manga.id)
-      end,
-      function()
-        Backend.cancel(cancel_id)
-
-        local cancelledMessage = InfoMessage:new {
-          text = _("Cancelled."),
-        }
-        UIManager:show(cancelledMessage)
-      end,
-      nil
-    )
+    local refresh_chapters_response, cancelled = refreshChapters(manga, showCancelled)
 
     if cancelled then
       return false
@@ -497,23 +540,19 @@ function ChapterListing:fetchAndShow(manga, onReturnCallback, accept_cached_resu
 
   local response = Backend.getSettings()
 
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-
-    return false
-  end
+  if ErrorDialog:showIfError(response) then return false end
 
   local settings = response.body
 
   local ui = ChapterListing:new {
     manga = manga,
     chapter_sorting_mode = settings.chapter_sorting_mode,
+    accept_cached_results = accept_cached_results,
     on_return_callback = onReturnCallback,
     covers_fullscreen = true, -- hint for UIManager:_repaint()
     page = self.page,
     preload_count = settings.preload_chapters,
   }
-  ui.on_return_callback = onReturnCallback
   UIManager:show(ui)
 
   if focus_chapter_id and ui.item_table then
@@ -555,33 +594,24 @@ function ChapterListing:onContextMenuChoice(item)
     {
       {
         text = Icons.FA_OPEN .. " " .. _("Open"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-
-          self:onPrimaryMenuChoice(item)
-        end
+        callback = function() return closeThen(dialog_context_menu, function() self:onPrimaryMenuChoice(item) end) end
       }
     },
     {
       {
         text = Icons.REFRESHING .. " " .. _("Refresh"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-
+        callback = function() return closeThen(dialog_context_menu, function()
           self:revokeChapter(chapter, false)
           self:downloadChapter(chapter, nil, function(__)
             UIManager:show(InfoMessage:new { text = _("Chapter refreshed") })
           end)
-        end
+        end) end
       },
       {
         text_func = function()
           return Icons.CHECK_ALL .. " " .. _(chapter.read and "Mark unread" or "Mark read")
         end,
-        callback = function()
-          UIManager:close(dialog_context_menu)
-          self:markChapterAs(chapter, not chapter.read)
-        end
+        callback = function() return closeThen(dialog_context_menu, function() self:markChapterAs(chapter, not chapter.read) end) end
       }
     },
     {
@@ -589,9 +619,7 @@ function ChapterListing:onContextMenuChoice(item)
         text_func = function()
           return Icons.FA_DOWNLOAD .. " " .. (chapter.downloaded and _("Remove") or _("Download"))
         end,
-        callback = function()
-          UIManager:close(dialog_context_menu)
-
+        callback = function() return closeThen(dialog_context_menu, function()
           if chapter.downloaded then
             self:revokeChapter(chapter)
           else
@@ -599,7 +627,7 @@ function ChapterListing:onContextMenuChoice(item)
               UIManager:show(InfoMessage:new { text = _("Chapter downloaded") })
             end)
           end
-        end
+        end) end
       }
     }
   }
@@ -621,15 +649,11 @@ function ChapterListing:revokeChapter(chapter, hide_notify)
       end
     )
 
-    if revoke_chapter_response.type == 'ERROR' then
-      ErrorDialog:show(revoke_chapter_response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(revoke_chapter_response) then return end
 
     if revoke_chapter_response then
       chapter.downloaded = false
-      self:updateItems()
+      self:updateChapterItem(chapter)
     end
 
     if hide_notify ~= false then
@@ -650,11 +674,7 @@ function ChapterListing:markChapterAs(chapter, value)
       end
     )
 
-    if toggle_mark_response.type == 'ERROR' then
-      ErrorDialog:show(toggle_mark_response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(toggle_mark_response) then return end
 
     -- Mirror the backend state (Database::mark_chapter_as_read): marking read
     -- writes last_read = now, marking unread clears it. Keeping the in-memory
@@ -669,7 +689,7 @@ function ChapterListing:markChapterAs(chapter, value)
       chapter.read = false
       chapter.last_read = nil
     end
-    self:updateItems()
+    self:updateChapterItem(chapter)
   end)
 end
 
@@ -696,31 +716,15 @@ function ChapterListing:refreshChapters()
       return
     end
 
-    local cancel_id = Backend.createCancelId()
-    local refresh_chapters_response, cancelled = LoadingDialog:showAndRun(
-      _("Refreshing chapters..."),
-      function()
-        return Backend.refreshChapters(cancel_id, self.manga.source.id, self.manga.id)
-      end,
-      function()
-        Backend.cancel(cancel_id)
-        local cancelledMessage = InfoMessage:new {
-          text = _("Cancelled."),
-        }
-        UIManager:show(cancelledMessage)
-      end
-    )
+    local refresh_chapters_response, cancelled = refreshChapters(self.manga, showCancelled)
 
     if cancelled then
       return
     end
 
-    if refresh_chapters_response.type == 'ERROR' then
-      ErrorDialog:show(refresh_chapters_response.message)
+    if ErrorDialog:showIfError(refresh_chapters_response) then return end
 
-      return
-    end
-
+    self.raw_chapters = {}
     self:updateChapterList()
   end)
 end
@@ -738,11 +742,7 @@ function ChapterListing:syncReadState(manga, callback)
       end
     )
 
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     local marked = tonumber(response.body) or 0
     UIManager:show(InfoMessage:new {
@@ -771,16 +771,13 @@ function ChapterListing:openMarkDialog(manga, read, callback)
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(dialog)
-          end,
+          callback = function() UIManager:close(dialog) end,
         },
         {
           text = _("Mark"),
           is_enter_default = true,
           callback = function()
             UIManager:close(dialog)
-
             local text = dialog:getInputText()
 
 
@@ -790,11 +787,7 @@ function ChapterListing:openMarkDialog(manga, read, callback)
                 function() return Backend.markChaptersAsRead(manga.source.id, manga.id, text, read) end
               )
 
-              if response.type == 'ERROR' then
-                ErrorDialog:show(response.message)
-
-                return
-              end
+              if ErrorDialog:showIfError(response) then return end
 
               UIManager:show(InfoMessage:new { text = _("Marked") })
 
@@ -814,28 +807,14 @@ end
 
 --- @param errors DownloadError[]
 local function formatDownloadErrors(errors)
-  if not errors or #errors == 0 then
-    return _("No errors")
-  end
-
-  local max_items = 5
-  local lines = {}
-
-  for i = 1, math.min(#errors, max_items) do
-    local err = errors[i]
-    table.insert(lines, string.format(
+  return formatErrors(errors, function(err)
+    return string.format(
       _("Page") .. " %d | %s (%d " .. _("attempts") .. ")",
       err.page_index,
       err.reason,
       err.attempts
-    ))
-  end
-
-  if #errors > max_items then
-    table.insert(lines, string.format(_("… and %d more errors"), #errors - max_items))
-  end
-
-  return table.concat(lines, "\n")
+    )
+  end)
 end
 
 ---@private
@@ -969,6 +948,7 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
 
     chapter.downloaded = true
     chapter.on_tmpfs = response.body[3]
+    self:refreshChapterItemCache(chapter)
 
     if #response.body[2] > 0 then
       logger.err("Download job errors: ", response.body[1])
@@ -1043,6 +1023,7 @@ function ChapterListing:prunePreloadJobs()
             chapter.downloaded = true
             chapter.file = body[1]
             chapter.on_tmpfs = body[3]
+            self:refreshChapterItemCache(chapter)
             break
           end
         end
@@ -1058,7 +1039,7 @@ end
 function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
   self:downloadChapter(chapter, download_job, function(manga_path)
     local onReturnCallback = function()
-      self:updateItems()
+      self:updateChapterItem(chapter)
       self:prunePreloadJobs()
 
       UIManager:show(self)
@@ -1093,7 +1074,11 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
         end
       end)
 
-      self:updateChapterList()
+      if #self.raw_chapters < 1 or self._refresh_langs_selected then
+        self:updateChapterList()
+      else
+        self:updateChapterItem(chapter)
+      end
       self:prunePreloadJobs()
 
       local nextChapter = findNextChapter(self.chapters, chapter)
@@ -1178,27 +1163,17 @@ function ChapterListing:openMenu()
     {
       {
         text = Icons.FA_BELL .. " " .. _("Add to Library"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:addToLibrary()
-        end
+        callback = function() return closeThen(dialog, function() self:addToLibrary() end) end
       },
     },
     {
       {
         text = Icons.REFRESHING .. " " .. _("Refresh"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:refreshChapters()
-        end
+        callback = function() return closeThen(dialog, function() self:refreshChapters() end) end
       },
       {
         text = Icons.INFO .. " " .. _("Details"),
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           Trapper:wrap(function()
             local onReturnCallback = function()
               Trapper:wrap(function()
@@ -1208,88 +1183,62 @@ function ChapterListing:openMenu()
             MangaInfoWidget:fetchAndShow(self.manga, onReturnCallback)
             UIManager:close(self)
           end)
-        end
+        end) end
       }
     },
     {
       {
         text = Icons.SYNC .. " " .. _("Tracking"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:openTrackingMenu()
-        end
+        callback = function() return closeThen(dialog, function() self:openTrackingMenu() end) end
       }
     },
     {
       {
         text = Icons.CHECK_ALL .. " " .. _("Mark read"),
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           ChapterListing:openMarkDialog(self.manga, true, function()
             self:refreshChapters()
           end)
-        end
+        end) end
       },
       {
         text = Icons.CHECK_ALL .. " " .. _("Mark unread"),
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           ChapterListing:openMarkDialog(self.manga, false, function()
             self:refreshChapters()
           end)
-        end
+        end) end
       }
     },
     {
       {
         text = Icons.SYNC .. " " .. _("Sync read chapters"),
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           ChapterListing:syncReadState(self.manga, function()
             self.raw_chapters = {}
             self:updateChapterList()
           end)
-        end
+        end) end
       }
     },
     {
       {
         text = Icons.RESTORE .. " " .. _("Resume"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:readContinue(false)
-        end
+        callback = function() return closeThen(dialog, function() self:readContinue(false) end) end
       },
       {
         text = Icons.ANGLES_RIGHT .. " " .. _("Next Chapter"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:readContinue(true)
-        end
+        callback = function() return closeThen(dialog, function() self:readContinue(true) end) end
       }
     },
     {
       {
         text = Icons.FA_DOWNLOAD .. " " .. _("Download unread chapters…"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:onDownloadUnreadChapters()
-        end
+        callback = function() return closeThen(dialog, function() self:onDownloadUnreadChapters() end) end
       },
       {
         text = Icons.FA_DOWNLOAD .. " " .. _("Download specific chapters…"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:onDownloadSpecificChapters()
-        end
+        callback = function() return closeThen(dialog, function() self:onDownloadSpecificChapters() end) end
       }
     }
   }
@@ -1299,11 +1248,7 @@ function ChapterListing:openMenu()
       {
         {
           text = Icons.LANG .. " " .. _("Languages"),
-          callback = function()
-            UIManager:close(dialog)
-
-            self:showSelectLanguage()
-          end
+          callback = function() return closeThen(dialog, function() self:showSelectLanguage() end) end
         }
       })
   end
@@ -1317,10 +1262,7 @@ function ChapterListing:openMenu()
     table.insert(buttons, {
       {
         text = scanlator_text,
-        callback = function()
-          UIManager:close(dialog)
-          self:showScanlatorDialog()
-        end
+        callback = function() return closeThen(dialog, function() self:showScanlatorDialog() end) end
       }
     })
   end
@@ -1377,13 +1319,8 @@ function ChapterListing:readContinue(nextChapter)
       text = _(nextChapter and "Next" or "Resume") .. " " .. _("reading with") .. ":\n" .. getChapterDisplayName(chapter_to_open) .. "?",
       ok_text = _("Read"),
       cancel_text = _("Cancel"),
-      ok_callback = function()
-        UIManager:close(confirm_dialog)
-        self:openChapterOnReader(chapter_to_open)
-      end,
-      cancel_callback = function()
-        UIManager:close(confirm_dialog)
-      end
+      ok_callback = function() UIManager:close(confirm_dialog) self:openChapterOnReader(chapter_to_open) end,
+      cancel_callback = function() UIManager:close(confirm_dialog) end
     }
     UIManager:show(confirm_dialog)
   end
@@ -1394,19 +1331,23 @@ function ChapterListing:showScanlatorDialog()
   local dialog
   local buttons = {}
 
+  local function select_scanlator(scanlator, message)
+    UIManager:close(dialog)
+    self.selected_scanlator = scanlator
+
+    Backend.setPreferredScanlator(self.manga.source.id, self.manga.id, scanlator)
+    self._scanlator_loaded = false
+
+    self:updateItems()
+    UIManager:show(InfoMessage:new { text = message, timeout = 1 })
+  end
+
   -- Show All option
   table.insert(buttons, {
     {
       text = self.selected_scanlator == nil and Icons.FA_CHECK .. " " .. _("Show All") or " " .. _("Show All"),
       callback = function()
-        UIManager:close(dialog)
-        self.selected_scanlator = nil
-
-        Backend.setPreferredScanlator(self.manga.source.id, self.manga.id, nil)
-        self._scanlator_loaded = false
-
-        self:updateItems()
-        UIManager:show(InfoMessage:new { text = _("Showing all groups"), timeout = 1 })
+        select_scanlator(nil, _("Showing all groups"))
       end
     }
   })
@@ -1420,14 +1361,7 @@ function ChapterListing:showScanlatorDialog()
       {
         text = text,
         callback = function()
-          UIManager:close(dialog)
-          self.selected_scanlator = scanlator
-
-          Backend.setPreferredScanlator(self.manga.source.id, self.manga.id, scanlator)
-          self._scanlator_loaded = false
-
-          self:updateItems()
-          UIManager:show(InfoMessage:new { text = _("Filtered to") .. ": " .. scanlator, timeout = 1 })
+          select_scanlator(scanlator, _("Filtered to") .. ": " .. scanlator)
         end
       }
     })
@@ -1455,16 +1389,13 @@ function ChapterListing:onDownloadUnreadChapters()
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(input_dialog)
-          end,
+          callback = function() UIManager:close(input_dialog) end,
         },
         {
           text = _("Download"),
           is_enter_default = true,
           callback = function()
             UIManager:close(input_dialog)
-
             local amount = nil
             if input_dialog:getInputText() ~= '' then
               amount = tonumber(input_dialog:getInputText())
@@ -1476,25 +1407,10 @@ function ChapterListing:onDownloadUnreadChapters()
               end
             end
 
-            -- Use scanlator-aware download
-            local job = self:createDownloadJob(amount)
-            if job then
-              ---@diagnostic disable-next-line: undefined-field
-              local dialog = DownloadUnreadChaptersJobDialog:new({
-                show_parent = self,
-                job = job,
-                dismiss_callback = function()
-                  self:updateChapterList()
-                end
-              })
-
-              dialog:show()
-            else
-              UIManager:show(InfoMessage:new {
-                text = _("No unread chapters found for") .. " " .. (self.selected_scanlator or "this manga"),
-                timeout = 2,
-              })
-            end
+            self:_showDownloadJobDialog(
+              self:createDownloadJob(amount),
+              _("No unread chapters found for") .. " " .. (self.selected_scanlator or "this manga")
+            )
           end,
         },
       }
@@ -1514,6 +1430,30 @@ function ChapterListing:createDownloadJob(amount)
   })
 end
 
+--- @private
+function ChapterListing:_showDownloadJobDialog(job, fallback_message)
+  if not job then
+    UIManager:show(InfoMessage:new {
+      text = fallback_message,
+      timeout = 2,
+    })
+
+    return
+  end
+
+  ---@diagnostic disable-next-line: undefined-field
+  local dialog = DownloadUnreadChaptersJobDialog:new({
+    show_parent = self,
+    job = job,
+    dismiss_callback = function()
+      self.raw_chapters = {}
+      self:updateChapterList()
+    end
+  })
+
+  dialog:show()
+end
+
 --- Opens the dialog for downloading specific chapters by number or range (e.g. "1-4, 10, 12").
 --- @return nil
 function ChapterListing:onDownloadSpecificChapters()
@@ -1530,16 +1470,13 @@ function ChapterListing:onDownloadSpecificChapters()
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(input_dialog)
-          end,
+          callback = function() UIManager:close(input_dialog) end,
         },
         {
           text = _("Download"),
           is_enter_default = true,
           callback = function()
             UIManager:close(input_dialog)
-
             local chapter_ranges = input_dialog:getInputText()
             if chapter_ranges == nil or chapter_ranges:match("^%s*$") then
               ErrorDialog:show(_("Enter at least one chapter number or range!"))
@@ -1553,23 +1490,10 @@ function ChapterListing:onDownloadSpecificChapters()
               chapter_ranges = chapter_ranges,
               langs = self.langs_selected,
             })
-            if job then
-              ---@diagnostic disable-next-line: undefined-field
-              local dialog = DownloadUnreadChaptersJobDialog:new({
-                show_parent = self,
-                job = job,
-                dismiss_callback = function()
-                  self:updateChapterList()
-                end
-              })
-
-              dialog:show()
-            else
-              UIManager:show(InfoMessage:new {
-                text = _("Failed to start download. Check the chapter numbers or ranges."),
-                timeout = 2,
-              })
-            end
+            self:_showDownloadJobDialog(
+              job,
+              _("Failed to start download. Check the chapter numbers or ranges.")
+            )
           end,
         },
       }
@@ -1577,137 +1501,6 @@ function ChapterListing:onDownloadSpecificChapters()
   }
 
   UIManager:show(input_dialog)
-end
-
-function ChapterListing:onDownloadAllChapters()
-  local downloadingMessage = InfoMessage:new {
-    text = _("Downloading all chapters, this will take a while…"),
-  }
-
-  UIManager:show(downloadingMessage)
-
-  -- FIXME when the backend functions become actually async we can get rid of this probably
-  UIManager:nextTick(function()
-    local time = require("ui/time")
-    local startTime = time.now()
-    local response = Backend.downloadAllChapters(self.manga.source.id, self.manga.id)
-
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-
-      return
-    end
-
-    local onDownloadFinished = function()
-      -- FIXME I don't think mutating the chapter list here is the way to go, but it's quicker
-      -- than making another call to list the chapters from the backend...
-      -- this also behaves wrong when the download fails but manages to download some chapters.
-      -- some possible alternatives:
-      -- - return the chapter list from the backend on the `downloadAllChapters` call
-      -- - biting the bullet and making the API call
-      for __, chapter in ipairs(self.chapters) do
-        chapter.downloaded = true
-      end
-
-      logger.info("Downloaded all chapters in ", time.to_ms(time.since(startTime)), "ms")
-
-      self:updateItems()
-    end
-
-    local updateProgress = function() end
-
-    local cancellationRequested = false
-    local onCancellationRequested = function()
-      local response_s = Backend.cancelDownloadAllChapters(self.manga.source.id, self.manga.id)
-      -- FIXME is it ok to assume there are no errors here?
-      assert(response_s.type == 'SUCCESS')
-
-      cancellationRequested = true
-
-      updateProgress()
-    end
-
-    local onCancelled = function()
-      local cancelledMessage = InfoMessage:new {
-        text = _("Cancelled."),
-      }
-
-      UIManager:show(cancelledMessage)
-    end
-
-    updateProgress = function()
-      -- Remove any scheduled `updateProgress` calls, because we do not want this to be
-      -- called again if not scheduled by ourselves. This may happen when `updateProgress` is called
-      -- from another place that's not from the scheduler (eg. the `onCancellationRequested` handler),
-      -- which could result in an additional `updateProgress` call that was already scheduled previously,
-      -- even if we do not schedule it at the end of the method.
-      UIManager:unschedule(updateProgress)
-      UIManager:close(downloadingMessage)
-
-      local response_s = Backend.getDownloadAllChaptersProgress(self.manga.source.id, self.manga.id)
-      if response_s.type == 'ERROR' then
-        ErrorDialog:show(response_s.message)
-
-        return
-      end
-
-      local downloadProgress = response_s.body
-
-      local messageText = nil
-      local isCancellable = false
-      if downloadProgress.type == "INITIALIZING" then
-        messageText = _("Downloading all chapters, this will take a while…")
-      elseif downloadProgress.type == "FINISHED" then
-        onDownloadFinished()
-
-        return
-      elseif downloadProgress.type == "CANCELLED" then
-        onCancelled()
-
-        return
-      elseif cancellationRequested then
-        messageText = _("Waiting for download to be cancelled…")
-      elseif downloadProgress.type == "PROGRESSING" then
-        messageText = _("Downloading all chapters, this will take a while… (") ..
-            downloadProgress.downloaded .. "/" .. downloadProgress.total .. ")." ..
-            "\n\n" ..
-            _("Tap outside this message to cancel.")
-
-        isCancellable = true
-      else
-        logger.err("unexpected download progress message", downloadProgress)
-
-        error("unexpected download progress message")
-      end
-
-      downloadingMessage = InfoMessage:new {
-        text = messageText,
-        dismissable = isCancellable,
-      }
-
-      -- Override the default `onTapClose`/`onAnyKeyPressed` actions
-      if isCancellable then
-        local originalOnTapClose = downloadingMessage.onTapClose
-        downloadingMessage.onTapClose = function(messageSelf)
-          onCancellationRequested()
-
-          originalOnTapClose(messageSelf)
-        end
-
-        local originalOnAnyKeyPressed = downloadingMessage.onAnyKeyPressed
-        downloadingMessage.onAnyKeyPressed = function(messageSelf)
-          onCancellationRequested()
-
-          originalOnAnyKeyPressed(messageSelf)
-        end
-      end
-      UIManager:show(downloadingMessage)
-
-      UIManager:scheduleIn(1, updateProgress)
-    end
-
-    UIManager:scheduleIn(1, updateProgress)
-  end)
 end
 
 return ChapterListing

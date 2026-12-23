@@ -91,10 +91,7 @@ local StatusPickerDialog = CustomDialog:extend {}
 function StatusPickerDialog:fetchAndShow(manga)
   Trapper:wrap(function()
     local response = Backend.getReadingStatuses()
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
     StatusPickerDialog:_buildAndShow(response.body, manga)
   end)
 end
@@ -107,10 +104,7 @@ function StatusPickerDialog:_buildAndShow(statuses, manga)
     if current_dialog then UIManager:close(current_dialog) end
     Trapper:wrap(function()
       local r = Backend.setMangaStatus(manga.source.id, manga.id, status.id)
-      if r.type == 'ERROR' then
-        ErrorDialog:show(r.message)
-        return
-      end
+      if ErrorDialog:showIfError(r) then return end
       UIManager:show(InfoMessage:new {
         text = _("Status set to") .. " \"" .. status.name .. "\""
       })

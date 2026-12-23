@@ -9,6 +9,7 @@ local Device = require("device")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext+")
 local ChapterListing = require("ChapterListing")
+local Listing = require("widgets/Listing")
 local InfoMessage = require("ui/widget/infomessage")
 
 local MenuItemCover = require("patch/MenuItemCover")
@@ -42,16 +43,10 @@ local NotificationView = MenuCustom:extend {
 }
 
 function NotificationView:init()
-  self.mangas = self.mangas or {}
-
   self.title_bar_left_icon = "appbar.pokeball"
   self.onLeftButtonTap = function()
     local response = Backend.clearNotifications()
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     UIManager:show(InfoMessage:new {
       text = _("Cleared all notifications!")
@@ -68,8 +63,6 @@ function NotificationView:init()
   Menu.init(self)
   MenuCustom.init(self)
   self.page = page
-
-  -- self:updateItems()
 end
 
 --- @param select_number number|nil
@@ -89,7 +82,7 @@ function NotificationView:updateItems(select_number, no_recalculate_dimen)
     self.multilines_show_more_text = false
     self.items_per_page = nil
   else
-    self.item_table = self:generateEmptyViewItemTable()
+    self.item_table = Listing.emptyItemTable(_("No notification"))
     self.multilines_show_more_text = true
     self.items_per_page = 1
   end
@@ -97,25 +90,10 @@ function NotificationView:updateItems(select_number, no_recalculate_dimen)
   MenuCustom.updateItems(self, MenuItemCover, select_number, no_recalculate_dimen)
 end
 
---- @private
-function NotificationView:generateEmptyViewItemTable()
-  return {
-    {
-      text = _("No notification"),
-      dim = true,
-      select_enabled = false,
-    }
-  }
-end
-
 --- @param onReturnCallback fun()
 function NotificationView:fetchAndShow(onReturnCallback)
   local response = Backend.getNotifications()
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   local notifications = response.body
 
@@ -126,8 +104,6 @@ function NotificationView:fetchAndShow(onReturnCallback)
     page = self.page,
     on_return_callback = onReturnCallback
   }
-  ---@diagnostic disable-next-line: inject-field
-  widget.on_return_callback = onReturnCallback
   UIManager:show(widget)
 end
 
@@ -162,27 +138,16 @@ function NotificationView:onMenuHold(item)
     cancel_text = _("Cancel"),
     ok_callback = function()
       UIManager:close(confirm_dialog)
-
       local response = Backend.removeNotification(item.id)
-      if response.type == 'ERROR' then
-        ErrorDialog:show(response.message)
-
-        return
-      end
+      if ErrorDialog:showIfError(response) then return end
 
       local response_n = Backend.getNotifications()
-      if response_n.type == 'ERROR' then
-        ErrorDialog:show(response_n.message)
+      if ErrorDialog:showIfError(response_n) then return end
 
-        return
-      end
-
-      self.notifications = response.body
+      self.notifications = response_n.body
       self:updateItems()
     end,
-    cancel_callback = function()
-      UIManager:close(confirm_dialog)
-    end
+    cancel_callback = function() UIManager:close(confirm_dialog) end
   }
 
   UIManager:show(confirm_dialog)

@@ -91,8 +91,4 @@ function Rakuyomi:openLibraryView(options)
   OfflineAlertDialog:showIfOffline()
 end
 
-function Rakuyomi:openFromToolbar()
-  self:openLibraryView()
-end
-
 return Rakuyomi

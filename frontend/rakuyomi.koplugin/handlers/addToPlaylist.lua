@@ -9,10 +9,7 @@ local PlaylistDialog = require("PlaylistDialog")
 local function addToPlaylist(manga)
   PlaylistDialog:fetchAndShow(function(playlist)
     local r = Backend.addMangaToPlaylist(playlist.id, manga.source.id, manga.id)
-    if r.type == 'ERROR' then
-      ErrorDialog:show(r.message)
-      return
-    end
+    if ErrorDialog:showIfError(r) then return end
     UIManager:show(InfoMessage:new {
       text = _("Added to") .. " \"" .. playlist.name .. "\""
     })
