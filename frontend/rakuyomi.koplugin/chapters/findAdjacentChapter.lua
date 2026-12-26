@@ -1,5 +1,6 @@
 local listIsDescending = require('chapters/listIsDescending')
 local findChapterIndex = require('chapters/findChapterIndex')
+local compareChapterNumbers = require('chapters/compareChapterNumbers')
 
 --- Finds the chapter adjacent to `current_chapter` in the given direction.
 ---
@@ -14,19 +15,22 @@ local function findAdjacentChapter(chapters, current_chapter, is_desc, want_next
 
   for __, candidate in ipairs(chapters) do
     if candidate.chapter_num ~= nil and current_chapter.chapter_num ~= nil then
-      if want_next and candidate.chapter_num <= current_chapter.chapter_num then
+      local order = compareChapterNumbers(candidate, current_chapter)
+      if want_next and order <= 0 then
         goto continue
-      elseif not want_next and candidate.chapter_num >= current_chapter.chapter_num then
+      elseif not want_next and order >= 0 then
         goto continue
       end
 
+      local best_order = best_candidate ~= nil
+          and compareChapterNumbers(candidate, best_candidate) or nil
       if best_candidate == nil then
         best_candidate = candidate
-      elseif want_next and candidate.chapter_num < best_candidate.chapter_num then
+      elseif want_next and best_order < 0 then
         best_candidate = candidate
-      elseif not want_next and candidate.chapter_num > best_candidate.chapter_num then
+      elseif not want_next and best_order > 0 then
         best_candidate = candidate
-      elseif candidate.chapter_num == best_candidate.chapter_num
+      elseif best_order == 0
           and current_chapter.scanlator ~= nil
           and candidate.scanlator == current_chapter.scanlator then
         best_candidate = candidate

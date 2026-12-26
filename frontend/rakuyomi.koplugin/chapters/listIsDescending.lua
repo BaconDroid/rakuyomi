@@ -7,19 +7,23 @@
 --- @return boolean|nil is_desc `true` when numbered chapters decrease along the
 --- list, `false` when they increase, `nil` when nothing in the list can tell.
 --- @private
+local compareChapterNumbers = require('chapters/compareChapterNumbers')
+
 local function listIsDescending(chapters)
   -- Track the last numbered entry rather than the immediate predecessor, so a
   -- gap such as [1, ?, 2] still answers instead of giving up on the first pair.
   local previous = nil
 
   for _, chapter in ipairs(chapters) do
-    local current = chapter.chapter_num
-    if current ~= nil then
-      if previous ~= nil and current ~= previous then
-        return current < previous
+    if chapter.chapter_num ~= nil then
+      if previous ~= nil then
+        local order = compareChapterNumbers(chapter, previous)
+        if order ~= 0 then
+          return order < 0
+        end
       end
 
-      previous = current
+      previous = chapter
     end
   end
 

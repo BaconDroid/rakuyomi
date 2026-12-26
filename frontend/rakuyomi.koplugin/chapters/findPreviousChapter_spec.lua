@@ -39,4 +39,28 @@ describe('findPreviousChapter', function()
 
     assert.equal(chapters[4], previous_chapter)
   end)
+
+  it('steps back into the previous volume when chapter numbers restart', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1, scanlator = 'a' }),
+      makeChapter({ volume_num = 1, chapter_num = 2, scanlator = 'a' }),
+      makeChapter({ volume_num = 2, chapter_num = 1, scanlator = 'b' }),
+      makeChapter({ volume_num = 2, chapter_num = 2, scanlator = 'b' }),
+    }
+
+    assert.equal(chapters[2], findPreviousChapter(chapters, chapters[3]))
+    assert.equal(chapters[3], findPreviousChapter(chapters, chapters[4]))
+  end)
+
+  it('prefers the previous volume over a lower chapter number in another volume', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1, scanlator = 'x' }),
+      makeChapter({ volume_num = 2, chapter_num = 1, scanlator = 'y' }),
+      makeChapter({ volume_num = 2, chapter_num = 2, scanlator = 'x' }),
+    }
+
+    assert.equal(chapters[2], findPreviousChapter(chapters, chapters[3]))
+  end)
 end)
