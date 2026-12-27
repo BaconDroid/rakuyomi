@@ -969,7 +969,7 @@ async fn unlink_tracking_binding(
     StateExtractor(State { database, .. }): StateExtractor<State>,
     Path(params): Path<TrackingBindingPathParams>,
 ) -> Result<Json<()>, AppError> {
-    let service = TrackingService::try_from(params.service.as_str())?;
+    let service: TrackingService = params.service.parse()?;
     let manga_id = MangaId::from_strings(params.source_id, params.manga_id);
 
     usecases::unlink_tracking_binding(&database, &manga_id, service).await?;
@@ -988,7 +988,7 @@ async fn set_tracking_dates(
     Path(params): Path<TrackingBindingPathParams>,
     Json(body): Json<SetTrackingDatesBody>,
 ) -> Result<Json<()>, AppError> {
-    let service = TrackingService::try_from(params.service.as_str())?;
+    let service: TrackingService = params.service.parse()?;
     let manga_id = MangaId::from_strings(params.source_id, params.manga_id);
 
     database
