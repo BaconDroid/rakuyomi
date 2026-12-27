@@ -200,10 +200,10 @@ impl TrackingService {
     }
 }
 
-impl TryFrom<&str> for TrackingService {
-    type Error = anyhow::Error;
+impl std::str::FromStr for TrackingService {
+    type Err = anyhow::Error;
 
-    fn try_from(value: &str) -> anyhow::Result<Self> {
+    fn from_str(value: &str) -> anyhow::Result<Self> {
         match value {
             "anilist" => Ok(Self::Anilist),
             "myanimelist" => Ok(Self::MyAnimeList),

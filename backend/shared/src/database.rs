@@ -2631,7 +2631,7 @@ impl TryFrom<TrackingBindingRow> for TrackingBinding {
 
     fn try_from(value: TrackingBindingRow) -> std::result::Result<Self, Self::Error> {
         Ok(Self {
-            service: TrackingService::try_from(value.service.as_str())?,
+            service: value.service.parse()?,
             remote_media_id: value.remote_media_id,
             remote_title: value.remote_title,
             remote_url: value.remote_url.and_then(|url| Url::parse(&url).ok()),
