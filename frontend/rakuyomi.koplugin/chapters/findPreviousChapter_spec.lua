@@ -63,4 +63,19 @@ describe('findPreviousChapter', function()
 
     assert.equal(chapters[2], findPreviousChapter(chapters, chapters[3]))
   end)
+
+  it('keeps the chapter-only order in a mixed list with some volumes', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1 }),
+      makeChapter({ volume_num = 1, chapter_num = 2 }),
+      makeChapter({ title = 'c3', id = 'c3' }),
+      makeChapter({ volume_num = 1, chapter_num = 4 }),
+      makeChapter({ title = 'Bonus', id = 'bonus' }),
+    }
+    chapters[3].chapter_num = 3
+
+    assert.equal(chapters[3], findPreviousChapter(chapters, chapters[4]))
+    assert.equal(chapters[2], findPreviousChapter(chapters, chapters[3]))
+  end)
 end)

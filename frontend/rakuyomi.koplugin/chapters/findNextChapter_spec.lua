@@ -125,17 +125,30 @@ describe('findNextChapter', function()
     assert.equal(chapters[4], findNextChapter(chapters, chapters[3]))
   end)
 
-  it('reads the direction from volumes when the fallback list restarts numbering', function()
+  it('keeps the chapter-only order in a mixed list with some volumes', function()
     --- @type Chapter[]
     local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1 }),
       makeChapter({ volume_num = 1, chapter_num = 2 }),
-      makeChapter({ volume_num = 1, title = '?' }),
-      makeChapter({ volume_num = 2, chapter_num = 1 }),
-      makeChapter({ volume_num = 2, chapter_num = 2 }),
+      makeChapter({ title = 'c3', id = 'c3' }),
+      makeChapter({ volume_num = 1, chapter_num = 4 }),
+      makeChapter({ title = 'Bonus', id = 'bonus' }),
     }
-    chapters[2].chapter_num = nil
+    chapters[3].chapter_num = 3
 
     assert.equal(chapters[3], findNextChapter(chapters, chapters[2]))
+    assert.equal(chapters[4], findNextChapter(chapters, chapters[3]))
+  end)
+
+  it('keeps date candidates separate from numbered candidates', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 2, last_updated = 100 }),
+      makeChapter({ volume_num = 2, last_updated = 200 }),
+      makeChapter({ volume_num = 2, chapter_num = 1, last_updated = 300 }),
+    }
+
+    assert.equal(chapters[2], findNextChapter(chapters, chapters[1]))
   end)
 
   it('should pick the closest chapter published after the current one when numbers are unknown', function()

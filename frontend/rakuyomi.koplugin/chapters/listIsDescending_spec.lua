@@ -32,12 +32,18 @@ describe('listIsDescending', function()
     }))
   end)
 
-  it('reads volume before chapter when a chapter is missing', function()
+  it('reads volume before chapter across a volume boundary', function()
+    assert.is_false(listIsDescending({ vol(1, 5), vol(2, 1) }))
+    assert.is_true(listIsDescending({ vol(2, 1), vol(1, 5) }))
+  end)
+
+  it('ignores volumes in a mixed list that keeps its source order', function()
     local chapters = {
+      vol(1, 1),
+      vol(nil, 1),
+      { volume_num = nil, chapter_num = nil, title = 'Bonus' },
       vol(1, 2),
-      { volume_num = 1, chapter_num = nil },
-      vol(2, 1),
-      vol(2, 2),
+      vol(nil, 2),
     }
     assert.is_false(listIsDescending(chapters))
   end)
