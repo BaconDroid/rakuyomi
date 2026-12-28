@@ -792,7 +792,7 @@ end
 --- @param remove fun(): table
 function LibraryView:_handleRemoveManga(manga, suffix, remove)
   UIManager:show(ConfirmBox:new {
-    text = _("Do you want to remove") .. "\" " .. manga.title .. "\" " .. suffix,
+    text = _("Do you want to remove") .. " \"" .. manga.title .. "\" " .. suffix,
     ok_text = _("Remove"),
     ok_callback = function()
       local response = remove()

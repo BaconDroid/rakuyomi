@@ -89,7 +89,7 @@ function InstalledSourcesListing:onContextMenuChoice(item)
 
   UIManager:show(ConfirmBox:new {
     text = _("Do you want to remove the") .. " \"" .. source_information.name .. "\" " .. _("source?"),
-    ok_text = "Remove",
+    ok_text = _("Remove"),
     ok_callback = function()
       local response = Backend.uninstallSource(source_information.id)
 
