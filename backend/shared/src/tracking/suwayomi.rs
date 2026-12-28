@@ -7,7 +7,7 @@ use crate::{
     settings::Settings,
 };
 
-use super::{build_client, Tracker};
+use super::{build_client, infer_status, require_setting, with_basic_auth, Tracker};
 
 pub struct SuwayomiTracker;
 
@@ -40,19 +40,15 @@ impl Tracker for SuwayomiTracker {
         }
 
         #[derive(Deserialize)]
-        #[allow(dead_code)]
-        #[allow(non_snake_case)]
         struct SeriesNode {
             id: i64,
             title: String,
-            #[serde(default)]
             chapters: Option<ChaptersConnection>,
         }
 
         #[derive(Deserialize)]
         #[allow(non_snake_case)]
         struct ChaptersConnection {
-            #[serde(default)]
             totalCount: Option<i64>,
         }
 
@@ -78,16 +74,12 @@ impl Tracker for SuwayomiTracker {
             }
         "#;
 
-        let mut request = client.post(format!("{base_url}/graphql"));
-        if let Some((user, pass)) = api_key.split_once(':') {
-            request = request.basic_auth(user, Some(pass));
-        } else {
-            request = request.basic_auth(api_key, None::<&str>);
-        }
-        let request = request.json(&GraphqlRequest {
-            query: graphql_query.to_string(),
-            variables: Some(serde_json::json!({ "query": query })),
-        });
+        let request = with_basic_auth(client.post(format!("{base_url}/graphql")), api_key).json(
+            &GraphqlRequest {
+                query: graphql_query.to_string(),
+                variables: Some(serde_json::json!({ "query": query })),
+            },
+        );
 
         let response: SearchResponse = request
             .send()
@@ -148,7 +140,6 @@ impl Tracker for SuwayomiTracker {
         #[allow(non_snake_case)]
         struct ChapterNode {
             id: i64,
-            chapterNumber: Option<f64>,
             isRead: bool,
         }
 
@@ -171,16 +162,12 @@ impl Tracker for SuwayomiTracker {
             }
         "#;
 
-        let mut request = client.post(format!("{base_url}/graphql"));
-        if let Some((user, pass)) = api_key.split_once(':') {
-            request = request.basic_auth(user, Some(pass));
-        } else {
-            request = request.basic_auth(api_key, None::<&str>);
-        }
-        let request = request.json(&GraphqlRequest {
-            query: graphql_query.to_string(),
-            variables: Some(serde_json::json!({ "id": media_id })),
-        });
+        let request = with_basic_auth(client.post(format!("{base_url}/graphql")), api_key).json(
+            &GraphqlRequest {
+                query: graphql_query.to_string(),
+                variables: Some(serde_json::json!({ "id": media_id })),
+            },
+        );
 
         let response: FetchResponse = request
             .send()
@@ -199,15 +186,7 @@ impl Tracker for SuwayomiTracker {
         let total = chapters.len() as i64;
         let read = total - series.unreadCount.unwrap_or(total);
 
-        let status = if total == 0 {
-            None
-        } else if read == total {
-            Some(TrackingStatus::Completed)
-        } else if read > 0 {
-            Some(TrackingStatus::Current)
-        } else {
-            Some(TrackingStatus::Planning)
-        };
+        let status = infer_status(read, total);
 
         Ok(TrackingProgressSnapshot {
             status,
@@ -244,16 +223,11 @@ impl Tracker for SuwayomiTracker {
                         }
                     }
                 "#;
-                let mut request = client.post(format!("{base_url}/graphql"));
-                if let Some((user, pass)) = api_key.split_once(':') {
-                    request = request.basic_auth(user, Some(pass));
-                } else {
-                    request = request.basic_auth(api_key, None::<&str>);
-                }
-                let request = request.json(&GraphqlRequest {
-                    query: graphql_mutation.to_string(),
-                    variables: Some(serde_json::json!({ "ids": chapters })),
-                });
+                let request = with_basic_auth(client.post(format!("{base_url}/graphql")), api_key)
+                    .json(&GraphqlRequest {
+                        query: graphql_mutation.to_string(),
+                        variables: Some(serde_json::json!({ "ids": chapters })),
+                    });
                 request.send().await?.error_for_status()?;
             }
         }
@@ -265,7 +239,6 @@ impl Tracker for SuwayomiTracker {
         #[derive(Deserialize)]
         struct ProbeResponse {
             data: Option<serde_json::Value>,
-            #[serde(default)]
             errors: Option<serde_json::Value>,
         }
 
@@ -273,16 +246,12 @@ impl Tracker for SuwayomiTracker {
         let api_key = require_api_key(settings)?;
         let client = build_client();
 
-        let mut request = client.post(format!("{base_url}/graphql"));
-        if let Some((user, pass)) = api_key.split_once(':') {
-            request = request.basic_auth(user, Some(pass));
-        } else {
-            request = request.basic_auth(api_key, None::<&str>);
-        }
-        let request = request.json(&GraphqlRequest {
-            query: "query Probe { mangas(first: 1) { totalCount } }".to_string(),
-            variables: None,
-        });
+        let request = with_basic_auth(client.post(format!("{base_url}/graphql")), api_key).json(
+            &GraphqlRequest {
+                query: "query Probe { mangas(first: 1) { totalCount } }".to_string(),
+                variables: None,
+            },
+        );
 
         let response: ProbeResponse = request
             .send()
@@ -336,8 +305,6 @@ impl SuwayomiTracker {
         }
 
         #[derive(Deserialize)]
-        #[allow(dead_code)]
-        #[allow(non_snake_case)]
         struct ChapterNode {
             id: i64,
         }
@@ -352,16 +319,12 @@ impl SuwayomiTracker {
             }
         "#;
 
-        let mut request = client.post(format!("{base_url}/graphql"));
-        if let Some((user, pass)) = api_key.split_once(':') {
-            request = request.basic_auth(user, Some(pass));
-        } else {
-            request = request.basic_auth(api_key, None::<&str>);
-        }
-        let request = request.json(&GraphqlRequest {
-            query: graphql_query.to_string(),
-            variables: Some(serde_json::json!({ "id": manga_id })),
-        });
+        let request = with_basic_auth(client.post(format!("{base_url}/graphql")), api_key).json(
+            &GraphqlRequest {
+                query: graphql_query.to_string(),
+                variables: Some(serde_json::json!({ "id": manga_id })),
+            },
+        );
 
         let response: Response = request
             .send()
@@ -381,21 +344,17 @@ impl SuwayomiTracker {
 }
 
 fn require_url(settings: &Settings) -> Result<&str> {
-    settings
-        .suwayomi
-        .url
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .context("Suwayomi URL is not configured")
+    require_setting(
+        settings.suwayomi.url.as_deref(),
+        "Suwayomi URL is not configured",
+    )
 }
 
 fn require_api_key(settings: &Settings) -> Result<&str> {
-    settings
-        .suwayomi
-        .api_key
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .context("Suwayomi API key is not configured")
+    require_setting(
+        settings.suwayomi.api_key.as_deref(),
+        "Suwayomi API key is not configured",
+    )
 }
 
 #[cfg(test)]
@@ -408,17 +367,5 @@ mod tests {
         assert_eq!(infer_status(5, 10), Some(TrackingStatus::Current));
         assert_eq!(infer_status(10, 10), Some(TrackingStatus::Completed));
         assert_eq!(infer_status(0, 0), None);
-    }
-
-    fn infer_status(read: i64, total: i64) -> Option<TrackingStatus> {
-        if total == 0 {
-            None
-        } else if read == total {
-            Some(TrackingStatus::Completed)
-        } else if read > 0 {
-            Some(TrackingStatus::Current)
-        } else {
-            Some(TrackingStatus::Planning)
-        }
     }
 }

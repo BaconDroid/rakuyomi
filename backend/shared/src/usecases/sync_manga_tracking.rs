@@ -4,8 +4,8 @@ use crate::{
     chapter_storage::ChapterStorage,
     database::Database,
     model::{
-        ChapterId, MangaId, TrackingProgressSnapshot, TrackingService, TrackingStatus,
-        TrackingSyncDirection, TrackingSyncResult,
+        Chapter, ChapterId, MangaId, TrackingBinding, TrackingProgressSnapshot, TrackingService,
+        TrackingStatus, TrackingSyncDirection, TrackingSyncResult,
     },
     settings::Settings,
     tracking,
@@ -26,28 +26,8 @@ pub async fn sync_manga_tracking(
         let local_snapshot = db.get_local_tracking_progress(manga_id).await?;
 
         for binding in bindings {
-            let result = (async {
-                let local_snapshot =
-                    derive_remote_snapshot(local_snapshot.clone(), binding.total_chapters)?;
-                // Carry dates from the binding so push doesn't overwrite them with null.
-                let local_snapshot = TrackingProgressSnapshot {
-                    started_at: binding.started_at.or(local_snapshot.started_at),
-                    completed_at: binding.completed_at.or(local_snapshot.completed_at),
-                    ..local_snapshot
-                };
-                let remote = tracking::push_progress(settings, &binding, &local_snapshot).await?;
-                db.set_tracking_sync_state(
-                    manga_id,
-                    binding.service,
-                    remote.chapter_progress,
-                    remote.updated_at,
-                    remote.started_at,
-                    remote.completed_at,
-                )
-                .await?;
-                Ok::<_, anyhow::Error>((local_snapshot, remote))
-            })
-            .await;
+            let result =
+                push_binding(db, settings, manga_id, &binding, local_snapshot.clone()).await;
 
             match result {
                 Ok((local_snapshot, remote)) => {
@@ -138,24 +118,8 @@ pub async fn sync_manga_tracking_push(
     let local_snapshot = db.get_local_tracking_progress(manga_id).await?;
     let mut results = Vec::with_capacity(bindings.len());
     for binding in bindings {
-        let local_snapshot =
-            derive_remote_snapshot(local_snapshot.clone(), binding.total_chapters)?;
-        // Carry dates from the binding so push doesn't overwrite them with null.
-        let local_snapshot = TrackingProgressSnapshot {
-            started_at: binding.started_at.or(local_snapshot.started_at),
-            completed_at: binding.completed_at.or(local_snapshot.completed_at),
-            ..local_snapshot
-        };
-        let remote = tracking::push_progress(settings, &binding, &local_snapshot).await?;
-        db.set_tracking_sync_state(
-            manga_id,
-            binding.service,
-            remote.chapter_progress,
-            remote.updated_at,
-            remote.started_at,
-            remote.completed_at,
-        )
-        .await?;
+        let (local_snapshot, remote) =
+            push_binding(db, settings, manga_id, &binding, local_snapshot.clone()).await?;
 
         results.push(TrackingSyncResult {
             service: binding.service,
@@ -167,6 +131,157 @@ pub async fn sync_manga_tracking_push(
     }
 
     Ok(results)
+}
+
+async fn push_binding(
+    db: &Database,
+    settings: &mut Settings,
+    manga_id: &MangaId,
+    binding: &TrackingBinding,
+    local_snapshot: TrackingProgressSnapshot,
+) -> Result<(TrackingProgressSnapshot, TrackingProgressSnapshot)> {
+    let local_snapshot = derive_remote_snapshot(local_snapshot, binding.total_chapters)?;
+    // Carry dates from the binding so push doesn't overwrite them with null.
+    let local_snapshot = TrackingProgressSnapshot {
+        started_at: binding.started_at.or(local_snapshot.started_at),
+        completed_at: binding.completed_at.or(local_snapshot.completed_at),
+        ..local_snapshot
+    };
+    let remote = tracking::push_progress(settings, binding, &local_snapshot).await?;
+    db.set_tracking_sync_state(
+        manga_id,
+        binding.service,
+        remote.chapter_progress,
+        remote.updated_at,
+        remote.started_at,
+        remote.completed_at,
+    )
+    .await?;
+    Ok((local_snapshot, remote))
+}
+
+/// Pulls the tracker's progress after a link, then pushes the local one when it
+/// is ahead, so chapters read before linking are not lost. Never lowers the
+/// tracker's count.
+pub async fn sync_manga_tracking_after_link(
+    db: &Database,
+    chapters: Vec<Chapter>,
+    settings: &mut Settings,
+    manga_id: &MangaId,
+    service: TrackingService,
+) -> Result<Vec<TrackingSyncResult>> {
+    let Some(binding) = filter_bindings(db.list_tracking_bindings(manga_id).await?, Some(service))
+        .into_iter()
+        .next()
+    else {
+        return Ok(Vec::new());
+    };
+
+    let remote = tracking::fetch_remote_progress(settings, &binding).await?;
+    // Read local progress before the pull rewrites it, or a history that is
+    // ahead can become invisible.
+    let local = db.get_local_tracking_progress(manga_id).await?;
+    apply_remote_progress(db, manga_id, &chapters, &remote).await?;
+
+    // Re-read before pushing: the pull may predate a tracker update and would
+    // overwrite it.
+    let remote = if local_is_ahead(local.chapter_progress, remote.chapter_progress) {
+        tracking::fetch_remote_progress(settings, &binding).await?
+    } else {
+        remote
+    };
+
+    db.set_tracking_sync_state(
+        manga_id,
+        service,
+        remote.chapter_progress,
+        remote.updated_at,
+        remote.started_at,
+        remote.completed_at,
+    )
+    .await?;
+
+    if local_is_ahead(local.chapter_progress, remote.chapter_progress) {
+        // Built by hand: the generic push path cannot see the remote's volume
+        // count or a non-Planning status.
+        let status = derive_link_push_status(
+            local.chapter_progress,
+            remote.status,
+            binding.total_chapters,
+        );
+        let mut push_snapshot = TrackingProgressSnapshot {
+            status,
+            chapter_progress: local.chapter_progress,
+            // Carry the remote volume count; local progress has no volume data.
+            volume_progress: remote.volume_progress,
+            updated_at: remote.updated_at,
+            started_at: binding.started_at.or(remote.started_at),
+            completed_at: binding.completed_at.or(remote.completed_at),
+        };
+        // Only date a completion this push causes; a remote one keeps its date.
+        if matches!(push_snapshot.status, Some(TrackingStatus::Completed))
+            && push_snapshot.completed_at.is_none()
+            && !matches!(remote.status, Some(TrackingStatus::Completed))
+        {
+            push_snapshot.completed_at = Some(chrono::Utc::now().timestamp());
+        }
+        let returned = tracking::push_progress(settings, &binding, &push_snapshot).await?;
+        db.set_tracking_sync_state(
+            manga_id,
+            service,
+            returned.chapter_progress,
+            returned.updated_at,
+            returned.started_at,
+            returned.completed_at,
+        )
+        .await?;
+        return Ok(vec![TrackingSyncResult {
+            service,
+            direction: TrackingSyncDirection::Push,
+            local_progress: push_snapshot.chapter_progress,
+            remote_progress: returned.chapter_progress,
+            message: format!("Pushed progress to {}", service.display_name()),
+        }]);
+    }
+
+    Ok(vec![TrackingSyncResult {
+        service,
+        direction: TrackingSyncDirection::Pull,
+        local_progress: remote.chapter_progress,
+        remote_progress: remote.chapter_progress,
+        message: format!("Pulled progress from {}", service.display_name()),
+    }])
+}
+
+/// Returns true when the local chapter progress is strictly ahead of the remote one.
+fn local_is_ahead(local: Option<i64>, remote: Option<i64>) -> bool {
+    local.unwrap_or(0) > remote.unwrap_or(0)
+}
+
+/// Derives the reading status to use when pushing local progress to a tracker
+/// after linking, preserving the remote status in most cases.
+///
+/// When `local_chapters` has reached `total_chapters` the status is promoted to
+/// `Completed`.  A remote status of `Planning` (or no status) becomes `Current`
+/// because reading has now started.  All other statuses — `Paused`, `Dropped`,
+/// `Repeating`, `Current`, `Completed` — are preserved as-is.
+fn derive_link_push_status(
+    local_chapters: Option<i64>,
+    remote_status: Option<TrackingStatus>,
+    total_chapters: Option<i64>,
+) -> Option<TrackingStatus> {
+    let local = local_chapters.unwrap_or(0);
+
+    if let Some(total) = total_chapters {
+        if total > 0 && local >= total {
+            return Some(TrackingStatus::Completed);
+        }
+    }
+
+    match remote_status {
+        Some(TrackingStatus::Planning) | None => Some(TrackingStatus::Current),
+        other => other,
+    }
 }
 
 fn filter_bindings(
@@ -266,6 +381,17 @@ fn chapter_ids_from_remote_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_is_ahead_only_when_strictly_greater() {
+        assert!(local_is_ahead(Some(41), Some(0)));
+        assert!(local_is_ahead(Some(41), None));
+        assert!(!local_is_ahead(Some(41), Some(41)));
+        assert!(!local_is_ahead(Some(10), Some(41)));
+        assert!(!local_is_ahead(None, None));
+        assert!(!local_is_ahead(None, Some(3)));
+    }
+
     use crate::model::{ChapterInformation, ChapterState, MangaId, SourceId};
 
     fn make_test_chapters(count: usize) -> Vec<crate::model::Chapter> {
@@ -415,5 +541,54 @@ mod tests {
         };
         let ids = chapter_ids_from_remote_progress(&chapters, &remote);
         assert!(ids.is_empty());
+    }
+
+    #[test]
+    fn derive_link_push_status_paused_preserved() {
+        assert_eq!(
+            derive_link_push_status(Some(5), Some(TrackingStatus::Paused), Some(10)),
+            Some(TrackingStatus::Paused),
+        );
+    }
+
+    #[test]
+    fn derive_link_push_status_dropped_preserved() {
+        assert_eq!(
+            derive_link_push_status(Some(5), Some(TrackingStatus::Dropped), Some(10)),
+            Some(TrackingStatus::Dropped),
+        );
+    }
+
+    #[test]
+    fn derive_link_push_status_planning_becomes_current() {
+        assert_eq!(
+            derive_link_push_status(Some(5), Some(TrackingStatus::Planning), Some(10)),
+            Some(TrackingStatus::Current),
+        );
+    }
+
+    #[test]
+    fn derive_link_push_status_none_becomes_current() {
+        assert_eq!(
+            derive_link_push_status(Some(5), None, None),
+            Some(TrackingStatus::Current),
+        );
+    }
+
+    #[test]
+    fn derive_link_push_status_completed_when_reaching_total() {
+        assert_eq!(
+            derive_link_push_status(Some(10), Some(TrackingStatus::Current), Some(10)),
+            Some(TrackingStatus::Completed),
+        );
+    }
+
+    #[test]
+    fn derive_link_push_status_completed_remote_preserved_without_total() {
+        // Already Completed remotely, and we have no known total: keep Completed.
+        assert_eq!(
+            derive_link_push_status(Some(10), Some(TrackingStatus::Completed), None),
+            Some(TrackingStatus::Completed),
+        );
     }
 }

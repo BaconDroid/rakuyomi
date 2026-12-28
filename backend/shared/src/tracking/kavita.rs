@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
 use url::Url;
 
@@ -7,7 +7,7 @@ use crate::{
     settings::Settings,
 };
 
-use super::{build_client, get_json, Tracker};
+use super::{build_client, get_json, require_setting, Tracker};
 
 pub struct KavitaTracker;
 
@@ -123,21 +123,17 @@ impl Tracker for KavitaTracker {
 }
 
 fn require_url(settings: &Settings) -> Result<&str> {
-    settings
-        .kavita
-        .url
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .context("Kavita URL is not configured")
+    require_setting(
+        settings.kavita.url.as_deref(),
+        "Kavita URL is not configured",
+    )
 }
 
 fn require_api_key(settings: &Settings) -> Result<&str> {
-    settings
-        .kavita
-        .api_key
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .context("Kavita API key is not configured")
+    require_setting(
+        settings.kavita.api_key.as_deref(),
+        "Kavita API key is not configured",
+    )
 }
 
 fn parse_status(status: i64) -> Option<TrackingStatus> {

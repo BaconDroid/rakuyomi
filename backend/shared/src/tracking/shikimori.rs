@@ -8,7 +8,7 @@ use crate::{
     settings::Settings,
 };
 
-use super::{build_client, get_json, Tracker};
+use super::{build_client, get_json, parse_iso8601_timestamp, require_setting, Tracker};
 
 const SHIKIMORI_API_URL: &str = "https://shikimori.one/api";
 
@@ -87,7 +87,7 @@ impl Tracker for ShikimoriTracker {
                 status: e.status.as_deref().and_then(parse_status),
                 chapter_progress: e.chapters,
                 volume_progress: e.volumes,
-                updated_at: e.updated_at.as_deref().and_then(parse_timestamp),
+                updated_at: e.updated_at.as_deref().and_then(parse_iso8601_timestamp),
                 started_at: None,
                 completed_at: None,
             })
@@ -223,24 +223,15 @@ impl ShikimoriTracker {
             .await?
             .error_for_status()?;
 
-        #[derive(Deserialize)]
-        struct TokenResponse {
-            access_token: String,
-            refresh_token: Option<String>,
-        }
-
-        let tokens: TokenResponse = response.json().await?;
-        Ok((tokens.access_token, tokens.refresh_token))
+        super::parse_token_response(response).await
     }
 }
 
 fn require_access_token(settings: &Settings) -> Result<&str> {
-    settings
-        .shikimori
-        .access_token
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .context("Shikimori access token is not configured")
+    require_setting(
+        settings.shikimori.access_token.as_deref(),
+        "Shikimori access token is not configured",
+    )
 }
 
 fn parse_status(status: &str) -> Option<TrackingStatus> {
@@ -283,15 +274,7 @@ mod tests {
 
     #[test]
     fn format_status_roundtrip() {
-        let statuses = [
-            TrackingStatus::Current,
-            TrackingStatus::Completed,
-            TrackingStatus::Paused,
-            TrackingStatus::Dropped,
-            TrackingStatus::Planning,
-            TrackingStatus::Repeating,
-        ];
-        for status in statuses {
+        for status in super::super::TRACKING_STATUSES {
             let formatted = format_status(status);
             assert!(
                 parse_status(formatted).is_some(),
@@ -301,10 +284,4 @@ mod tests {
             );
         }
     }
-}
-
-fn parse_timestamp(value: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|date| date.timestamp())
 }
