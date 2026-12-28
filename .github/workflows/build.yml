@@ -47,15 +47,6 @@ jobs:
         sudo apt update && sudo apt install -y pkg-config libfontconfig1-dev libfreetype6-dev podman gettext
         echo "CROSS_CONTAINER_ENGINE=podman" >> $GITHUB_ENV
 
-    - name: Cache Cargo
-      uses: actions/cache@v5
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          backend/target
-        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
- 
     - name: Cache Podman images
       uses: actions/cache@v5
       with:
@@ -153,7 +144,7 @@ jobs:
         persist-credentials: false
     
     - name: Install system deps
-      run: sudo apt update && sudo apt install -y pkg-config libfontconfig1-dev libfreetype6-dev podman gettext && echo "CROSS_CONTAINER_ENGINE=podman" >> $GITHUB_ENV
+      run: sudo apt update && sudo apt install -y pkg-config libfontconfig1-dev libfreetype6-dev
 
     - name: Cache Cargo
       uses: actions/cache@v5
@@ -162,11 +153,11 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           backend/target
-        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
- 
+        key: ${{ runner.os }}-cargo-schema-${{ hashFiles('**/Cargo.lock') }}
+
     - name: Install Rust stable
       run: |
-        rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        rustup toolchain install stable --profile minimal
         rustup default stable
 
     - name: Setup bun

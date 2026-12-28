@@ -28,14 +28,14 @@ Every one of them needs an attacker-controlled archive on a vulnerable code
 path. Neither crate reaches one:
 
 - `dexvm` passes the Keiyoushi APK bytes to `contents_from_apk`
-  (`context.rs:134`), which uses `ZipArchive` to read `classes*.dex` and the
+  (`dexvm` `src/context.rs:133-135`), which uses `ZipArchive` to read `classes*.dex` and the
   other non-directory entries. It never calls `extract`, so the symlink and
   path-traversal advisories do not apply, and it never uses `ZipStreamReader`,
   the reader at the centre of the parser-differential advisory; it reads the
   central directory, which is the authoritative side of that differential.
   `legacy-zip` is not enabled, so the Shrink/Reduce/Implode decoder is not
   compiled, and the reader supplies no password for an AES entry.
-- `epub-builder` is used by `chapter_downloader.rs` through its `ZipLibrary`
+- `epub-builder` is used by `backend/shared/src/chapter_downloader.rs` through its `ZipLibrary`
   backend to *write* the EPUB it generates from downloaded pages. It only uses
   the zip writer; no archive is read through it.
 
@@ -47,7 +47,7 @@ files and update packages already uses the patched parser. The lockfile resolves
 
 If either crate gains a reader path this repository does not control, starts
 using `extract`/`ZipStreamReader`, or enables `legacy-zip`, revisit. Replacing
-`epub-builder` with `zip` directly (about 205 lines in `chapter_downloader.rs`)
+`epub-builder` with `zip` directly (about 205 lines in `backend/shared/src/chapter_downloader.rs`)
 removes one affected tree; it does not cover `dexvm`, which still needs an
 upgrade or patch if its APK reader reaches an affected path. The alternative is
 to vendor both crates with `zip` bumped (7.3 MB, plus the patch to replay on each

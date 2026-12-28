@@ -57,5 +57,5 @@ See [Android Devices](./installing-to-your-device.md#android-devices).
 
 ## Desktop macOS
 
-Not supported: macOS builds are disabled because GitHub's macOS runners crash/fail frequently; CI does not build the target.
+See [macOS Devices](./installing-to-your-device.md#macos-devices).
 

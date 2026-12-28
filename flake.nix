@@ -102,7 +102,7 @@
           };
 
           pluginFolderWithoutServer = with pkgs; stdenv.mkDerivation {
-            name = "rakuyomi-plugin-without-server";
+            name = "rakuyomi";
             # Filter out unittests (*_spec.lua) and their shared helper.
             src = lib.fileset.toSource {
               root = ./frontend;
@@ -110,10 +110,13 @@
                 !(lib.strings.hasSuffix "_spec.lua" file.name) && file.name != "spec_helper.lua"
               ) ./frontend);
             };
+            nativeBuildInputs = [ gettext ];
             phases = [ "unpackPhase" "installPhase" ];
             installPhase = ''
               mkdir $out
               cp -r $src/rakuyomi.koplugin/* $out/
+              chmod -R u+w $out
+              ( cd $out/l10n; make mo; rm -rf templates ./*/*.po .gitignore ./*.sh Makefile ./*.md ./*.po )
             '';
           };
 
