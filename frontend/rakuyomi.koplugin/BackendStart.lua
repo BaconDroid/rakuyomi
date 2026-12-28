@@ -28,22 +28,23 @@ local function startBackend()
   return ok, error_message
 end
 
-function BackendStart.showStartErrorDialog()
+function BackendStart.showStartErrorDialog(on_ready)
   ErrorDialog:show(
     _("Oops!") .. _("Rakuyomi encountered an issue while starting up!") .. "\n" ..
     _("Here are some messages that might help identify the problem:") .. "\n\n" ..
     Backend.getLogs(),
     function()
       Backend.cleanup()
-      Backend.getBackend()
+      BackendStart.whenReady(on_ready)
     end
   )
 end
 
 --- @param on_ready fun()
+--- @return boolean
 function BackendStart.whenReady(on_ready)
   if start_dialog ~= nil then
-    return
+    return false
   end
 
   local wait_started_at = os.time()
@@ -51,7 +52,7 @@ function BackendStart.whenReady(on_ready)
 
   local function check()
     if cancelled then
-      return
+      return false
     end
 
     local ok, error_message = startBackend()
@@ -59,7 +60,7 @@ function BackendStart.whenReady(on_ready)
       closeStartDialog()
       ErrorDialog:show(_("Rakuyomi could not start.") .. "\n\n" .. error_message)
 
-      return
+      return false
     end
 
     if Backend.getInitialized() then
@@ -69,7 +70,7 @@ function BackendStart.whenReady(on_ready)
       closeStartDialog()
       on_ready()
 
-      return
+      return true
     end
 
     local problem = Backend.getStartProblem()
@@ -91,7 +92,7 @@ function BackendStart.whenReady(on_ready)
       end
       UIManager:scheduleIn(START_CHECK_INTERVAL_SECONDS, check)
 
-      return
+      return true
     end
 
     closeStartDialog()
@@ -99,11 +100,13 @@ function BackendStart.whenReady(on_ready)
       ErrorDialog:show(_("Rakuyomi Bridge does not answer. Please open the Rakuyomi Bridge app."))
     else
       logger.err("Rakuyomi could not start:", Backend.getLogs())
-      BackendStart.showStartErrorDialog()
+      BackendStart.showStartErrorDialog(on_ready)
     end
+
+    return false
   end
 
-  check()
+  return check()
 end
 
 return BackendStart

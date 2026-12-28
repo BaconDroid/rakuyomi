@@ -32,7 +32,8 @@ describe('BackendStart', function()
       getBackend = function() end,
       getInitialized = function() return true end,
     }, {})
-    BackendStart.whenReady(function() ready = true end)
+    local result = BackendStart.whenReady(function() ready = true end)
+    assert.is_true(result)
     assert.is_true(ready)
   end)
 
@@ -46,7 +47,8 @@ describe('BackendStart', function()
       cleanup = function() end,
     }, shown)
     local ready = false
-    BackendStart.whenReady(function() ready = true end)
+    local result = BackendStart.whenReady(function() ready = true end)
+    assert.is_false(result)
     assert.is_false(ready)
     assert.truthy(shown.text:find('logs', 1, true))
   end)
@@ -58,7 +60,8 @@ describe('BackendStart', function()
       getInitialized = function() return false end,
       getStartProblem = function() return 'starting' end,
     }, shown)
-    BackendStart.whenReady(function() end)
+    local result = BackendStart.whenReady(function() end)
+    assert.is_true(result)
     assert.is_truthy(shown.widget)
     assert.is_truthy(shown.scheduled)
   end)

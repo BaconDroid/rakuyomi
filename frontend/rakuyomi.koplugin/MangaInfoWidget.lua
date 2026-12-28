@@ -321,10 +321,20 @@ function MangaInfoWidget:genBookInfoGroup(manga, max_height)
   end
 
   if book_meta_info_group:getSize().h > height then
-    table.insert(book_info_group, ScrollableContainer:new {
+    local scrollable = ScrollableContainer:new {
       dimen = Geom:new { w = column_width, h = height },
       book_meta_info_group,
-    })
+    }
+    local scroll_swipe = scrollable.onScrollableSwipe
+    scrollable.onScrollableSwipe = function(container, arg, ges)
+      local direction = ges.direction
+      if direction == "northeast" or direction == "northwest"
+          or direction == "southeast" or direction == "southwest" then
+        return false
+      end
+      return scroll_swipe(container, arg, ges)
+    end
+    table.insert(book_info_group, scrollable)
   else
     table.insert(book_info_group, CenterContainer:new {
       dimen = Geom:new { w = column_width, h = height },

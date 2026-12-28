@@ -82,8 +82,9 @@ Rakuyomi comes **without any source lists**: after installing, it has no sources
 
 1. In the Rakuyomi library, open the menu and choose **Source lists**.
 2. Add the URL of a source list and pick its kind (Aidoku, LNReader, MangaYomi or Keiyoushi for Tachiyomi/Mihon).
-3. Tap a list to move it: when the same source is in several lists, the higher list wins.
-4. Under **Manage sources**, tap **+** and install the sources you want.
+3. Under **Manage sources**, tap **+** and install the sources you want.
+
+When several lists publish the same source, pick the available-source entry from the repository you want to use.
 
 Supported kinds of source lists:
 
