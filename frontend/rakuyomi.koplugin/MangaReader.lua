@@ -10,6 +10,7 @@ local logger = require("logger")
 local _ = require("gettext+")
 local Backend = require("Backend")
 local shallow_clone = require("utils/shallowClone")
+local PageOverlap = require("utils/pageOverlap")
 local CbzDocument = require("extensions/CbzDocument")
 local realpath = require("ffi/util").realpath
 local lfs = require("libs/libkoreader-lfs")
@@ -63,6 +64,7 @@ function MangaReader:show(options)
   self.chapter = options.chapter
   self.chapters = options.chapters
   self.path = options.path
+  self._end_of_book_handled = false
   CbzDocument:registerChapterFile(options.path, options.chapter)
   -- Global viewer override takes priority over per-manga/source viewer.
   local global_viewer = G_reader_settings:readSetting('rakuyomi_global_viewer')
@@ -174,8 +176,6 @@ function MangaReader:hookWithPriorityOntoReaderUiEvents(ui)
 
   local eventListener = WidgetContainer:new({})
   eventListener.onEndOfBook = function()
-    -- FIXME this makes `self:onEndOfBook()` get called twice if it does not
-    -- return true in the first invocation...
     return self:onEndOfBook()
   end
   eventListener.onCloseWidget = function()
@@ -201,6 +201,15 @@ function MangaReader:hookWithPriorityOntoReaderUiEvents(ui)
   if ui.paging and not ui.paging._rakuyomi_patched then
     local orig_onGotoViewRel = ui.paging.onGotoViewRel
     ui.paging.onGotoViewRel = function(paging_self, diff, ...)
+      if paging_self.view and paging_self.view.page_scroll then
+        -- Continuous modes: keep the configured percentage of the visible
+        -- content on screen after a page turn instead of jumping a full page.
+        local view_height = paging_self.view.visible_area and paging_self.view.visible_area.h
+        paging_self.overlap = PageOverlap.computePixels(
+          view_height,
+          G_reader_settings:readSetting('rakuyomi_page_overlap')
+        )
+      end
       if diff < 0 then
         local at_beginning = false
         if paging_self.view and paging_self.view.page_scroll then
@@ -290,6 +299,7 @@ function MangaReader:clean()
   self.on_end_of_book_callback = nil
   self.on_beginning_of_book_callback = nil
   self.on_close_book_callback = nil
+  self._end_of_book_handled = false
 end
 
 --- Keeps the chapters opened by Rakuyomi out of KOReader's reading history when the
@@ -310,11 +320,9 @@ function MangaReader:hookReadHistory()
   ReadHistory.addItem = function(history, file, ts, ...)
     -- `ReaderUI` adds the document it opens without `ts`; items imported from the
     -- legacy history folder come with one and are left alone.
-    -- Compare resolved paths so a symlink or a differently normalized path still
-    -- matches the way `updateLastBookTime` below resolves, and
-    -- `rakuyomi_disable_read_history` does not silently fail to apply. The raw
-    -- equality short-circuit skips the filesystem work for the common case;
-    -- when resolution fails, fall back to the original strings.
+    -- Compare resolved paths, the way `updateLastBookTime` below does. A raw string
+    -- comparison misses whenever the document reaches us through a symlink or with a
+    -- trailing-slash difference, and the setting would then silently not apply.
     if ts == nil and self.path ~= nil and file ~= nil and is_enabled()
         and (file == self.path
             or (realpath(file) or file) == (realpath(self.path) or self.path)) then
@@ -343,12 +351,20 @@ end
 
 --- To be called when the last page of the manga is read.
 function MangaReader:onEndOfBook()
-  if self.is_showing then
-    logger.info("Got end of book")
+  if not self.is_showing then
+    return
+  end
 
-    self.on_end_of_book_callback(false)
+  if self._end_of_book_handled then
     return true
   end
+
+  logger.info("Got end of book")
+
+  self._end_of_book_handled = true
+  self.on_end_of_book_callback(false)
+
+  return true
 end
 
 --- To be called when the user navigates before the first page of the manga.
@@ -389,15 +405,10 @@ function MangaReader:overrideBtnFileManager(menu)
           cancel_text = _("No"),
           ok_callback = function()
             UIManager:close(confirm_dialog)
-
             G_reader_settings:saveSetting(key, true)
             self:onReturn()
           end,
-          cancel_callback = function()
-            UIManager:close(confirm_dialog)
-
-            old_callback()
-          end
+          cancel_callback = function() UIManager:close(confirm_dialog) old_callback() end
         }
 
         UIManager:show(confirm_dialog)
@@ -584,20 +595,24 @@ function MangaReader:applyViewMode(ui)
   end
 
   if self.viewer ~= MangaViewer.DefaultViewer then
-    if G_reader_settings:nilOrFalse('rakuyomi_page_margin') and doc.configurable.page_margin ~= nil and doc.configurable.page_margin > 0 then
+    -- The recommended reader settings are opt-in: each one is only enforced
+    -- when its checkbox is enabled. Otherwise the reader settings configured by
+    -- the user (including the defaults set from KOReader's own menus) are left
+    -- untouched, so choices like "page crop: none" survive a chapter change.
+    if G_reader_settings:isTrue('rakuyomi_page_margin') and doc.configurable.page_margin ~= nil and doc.configurable.page_margin > 0 then
       -- -- recommend option
       ui:handleEvent(Event:new("ConfigChange", "page_margin", 0))
       ui:handleEvent(Event:new("MarginUpdate", 0))
     end
-    if G_reader_settings:nilOrFalse('rakuyomi_trim_page') and doc.configurable.trim_page ~= 1 then
+    if G_reader_settings:isTrue('rakuyomi_trim_page') and doc.configurable.trim_page ~= 1 then
       ui:handleEvent(Event:new("ConfigChange", "trim_page", 1))
       ui:handleEvent(Event:new("PageCrop", "auto"))
     end
-    if G_reader_settings:nilOrFalse('rakuyomi_zoom_mode_type') and doc.configurable.zoom_mode_type ~= 2 then
+    if G_reader_settings:isTrue('rakuyomi_zoom_mode_type') and doc.configurable.zoom_mode_type ~= 2 then
       ui:handleEvent(Event:new("ConfigChange", "zoom_mode_type", 2))
       ui:handleEvent(Event:new("DefineZoom", "full"))
     end
-    if G_reader_settings:nilOrFalse('rakuyomi_zoom_mode_genus') and doc.configurable.zoom_mode_genus ~= 3 then
+    if G_reader_settings:isTrue('rakuyomi_zoom_mode_genus') and doc.configurable.zoom_mode_genus ~= 3 then
       ui:handleEvent(Event:new("ConfigChange", "zoom_mode_genus", 3))
       ui:handleEvent(Event:new("DefineZoom", "content"))
     end

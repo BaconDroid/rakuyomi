@@ -15,10 +15,9 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local Button = require("ui/widget/button")
 local Font = require("ui/font")
-local VerticalGroup = require("ui/widget/verticalgroup")
-local VerticalSpan = require("ui/widget/verticalspan")
 local InfoMessage = require("ui/widget/infomessage")
 local addToPlaylist = require("handlers/addToPlaylist")
+local setReadingStatus = require("handlers/setReadingStatus")
 local NetworkMgr = require("ui/network/manager")
 local logger = require("logger")
 
@@ -44,13 +43,15 @@ local LuaSettings = require("luasettings")
 local NotificationView = require("NotificationView")
 local CookieSyncView = require("CookieSyncView")
 local RadioButtonWidget = require("ui/widget/radiobuttonwidget")
+local util = require("util")
 
 local LoadingDialog = require("LoadingDialog")
+local Listing = require("widgets/Listing")
 local MangaInfoWidget = require("MangaInfoWidget")
 local CheckboxDialog = require("CheckboxDialog")
+local titleBarTextButtonHeight = require("widgets/TitleBarButtonHeight")
 
-local RefreshLibraryChapters = require("jobs/RefreshLibraryChapters")
-local RefreshLibraryDetails = require("jobs/RefreshLibraryDetails")
+local RefreshLibrary = require("jobs/RefreshLibrary")
 local BasicJobDialog = require("BasicJobDialog")
 
 local MenuItemCover = require("patch/MenuItemCover")
@@ -58,6 +59,7 @@ local MenuItemGrid = require("patch/MenuItemGrid")
 local MenuCustom = require("patch/MenuCustom")
 local PlaylistDialog = require("PlaylistDialog")
 local formatBytes = require("utils/formatBytes")
+local closeThen = require("utils/closeThen")
 
 local DGENERIC_ICON_SIZE = G_defaults:readSetting("DGENERIC_ICON_SIZE")
 local SMALL_FONT_FACE = Font:getFace("smallffont")
@@ -91,7 +93,8 @@ function LibraryView:init()
 
   self.mangas_raw = self.mangas
   self.favorite_search_keyword = nil
-  -- self.current_playlist = nil
+  self.active_status_filter = G_reader_settings:readSetting("rakuyomi_status_filter", {})
+  self.count_notify = 0
 
   self:patchTitleBar(0)
   self:fetchCountNotification()
@@ -130,6 +133,13 @@ function LibraryView:onReturn()
   self:onClose(false)
 end
 
+function LibraryView:returnCallback()
+  local self_ref = self
+  return function()
+    self_ref:fetchAndShow(self_ref.current_playlist, nil, { hideTopClose = self_ref.hide_top_close })
+  end
+end
+
 --- Schedule server kill after delay (cancelled if library view reopens)
 function LibraryView:scheduleServerKill(seconds)
   -- Cancel any existing timer
@@ -138,11 +148,13 @@ function LibraryView:scheduleServerKill(seconds)
     LibraryView._kill_server_timer = nil
   end
   logger.info("Server will be killed in " .. seconds .. " seconds")
-  LibraryView._kill_server_timer = UIManager:scheduleIn(seconds, function()
+  local function kill_server()
+    LibraryView._kill_server_timer = nil
     logger.info("Killing server...")
     Backend.cleanup()
-    LibraryView._kill_server_timer = nil
-  end)
+  end
+  LibraryView._kill_server_timer = kill_server
+  UIManager:scheduleIn(seconds, kill_server)
 end
 
 --- Cancel scheduled server kill (called when library view reopens)
@@ -160,7 +172,13 @@ function LibraryView:fetchMangas(cleanup)
   if self.current_playlist then
     response = Backend.getMangasInPlaylist(self.current_playlist.id)
   else
-    response = Backend.getMangasInLibrary()
+    local status_filter = self.active_status_filter
+      or G_reader_settings:readSetting("rakuyomi_status_filter", {})
+    if #status_filter > 0 then
+      response = Backend.getMangasByStatus(status_filter)
+    else
+      response = Backend.getMangasInLibrary()
+    end
   end
 
   if response.type == 'ERROR' then
@@ -183,13 +201,10 @@ end
 --- @private
 function LibraryView:fetchCountNotification()
   local response = Backend.getCountNotification()
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   local count_notify = response.body
+  self.count_notify = count_notify
   self:patchTitleBar(count_notify)
 
   UIManager:setDirty(self.show_parent, "ui", self.dimen)
@@ -207,45 +222,87 @@ function LibraryView:patchTitleBar(count_notify)
   local right_icon_size = Screen:scaleBySize(DGENERIC_ICON_SIZE * right_icon_size_ratio)
   local button_padding = Screen:scaleBySize(11)
 
+  local status_filter_count = (self.active_status_filter and #self.active_status_filter) or 0
+
+  -- HorizontalGroup defaults to align="center", which would push a shorter child down by
+  -- (tallest_child - own_height) / 2 and eat back into the margin we just carved out above.
+  -- "top" pins every child to y = 0; the IconButtons are the tallest members, so they were
+  -- already at y = 0 and do not move.
   self.title_bar.left_button = HorizontalGroup:new {
+    align = "top",
     IconButton:new {
       icon = "appbar.settings",
       icon_rotation_angle = self.left_icon_rotation_angle,
       width = left_icon_size,
       height = left_icon_size,
       padding = button_padding,
-      padding_bottom = left_icon_size,
+      padding_bottom = button_padding,
       callback = self.title_bar.left_icon_tap_callback,
       hold_callback = self.title_bar.left_icon_hold_callback,
       allow_flash = self.title_bar.left_icon_allow_flash,
       show_parent = self.title_bar.show_parent,
     },
     IconButton:new {
-      icon = "column.two",
+      icon = "appbar.search",
       width = left_icon_size,
       height = left_icon_size,
       padding = button_padding,
-      padding_bottom = right_icon_size,
+      padding_bottom = button_padding,
       callback = function()
-        self:openPlaylistDialog()
+        self:openSearchMangasDialog()
       end,
       allow_flash = self.title_bar.left_icon_allow_flash,
       show_parent = self.title_bar.show_parent,
     },
+    -- NOTE: `face` is not a Button field (Button builds its label from text_font_face /
+    -- text_font_size), and `padding_bottom` is ignored by Button. The explicit
+    -- `height` (via titleBarTextButtonHeight) is what pins the frame above the
+    -- bottom line; the label box is then vertically centered inside the same
+    -- band the icons occupy, so the glyphs stay aligned with them.
+    Button:new {
+      text = status_filter_count > 0 and (Icons.FA_FILTER .. status_filter_count) or Icons.FA_FILTER,
+      face = SMALL_FONT_FACE,
+      bordersize = 0,
+      -- A playlist view always lists the playlist, whatever the saved filter
+      -- says, so offering the filter there would only change the library.
+      enabled = self.current_playlist == nil,
+      height = titleBarTextButtonHeight(self.title_bar, left_icon_size, button_padding),
+      padding = button_padding,
+      text_font_bold = false,
+      callback = function()
+        self:openStatusFilterDialog()
+      end
+    },
+    Button:new {
+      text = Icons.FA_BELL .. count_notify,
+      face = SMALL_FONT_FACE,
+      bordersize = 0,
+      enabled = true,
+      height = titleBarTextButtonHeight(self.title_bar, left_icon_size, button_padding),
+      padding = button_padding,
+      text_font_bold = false,
+      callback = function()
+        self:_openTrappedView(NotificationView)
+      end
+    },
+  }
+
+  ---@type boolean
+  local hide_top_close = self.hide_top_close or false
+  local right_widgets = {
+    HorizontalSpan:new {
+      width = Screen:getWidth() - button_padding - right_icon_size - button_padding * 2 - right_icon_size - button_padding * 2 - (not hide_top_close and (right_icon_size + button_padding) or 0),
+    },
     IconButton:new {
       icon = "align.center",
-      width = left_icon_size,
-      height = left_icon_size,
+      width = right_icon_size,
+      height = right_icon_size,
       padding = button_padding,
-      padding_bottom = right_icon_size,
-      padding_right = 2 * left_icon_size,
+      padding_bottom = button_padding,
       callback = function()
         Trapper:wrap(function()
           local response = Backend.getSettings()
-          if response.type == 'ERROR' then
-            ErrorDialog:show(response.message)
-            return
-          end
+          if ErrorDialog:showIfError(response) then return end
 
           local settings = response.body
 
@@ -273,10 +330,7 @@ function LibraryView:patchTitleBar(count_notify)
               settings[key] = radio.provider
 
               local response_s = Backend.setSettings(settings)
-              if response_s.type == 'ERROR' then
-                ErrorDialog:show(response_s.message)
-                return
-              end
+              if ErrorDialog:showIfError(response_s) then return end
 
               local mangas = self:fetchMangas()
               if not mangas then
@@ -297,48 +351,14 @@ function LibraryView:patchTitleBar(count_notify)
         end)
       end
     },
-  }
-
-  ---@type boolean
-  local hide_top_close = self.hide_top_close or false
-  local right_widgets = {
-    HorizontalSpan:new {
-      width = Screen:getWidth() - button_padding - right_icon_size - button_padding * 2 - right_icon_size - button_padding * 2 - (not hide_top_close and (right_icon_size + button_padding) or 0),
-    },
-    VerticalGroup:new {
-      Button:new {
-        text = Icons.FA_BELL .. count_notify,
-        face = SMALL_FONT_FACE,
-        bordersize = 0,
-        enabled = true,
-        width = right_icon_size,
-        height = right_icon_size,
-        text_font_size = 16,
-        text_font_bold = false,
-        callback = function()
-          Trapper:wrap(function()
-            local onReturnCallback = function()
-              self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-            end
-
-            NotificationView:fetchAndShow(onReturnCallback)
-
-            self:onClose(true)
-          end)
-        end
-      },
-      VerticalSpan:new {
-        width = right_icon_size / 2
-      }
-    },
     IconButton:new {
-      icon = "appbar.search",
+      icon = "column.two",
       width = right_icon_size,
       height = right_icon_size,
       padding = button_padding,
-      padding_bottom = right_icon_size,
+      padding_bottom = button_padding,
       callback = function()
-        self:openSearchMangasDialog()
+        self:openPlaylistDialog()
       end,
     },
   }
@@ -349,7 +369,7 @@ function LibraryView:patchTitleBar(count_notify)
       width = right_icon_size,
       height = right_icon_size,
       padding = button_padding,
-      padding_bottom = right_icon_size,
+      padding_bottom = button_padding,
       callback = self.title_bar.right_icon_tap_callback,
       hold_callback = self.title_bar.right_icon_hold_callback,
     })
@@ -358,13 +378,14 @@ function LibraryView:patchTitleBar(count_notify)
   self.title_bar.right_button = HorizontalGroup:new(right_widgets)
 
   --- [1] title
-  --- [2] left button
-  --- [3] right button
-  if self.title_bar[2] ~= nil then
-    self.title_bar[2] = self.title_bar.left_button
-  end
+  --- [2] bottom line
+  --- [3] left button
+  --- [4] right button
   if self.title_bar[3] ~= nil then
-    self.title_bar[3] = self.title_bar.right_button
+    self.title_bar[3] = self.title_bar.left_button
+  end
+  if self.title_bar[4] ~= nil then
+    self.title_bar[4] = self.title_bar.right_button
   end
 end
 
@@ -375,13 +396,13 @@ function LibraryView:updateItems()
     self.multilines_show_more_text = false
     self.single_line = true
     self.items_per_page = nil
-    self.single_line = true
   else
-    self.item_table = self:generateEmptyViewItemTable()
+    self.item_table = Listing.emptyItemTable(
+      _("No mangas found in library") .. ". " .. _("Try adding some by holding their name on the search results!")
+    )
     self.multilines_show_more_text = true
     self.single_line = false
     self.items_per_page = 1
-    self.single_line = false
   end
 
   local mode = self:getLibraryViewMode()
@@ -453,17 +474,6 @@ function LibraryView:generateItemTableFromMangas(mangas)
   return item_table
 end
 
---- @private
-function LibraryView:generateEmptyViewItemTable()
-  return {
-    {
-      text = _("No mangas found in library") .. ". " .. _("Try adding some by holding their name on the search results!"),
-      dim = true,
-      select_enabled = false,
-    }
-  }
-end
-
 ---@class FetchAndShowOptions
 ---@field playlist any? - Playlist to fetch mangas from
 ---@field on_after_open function? - Callback to execute after opening the library view
@@ -531,9 +541,7 @@ function LibraryView:onPrimaryMenuChoice(item)
     if tap_action == "continue_reading" then
       self:_handleContinueReading(manga)
     else
-      local onReturnCallback = function()
-        self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-      end
+      local onReturnCallback = self:returnCallback()
 
       if ChapterListing:fetchAndShow(manga, onReturnCallback, true) then
         self:onClose(true)
@@ -555,10 +563,7 @@ function LibraryView:onContextMenuChoice(item)
   local first_row = {
     {
       text = Icons.FA_BOOK .. " " .. _("Continue Reading"),
-      callback = function()
-        UIManager:close(dialog_context_menu)
-        self:_handleContinueReading(manga)
-      end,
+      callback = function() return closeThen(dialog_context_menu, function() self:_handleContinueReading(manga) end) end,
     },
   }
   local tap_action = G_reader_settings:readSetting("rakuyomi_tap_manga_action", "chapter_list")
@@ -567,9 +572,7 @@ function LibraryView:onContextMenuChoice(item)
     table.insert(first_row, {
       text = Icons.FA_LIST .. " " .. _("List chapters"),
       callback = function()
-        local onReturnCallback = function()
-          self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-        end
+        local onReturnCallback = self:returnCallback()
 
         Trapper:wrap(function()
           if ChapterListing:fetchAndShow(manga, onReturnCallback, true) then
@@ -585,22 +588,18 @@ function LibraryView:onContextMenuChoice(item)
     {
       {
         text = Icons.INFO .. " " .. _("Details"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-
+        callback = function() return closeThen(dialog_context_menu, function()
           Trapper:wrap(function()
-            local onReturnCallback = function()
-              self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
+            local onReturnCallback = self:returnCallback()
+            if MangaInfoWidget:fetchAndShow(manga, onReturnCallback) then
+              UIManager:close(self)
             end
-            MangaInfoWidget:fetchAndShow(manga, onReturnCallback)
-            UIManager:close(self)
           end)
-        end
+        end) end
       },
       {
         text = Icons.REFRESHING .. " " .. _("Refresh"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
+        callback = function() return closeThen(dialog_context_menu, function()
           local response = self:_refreshManga(Backend.createCancelId(), manga)
 
           if response.type == 'ERROR' then
@@ -615,47 +614,53 @@ function LibraryView:onContextMenuChoice(item)
 
           self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
           UIManager:close(self)
-        end
+        end) end
       },
     },
     {
       {
         text = Icons.CHECK_ALL .. " " .. _("Mark read"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-
+        callback = function() return closeThen(dialog_context_menu, function()
           ChapterListing:openMarkDialog(manga, true, function(count)
             manga.unread_chapters_count = count
             self:updateItems()
           end)
-        end
+        end) end
       },
       {
         text = Icons.CHECK_ALL .. " " .. _("Mark unread"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-
+        callback = function() return closeThen(dialog_context_menu, function()
           ChapterListing:openMarkDialog(manga, false, function(count)
             manga.unread_chapters_count = count
             self:updateItems()
           end)
-        end
+        end) end
       },
     },
     {
       {
         text = Icons.SYNC .. " " .. _("Tracking"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-          TrackingMenu.openTrackingMenu(manga)
-        end
+        callback = function() return closeThen(dialog_context_menu, function() TrackingMenu.openTrackingMenu(manga) end) end
       },
       {
         text = Icons.FA_PLUS .. " " .. _("Add to Playlist"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-          addToPlaylist(manga)
-        end,
+        callback = function() return closeThen(dialog_context_menu, function() addToPlaylist(manga) end) end,
+      },
+    },
+    {
+      {
+        text = _("Set reading status"),
+        callback = function() return closeThen(dialog_context_menu, function() setReadingStatus(manga) end) end,
+      },
+      {
+        text = Icons.SYNC .. " " .. _("Sync read chapters"),
+        callback = function() return closeThen(dialog_context_menu, function()
+          ChapterListing:syncReadState(manga, function()
+            self:fetchAndShow(self.current_playlist, function()
+              UIManager:close(self)
+            end, { hideTopClose = self.hide_top_close })
+          end)
+        end) end,
       },
     },
   }
@@ -664,20 +669,14 @@ function LibraryView:onContextMenuChoice(item)
     table.insert(context_menu_buttons, {
       {
         text = Icons.FA_TRASH .. " " .. _("Remove from Library"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-          self:_handleRemoveFromLibrary(manga)
-        end,
+        callback = function() return closeThen(dialog_context_menu, function() self:_handleRemoveFromLibrary(manga) end) end,
       },
     })
   else
     table.insert(context_menu_buttons, {
       {
         text = Icons.FA_TRASH .. " " .. _("Remove from Playlist"),
-        callback = function()
-          UIManager:close(dialog_context_menu)
-          self:_handleRemoveFromPlaylist(manga)
-        end,
+        callback = function() return closeThen(dialog_context_menu, function() self:_handleRemoveFromPlaylist(manga) end) end,
       },
     })
   end
@@ -709,10 +708,7 @@ function LibraryView:_handleContinueReading(manga)
       return Backend.listCachedChapters(manga.source.id, manga.id)
     end)
 
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     local chapter_results = response.body
     if #chapter_results == 0 then
@@ -755,16 +751,11 @@ function LibraryView:_handleContinueReading(manga)
 
     local function openContinueReading()
       local response_s = Backend.getSettings()
-      if response_s.type == 'ERROR' then
-        ErrorDialog:show(response_s.message)
-        return
-      end
+      if ErrorDialog:showIfError(response_s) then return end
 
       local settings = response_s.body
 
-      local onReturnCallback = function()
-        self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-      end
+      local onReturnCallback = self:returnCallback()
       local temp_listing = ChapterListing:new {
         manga = manga,
         chapter_sorting_mode = settings.chapter_sorting_mode,
@@ -773,7 +764,6 @@ function LibraryView:_handleContinueReading(manga)
         page = self.page,
         preload_count = settings.preload_chapters
       }
-      temp_listing.on_return_callback = onReturnCallback
       temp_listing.chapters = chapters
       temp_listing:openChapterOnReader(chapter_to_open, nil, function()
         self:onClose(true)
@@ -788,13 +778,8 @@ function LibraryView:_handleContinueReading(manga)
         text = _("Resume reading with:") .. "\n" .. getChapterDisplayName(chapter_to_open) .. "?",
         ok_text = _("Read"),
         cancel_text = _("Cancel"),
-        ok_callback = function()
-          UIManager:close(confirm_dialog)
-          openContinueReading()
-        end,
-        cancel_callback = function()
-          UIManager:close(confirm_dialog)
-        end
+        ok_callback = function() UIManager:close(confirm_dialog) openContinueReading() end,
+        cancel_callback = function() UIManager:close(confirm_dialog) end
       }
       UIManager:show(confirm_dialog)
     end
@@ -802,42 +787,54 @@ function LibraryView:_handleContinueReading(manga)
 end
 
 --- @private
-function LibraryView:_handleRemoveFromLibrary(manga)
+--- @param manga Manga
+--- @param suffix string
+--- @param remove fun(): table
+function LibraryView:_handleRemoveManga(manga, suffix, remove)
   UIManager:show(ConfirmBox:new {
-    text = _("Do you want to remove") .. "\" " .. manga.title .. "\" " .. _("from your library?"),
+    text = _("Do you want to remove") .. " \"" .. manga.title .. "\" " .. suffix,
     ok_text = _("Remove"),
     ok_callback = function()
-      local response = Backend.removeMangaFromLibrary(manga.source.id, manga.id)
+      local response = remove()
 
-      if response.type == 'ERROR' then
-        ErrorDialog:show(response.message)
-
-        return
-      end
+      if ErrorDialog:showIfError(response) then return end
       self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
       self:onClose(true)
     end
   })
 end
 
+--- @private
+function LibraryView:_handleRemoveFromLibrary(manga)
+  self:_handleRemoveManga(manga, _("from your library?"), function()
+    return Backend.removeMangaFromLibrary(manga.source.id, manga.id)
+  end)
+end
+
 ---@private
 ---@param manga Manga
 function LibraryView:_handleRemoveFromPlaylist(manga)
-  UIManager:show(ConfirmBox:new {
-    text = _("Do you want to remove") .. "\" " .. manga.title .. "\" " .. _("from your playlist?"),
-    ok_text = _("Remove"),
-    ok_callback = function()
-      local response = Backend.removeMangaFromPlaylist(self.current_playlist.id, manga.source.id, manga.id)
+  self:_handleRemoveManga(manga, _("from your playlist?"), function()
+    return Backend.removeMangaFromPlaylist(self.current_playlist.id, manga.source.id, manga.id)
+  end)
+end
 
-      if response.type == 'ERROR' then
-        ErrorDialog:show(response.message)
+--- @private
+function LibraryView:_syncDatabase(dialog, title, migrate, replace, success_message)
+  local response = LoadingDialog:showAndRun(
+    title,
+    function() return Backend.syncDatabase(migrate, replace) end
+  )
 
-        return
-      end
-      self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-      self:onClose(true)
-    end
+  if ErrorDialog:showIfError(response) then return end
+
+  UIManager:show(InfoMessage:new {
+    text = success_message
   })
+
+  UIManager:close(self)
+  UIManager:close(dialog)
+  self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
 end
 
 --- @private
@@ -848,106 +845,63 @@ function LibraryView:openMenu()
     {
       {
         text = Icons.FA_MAGNIFYING_GLASS .. " " .. _("Search for mangas"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:openSearchMangasDialog()
-        end
+        callback = function() return closeThen(dialog, function() self:openSearchMangasDialog() end) end
       },
     },
     {
       {
         text = "\u{E644}" .. " " .. _("Search favorites"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:openSearchFavoritesDialog()
-        end
+        callback = function() return closeThen(dialog, function() self:openSearchFavoritesDialog() end) end
       }
     },
     {
       {
-        text = "\u{e000}" .. " " .. _("Cleaner chapters"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:openCleanerDialog()
-        end
+        text = Icons.FA_CLEANER .. " " .. _("Cleaner chapters"),
+        callback = function() return closeThen(dialog, function() self:openCleanerDialog() end) end
       },
       {
         text = Icons.FA_LIST .. " " .. _("Playlists"),
-        callback = function()
-          UIManager:close(dialog)
-          self:openPlaylistDialog()
-        end
+        callback = function() return closeThen(dialog, function() self:openPlaylistDialog() end) end
       },
     },
     {
       {
         text = Icons.REFRESHING .. " " .. _("Refresh mangas"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:refreshAllChapters()
-        end
+        callback = function() return closeThen(dialog, function() self:refreshAllChapters() end) end
       },
       {
         text = Icons.REFRESHING .. " " .. _("Refresh details"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:refreshAllDetails()
-        end
+        callback = function() return closeThen(dialog, function() self:refreshAllDetails() end) end
       },
     },
     {
       {
         text = Icons.FA_PLUG .. " " .. _("Manage sources"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:openInstalledSourcesListing()
-        end
+        callback = function() return closeThen(dialog, function() self:openInstalledSourcesListing() end) end
       },
       {
         text = Icons.REPO .. " " .. _("Source lists"),
-        callback = function()
-          UIManager:close(dialog)
-
-          local onReturnCallback = function()
-            self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-          end
+        callback = function() return closeThen(dialog, function()
+          local onReturnCallback = self:returnCallback()
           SourceListsListing:fetchAndShow(onReturnCallback)
-        end
+        end) end
       },
       {
         text = Icons.LANG .. " " .. _("Languages"),
-        callback = function()
-          UIManager:close(dialog)
-
-          local onReturnCallback = function()
-            self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-          end
+        callback = function() return closeThen(dialog, function()
+          local onReturnCallback = self:returnCallback()
           LanguagesListing:fetchAndShow(onReturnCallback)
-        end
+        end) end
       },
     },
     {
       {
         text = Icons.FA_GEAR .. " " .. _("Settings"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:openSettings()
-        end
+        callback = function() return closeThen(dialog, function() self:openSettings() end) end
       },
       {
         text = Icons.FA_BELL .. " " .. _("Tracking"),
-        callback = function()
-          UIManager:close(dialog)
-
-          self:openTrackingSettings()
-        end
+        callback = function() return closeThen(dialog, function() self:openTrackingSettings() end) end
       },
     },
     { {
@@ -959,11 +913,7 @@ function LibraryView:openMenu()
             function() return Backend.syncDatabase(false, false) end
           )
 
-          if response.type == 'ERROR' then
-            ErrorDialog:show(response.message)
-
-            return
-          end
+          if ErrorDialog:showIfError(response) then return end
 
           if response.body == 'update_required' then
             UIManager:show(ConfirmBox:new {
@@ -971,24 +921,8 @@ function LibraryView:openMenu()
               ok_text = _("Migrate"),
               ok_callback = function()
                 Trapper:wrap(function()
-                  local response_m = LoadingDialog:showAndRun(
-                    _("Migrating database..."),
-                    function() return Backend.syncDatabase(true, false) end
-                  )
-
-                  if response_m.type == 'ERROR' then
-                    ErrorDialog:show(response_m.message)
-
-                    return
-                  end
-
-                  UIManager:show(InfoMessage:new {
-                    text = _("Local database has been migrated from the server!")
-                  })
-
-                  UIManager:close(self)
-                  UIManager:close(dialog)
-                  self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
+                  self:_syncDatabase(dialog, _("Migrating database..."), true, false,
+                    _("Local database has been migrated from the server!"))
                 end)
               end,
               other_buttons = {
@@ -997,23 +931,8 @@ function LibraryView:openMenu()
                     text = _("Replace Cloud"),
                     callback = function()
                       Trapper:wrap(function()
-                        local response_r = LoadingDialog:showAndRun(
-                          _("Replacing cloud..."),
-                          function() return Backend.syncDatabase(false, true) end
-                        )
-                        if response_r.type == 'ERROR' then
-                          ErrorDialog:show(response_r.message)
-
-                          return
-                        end
-
-                        UIManager:show(InfoMessage:new {
-                          text = _("Cloud database has been forcedly replaced with local one!")
-                        })
-
-                        UIManager:close(self)
-                        UIManager:close(dialog)
-                        self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
+                        self:_syncDatabase(dialog, _("Replacing cloud..."), false, true,
+                          _("Cloud database has been forcedly replaced with local one!"))
                       end)
                     end,
                   }
@@ -1044,10 +963,7 @@ function LibraryView:openMenu()
     {
       {
         text = Icons.SYNC .. " " .. _("Cookie Sync"),
-        callback = function()
-          UIManager:close(dialog)
-          self:openCookieSyncView()
-        end
+        callback = function() return closeThen(dialog, function() self:openCookieSyncView() end) end
       },
       {
         text = Icons.REFRESHING .. " " .. _("Sync Cookies"),
@@ -1055,43 +971,17 @@ function LibraryView:openMenu()
           local resp = Backend.getCookieSyncStatus().body
           return resp and resp.paired
         end,
-        callback = function()
-          UIManager:close(dialog)
-          local loading = InfoMessage:new {
-            text = _("Syncing cookies..."),
-            dismissable = false,
-          }
-          UIManager:show(loading)
-          UIManager:forceRePaint()
-          local resp = Backend.syncCookies()
-          UIManager:close(loading)
-          if resp.type == 'ERROR' then
-            UIManager:show(InfoMessage:new {
-              text = _("Failed to sync cookies: ") .. (resp.message or "unknown error"),
-            })
-            return
-          end
-          local count = #(resp.body.domains or {})
-          UIManager:show(InfoMessage:new {
-            text = _("Synced cookies for ") .. count .. _(" domain(s)."),
-          })
-        end
+        callback = function() return closeThen(dialog, function() CookieSyncView.syncCookies() end) end
       },
     },
     {
       {
         text = Icons.INFO .. " " .. _("System resources"),
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           Trapper:wrap(function()
             local response = Backend.getSystemStats()
 
-            if response.type == 'ERROR' then
-              ErrorDialog:show(response.message)
-
-              return
-            end
+            if ErrorDialog:showIfError(response) then return end
 
             local s = response.body
             local parts = {}
@@ -1119,25 +1009,19 @@ function LibraryView:openMenu()
               text = table.concat(parts, "\n\n"),
             })
           end)
-        end
+        end) end
       },
       {
         text = Icons.FA_GAUGE .. " " .. _("Task manager"),
-        callback = function()
-          UIManager:close(dialog)
-
+        callback = function() return closeThen(dialog, function()
           TaskManagerView:fetchAndShow(function()
             self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
           end)
-        end
+        end) end
       },
       {
         text = Icons.FA_ARROW_UP .. " " .. _("Check for updates"),
-        callback = function()
-          UIManager:close(dialog)
-
-          UpdateChecker:checkForUpdates()
-        end
+        callback = function() return closeThen(dialog, function() UpdateChecker:checkForUpdates() end) end
       },
     },
   }
@@ -1175,18 +1059,13 @@ function LibraryView:openSearchMangasDialog()
         {
           text = _("Search"),
           is_enter_default = false,
-          callback = function()
-            UIManager:close(dialog)
-
-            self:searchMangas(dialog:getInputText())
-          end,
+          callback = function() UIManager:close(dialog) self:searchMangas(dialog:getInputText()) end,
         },
         {
           text = _("Search") .. "*",
           is_enter_default = true,
           callback = function()
             UIManager:close(dialog)
-
             self:searchMangas(dialog:getInputText(), G_reader_settings:readSetting(
               "exlucde_source_ids_select_search", {}
             ))
@@ -1203,9 +1082,7 @@ function LibraryView:openSearchMangasDialog()
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(dialog)
-          end,
+          callback = function() UIManager:close(dialog) end,
         },
       }
     }
@@ -1218,11 +1095,7 @@ end
 --- @private
 function LibraryView:openSettingsSearchDialog()
   local response = Backend.listInstalledSources()
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   local key = "exlucde_source_ids_select_search"
   local options = {}
@@ -1253,6 +1126,55 @@ function LibraryView:openSettingsSearchDialog()
 end
 
 --- @private
+function LibraryView:openStatusFilterDialog()
+  Trapper:wrap(function()
+    local response = Backend.getReadingStatuses()
+    if ErrorDialog:showIfError(response) then return end
+
+    local options = {}
+    for _, status in ipairs(response.body) do
+      table.insert(options, {
+        id = status.id,
+        name = status.name,
+      })
+    end
+
+    -- CheckboxDialog mutates its `current` table in place and hands that same
+    -- reference to every callback, so the dialog gets a copy and each callback
+    -- value gets another one: the live filter may only change once the fetch
+    -- actually succeeded, otherwise a failure leaves the new filter active and
+    -- persisted while the previous manga list is still on screen.
+    local dialog = CheckboxDialog:new {
+      title = _("Filter by reading status"),
+      current = util.tableDeepCopy(self.active_status_filter),
+      options = options,
+      update_callback = function(value)
+        local applied_status_filter = util.tableDeepCopy(value)
+        local previous_status_filter = self.active_status_filter
+        self.active_status_filter = applied_status_filter
+
+        local mangas = self:fetchMangas()
+        if not mangas then
+          self.active_status_filter = previous_status_filter
+          return
+        end
+
+        G_reader_settings:saveSetting("rakuyomi_status_filter", applied_status_filter)
+        self.mangas_raw = mangas
+        self.favorite_search_keyword = nil
+        self.mangas = mangas
+
+        self:updateItems()
+        self:patchTitleBar(self.count_notify)
+        UIManager:setDirty(self.show_parent, "ui", self.dimen)
+      end,
+    }
+
+    UIManager:show(dialog)
+  end)
+end
+
+--- @private
 function LibraryView:openSearchFavoritesDialog()
   local dialog
   dialog = InputDialog:new {
@@ -1265,16 +1187,13 @@ function LibraryView:openSearchFavoritesDialog()
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(dialog)
-          end,
+          callback = function() UIManager:close(dialog) end,
         },
         {
           text = _("Search"),
           is_enter_default = true,
           callback = function()
             UIManager:close(dialog)
-
             local query = dialog:getInputText()
 
             query = query and query:match("^%s*(.-)%s*$"):lower()
@@ -1314,11 +1233,7 @@ function LibraryView:startCleaner(modeInvalid)
       function() return Backend.findOrphanOrReadFiles(modeInvalid) end
     )
 
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     local filenames = response.body.filenames or {}
     local total_size = response.body.total_text
@@ -1341,17 +1256,22 @@ function LibraryView:startCleaner(modeInvalid)
         }
         UIManager:show(progressbar_dialog)
 
+        local failed = {}
         for i, filename in ipairs(filenames) do
           local response_f = Backend.removeFile(filename)
           if response_f.type == 'ERROR' then
-            ErrorDialog:show(response_f.message)
-            return
+            table.insert(failed, response_f.message)
           end
           progressbar_dialog:reportProgress(i)
           progressbar_dialog:redrawProgressbarIfNeeded()
         end
 
         progressbar_dialog:close()
+        if #failed > 0 then
+          ErrorDialog:show(table.concat(failed, "\n"))
+
+          return
+        end
 
         UIManager:show(InfoMessage:new {
           text = string.format(_("Cleaned free %s storage"), total_size)
@@ -1377,8 +1297,7 @@ function LibraryView:_refreshManga(cancel_id, manga)
 end
 
 --- @private
---- @private
-function LibraryView:refreshAllChapters()
+function LibraryView:_refreshAll(start, kind, title, success_msg, error_prefix)
   if not NetworkMgr:isConnected() then
     UIManager:show(InfoMessage:new {
       text = _("Cannot refresh while offline"),
@@ -1387,36 +1306,32 @@ function LibraryView:refreshAllChapters()
     return
   end
 
-  local job = RefreshLibraryChapters:new()
+  local job = RefreshLibrary:new(start, kind)
   if job then
-    self:_runLibraryJob(
-      job,
-      _("Refresh mangas..."),
-      _("All chapters manga updated!"),
-      _("Some manga updates fail:")
-    )
+    self:_runLibraryJob(job, title, success_msg, error_prefix)
   end
 end
 
 --- @private
+function LibraryView:refreshAllChapters()
+  self:_refreshAll(
+    Backend.refreshLibraryChaptersJob,
+    "chapters",
+    _("Refresh mangas..."),
+    _("All chapters manga updated!"),
+    _("Some manga updates fail:")
+  )
+end
+
+--- @private
 function LibraryView:refreshAllDetails()
-  if not NetworkMgr:isConnected() then
-    UIManager:show(InfoMessage:new {
-      text = _("Cannot refresh while offline"),
-    })
-
-    return
-  end
-
-  local job = RefreshLibraryDetails:new()
-  if job then
-    self:_runLibraryJob(
-      job,
-      _("Refresh manga details..."),
-      _("All manga details refresh!"),
-      _("Some manga details refresh fail:")
-    )
-  end
+  self:_refreshAll(
+    Backend.refreshLibraryDetailsJob,
+    "details",
+    _("Refresh manga details..."),
+    _("All manga details refresh!"),
+    _("Some manga details refresh fail:")
+  )
 end
 
 --- @private
@@ -1472,9 +1387,7 @@ end
 --- @private
 function LibraryView:searchMangas(search_text, exclude)
   Trapper:wrap(function()
-    local onReturnCallback = function()
-      self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-    end
+    local onReturnCallback = self:returnCallback()
 
     if MangaSearchResults:searchAndShow(search_text, exclude, onReturnCallback) then
       self:onClose(true)
@@ -1483,42 +1396,27 @@ function LibraryView:searchMangas(search_text, exclude)
 end
 
 --- @private
-function LibraryView:openInstalledSourcesListing()
+--- @param view { fetchAndShow: fun(self: any, on_return_callback: fun()) }
+function LibraryView:_openTrappedView(view)
   Trapper:wrap(function()
-    local onReturnCallback = function()
-      self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-    end
-
-    InstalledSourcesListing:fetchAndShow(onReturnCallback)
-
+    view:fetchAndShow(self:returnCallback())
     self:onClose(true)
   end)
+end
+
+--- @private
+function LibraryView:openInstalledSourcesListing()
+  self:_openTrappedView(InstalledSourcesListing)
 end
 
 --- @private
 function LibraryView:openSettings()
-  Trapper:wrap(function()
-    local onReturnCallback = function()
-      self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-    end
-
-    Settings:fetchAndShow(onReturnCallback)
-
-    self:onClose(true)
-  end)
+  self:_openTrappedView(Settings)
 end
 
 --- @private
 function LibraryView:openTrackingSettings()
-  Trapper:wrap(function()
-    local onReturnCallback = function()
-      self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
-    end
-
-    TrackingSettings:fetchAndShow(onReturnCallback)
-
-    self:onClose(true)
-  end)
+  self:_openTrappedView(TrackingSettings)
 end
 
 function LibraryView:openCookieSyncView()

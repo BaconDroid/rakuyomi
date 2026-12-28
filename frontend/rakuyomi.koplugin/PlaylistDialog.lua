@@ -54,7 +54,6 @@ function PlaylistItem:init()
         range = self.dimen,
       }
     },
-    -- Close = self.on_close_ges
   }
 
   local face = Font:getFace(self.font)
@@ -136,10 +135,7 @@ local function openRenameDialog(playlist, on_done)
           UIManager:close(dialog)
           if not name or name:match("^%s*$") then return end
           local r = Backend.renamePlaylist(playlist.id, name)
-          if r.type == 'ERROR' then
-            ErrorDialog:show(r.message)
-            return
-          end
+          if ErrorDialog:showIfError(r) then return end
           on_done()
         end
         },
@@ -157,10 +153,7 @@ local function openDeleteConfirm(playlist, on_done)
     ok_text = _("Delete"),
     ok_callback = function()
       local r = Backend.deletePlaylist(playlist.id)
-      if r.type == 'ERROR' then
-        ErrorDialog:show(r.message)
-        return
-      end
+      if ErrorDialog:showIfError(r) then return end
       on_done()
     end
   })
@@ -168,31 +161,24 @@ end
 
 --- Shows the playlist dialog.
 --- @param on_select fun(playlist: Playlist)|nil Optional. If provided, tapping a playlist calls this instead of opening LibraryView.
---- @param on_return_callback fun()|nil
-function PlaylistDialog:fetchAndShow(on_select, on_return_callback)
+function PlaylistDialog:fetchAndShow(on_select)
   Trapper:wrap(function()
     local response = Backend.getPlaylists()
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-      return
-    end
-    PlaylistDialog:_buildAndShow(response.body, on_select, on_return_callback)
+    if ErrorDialog:showIfError(response) then return end
+    PlaylistDialog:_buildAndShow(response.body, on_select)
   end)
 end
 
 --- @private
-function PlaylistDialog:_buildAndShow(playlists, on_select_override, on_return_callback)
+function PlaylistDialog:_buildAndShow(playlists, on_select_override)
   local current_dialog
 
   local function refresh()
     if current_dialog then UIManager:close(current_dialog) end
     Trapper:wrap(function()
       local r = Backend.getPlaylists()
-      if r.type == 'ERROR' then
-        ErrorDialog:show(r.message)
-        return
-      end
-      PlaylistDialog:_buildAndShow(r.body, on_select_override, on_return_callback)
+      if ErrorDialog:showIfError(r) then return end
+      PlaylistDialog:_buildAndShow(r.body, on_select_override)
     end)
   end
 
@@ -252,11 +238,7 @@ function PlaylistDialog:_buildAndShow(playlists, on_select_override, on_return_c
           {
             text = _("Cancel"),
             id = "close",
-            callback = function()
-              UIManager:close(input)
-
-              refresh()
-            end
+            callback = function() UIManager:close(input) refresh() end
           },
           {
             text = _("Create"),
@@ -268,10 +250,7 @@ function PlaylistDialog:_buildAndShow(playlists, on_select_override, on_return_c
               if not name or name:match("^%s*$") then return end
 
               local r = Backend.createPlaylist(name)
-              if r.type == 'ERROR' then
-                ErrorDialog:show(r.message)
-                return
-              end
+              if ErrorDialog:showIfError(r) then return end
               refresh()
             end
           },

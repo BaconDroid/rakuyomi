@@ -7,7 +7,6 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
-local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local Screen = require("device").screen
 local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
@@ -154,13 +153,13 @@ function TaskManagerView:init()
   local title_bar = TitleBar:new {
     width = self.dimen.w,
     title = self.title,
-    left_icon = "chevron.left",
+    with_bottom_line = true,
+    left_icon = "appbar.settings",
     left_icon_tap_callback = function()
-      self:onReturn()
-    end,
-    right_icon = "appbar.settings",
-    right_icon_tap_callback = function()
       self:showSettings()
+    end,
+    close_callback = function()
+      self:onClose()
     end,
   }
   self.title_bar = title_bar
@@ -286,18 +285,6 @@ function TaskManagerView:visibleColumns()
   end
 
   return visible
-end
-
---- @private
-function TaskManagerView:countVisibleColumns()
-  local count = 0
-  for __, key in ipairs(self.column_order) do
-    if not self.hidden_columns[key] then
-      count = count + 1
-    end
-  end
-
-  return count
 end
 
 --- Splits the available width between the visible columns, the name column
@@ -586,10 +573,7 @@ function TaskManagerView:rebuildTable()
   -- style; only the rows scroll away.
   self.table_group[1] = self:buildHeaderRow()
   self.table_group[2] = VerticalSpan:new { width = Size.span.vertical_small }
-  self.table_group[3] = LineWidget:new {
-    dimen = Geom:new { w = self.content_width, h = 1 },
-  }
-  self.table_group[4] = self.scrollable
+  self.table_group[3] = self.scrollable
 end
 
 --- @private
@@ -597,31 +581,12 @@ function TaskManagerView:onToggleColumnVisibility(column_key)
   if self.hidden_columns[column_key] then
     self.hidden_columns[column_key] = nil
   else
-    if self:countVisibleColumns() <= 1 then
+    if #self:visibleColumns() <= 1 then
       return
     end
     self.hidden_columns[column_key] = true
     if self.sort_column == column_key then
       self.sort_column = "name"
-    end
-  end
-
-  self:saveColumnPrefs()
-  self:computeColumnWidths()
-  self:rebuildTable()
-  UIManager:setDirty(self, "ui")
-end
-
---- @private
-function TaskManagerView:onMoveColumn(column_key, direction)
-  for i, key in ipairs(self.column_order) do
-    if key == column_key then
-      local j = i + direction
-      if j < 1 or j > #self.column_order then
-        return
-      end
-      self.column_order[i], self.column_order[j] = self.column_order[j], self.column_order[i]
-      break
     end
   end
 
@@ -705,9 +670,10 @@ function TaskManagerSettingsView:init()
     title = self.title,
     fullscreen = true,
     with_bottom_line = true,
-    bottom_line_color = Blitbuffer.COLOR_DARK_GRAY,
-    bottom_line_h_padding = padding,
     left_icon = "chevron.left",
+    -- No flash: like the close button, this chevron closes its container,
+    -- and the highlight repaint would delay onClose by a full cycle.
+    left_icon_allow_flash = false,
     left_icon_tap_callback = function()
       self:onClose()
     end,
@@ -821,8 +787,6 @@ function TaskManagerSettingsView:buildRow(text, callback)
   return self:buildTapCell(text, self.content_width, "left", callback)
 end
 
---- Row with "move left"/"move right" buttons around the column label.
---- @private
 --- Opens KOReader's SortWidget for reordering the columns. The checkmark
 --- on each item toggles the column visibility, the buttons on the footer
 --- move the marked column around; Cancel restores the previous order.
@@ -953,11 +917,7 @@ end
 function TaskManagerView:fetchAndShow(onReturnCallback)
   Trapper:wrap(function()
     local response = Backend.listInstalledSources()
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     local usages = {}
     local usage_response = Backend.getSourceUsages()
