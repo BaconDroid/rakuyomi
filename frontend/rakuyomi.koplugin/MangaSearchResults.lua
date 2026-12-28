@@ -185,12 +185,20 @@ end
 
 MangaSearchResults.onReturn = Listing.onReturn
 
+local function runItemCallback(item)
+  local callback = item.manga and item.manga.callback
+  if not callback then return false end
+  callback()
+  return true
+end
+
 --- @param errors SearchError[]
 local function formatSearchErrors(errors)
   return formatErrors(errors, function(err)
     return string.format("%s | %s", err.source_id, err.reason)
   end)
 end
+
 local function runSearch(search_text, exclude, page)
   local cancel_id = Backend.createCancelId()
   local response, cancelled = LoadingDialog:showAndRun(
@@ -207,37 +215,43 @@ local function runSearch(search_text, exclude, page)
   return response, false
 end
 
+local function reportSearchResult(errors)
+  if #errors > 0 then
+    UIManager:show(InfoMessage:new {
+      text = formatSearchErrors(errors)
+    })
+  end
+  Testing:emitEvent("manga_search_results_shown")
+end
+
+local function showSearchResults(results, search_text, exclude, result_page, has_next_page, on_return_callback, page, loading_state)
+  local ui = MangaSearchResults:new {
+    results = results,
+    search_text = search_text,
+    exclude = exclude,
+    result_page = result_page,
+    has_next_page = has_next_page,
+    _loading_state = loading_state,
+    on_return_callback = on_return_callback,
+    covers_fullscreen = true, -- hint for UIManager:_repaint()
+    page = page,
+  }
+  UIManager:show(ui)
+end
+
 --- Searches for mangas and shows the results.
 --- @param search_text string The text to be searched for.
 --- @param exclude string[]
 --- @param onReturnCallback any
 --- @return boolean
 function MangaSearchResults:searchAndShow(search_text, exclude, onReturnCallback)
-  local response, cancelled = runSearch(search_text, exclude)
-  if cancelled or not response then return false end
+  local response = runSearch(search_text, exclude)
+  if not response then return false end
 
-  local results = response.body[1]
-  local has_next_page = response.body[3] == true
-
-  local ui = MangaSearchResults:new {
-    results = results,
-    search_text = search_text,
-    exclude = exclude,
-    result_page = 1,
-    has_next_page = has_next_page,
-    on_return_callback = onReturnCallback,
-    covers_fullscreen = true, -- hint for UIManager:_repaint()
-    page = self.page
-  }
-  UIManager:show(ui)
-  if #response.body[2] > 0 then
-    UIManager:show(InfoMessage:new {
-      text = formatSearchErrors(response.body[2])
-    })
-  end
-
-
-  Testing:emitEvent("manga_search_results_shown")
+  showSearchResults(
+    response.body[1], search_text, exclude, 1, response.body[3] == true,
+    onReturnCallback, self.page)
+  reportSearchResult(response.body[2])
 
   return true
 end
@@ -279,8 +293,8 @@ function MangaSearchResults:fetchNextPage()
   end
 
   local next_page = self.result_page + 1
-  local response, cancelled = runSearch(search_text, self.exclude, next_page)
-  if cancelled or not response then return end
+  local response = runSearch(search_text, self.exclude, next_page)
+  if not response then return end
 
   local results = response.body[1]
   self.has_next_page = response.body[3] == true
@@ -290,38 +304,21 @@ function MangaSearchResults:fetchNextPage()
   end
   self.result_page = next_page
   self:updateItems()
-
-  if #response.body[2] > 0 then
-    UIManager:show(InfoMessage:new {
-      text = formatSearchErrors(response.body[2])
-    })
-  end
-
-  Testing:emitEvent("manga_search_results_shown")
+  reportSearchResult(response.body[2])
 end
 
 --- @private
 function MangaSearchResults:_reopen()
-  local ui = MangaSearchResults:new {
-    results = self.results,
-    search_text = self.search_text,
-    exclude = self.exclude,
-    result_page = self.result_page,
-    has_next_page = self.has_next_page,
-    -- A pending next-page request appends to the shared `results` table and
-    -- advances `self.result_page`, so both views must share its state.
-    _loading_state = loadingState(self),
-    on_return_callback = self.on_return_callback,
-    covers_fullscreen = true, -- hint for UIManager:_repaint()
-    page = self.page
-  }
-  UIManager:show(ui)
+  -- A pending next-page request appends to the shared `results` table and
+  -- advances `self.result_page`, so both views must share its state.
+  showSearchResults(
+    self.results, self.search_text, self.exclude, self.result_page,
+    self.has_next_page, self.on_return_callback, self.page, loadingState(self))
 end
 
 --- @private
 function MangaSearchResults:onPrimaryMenuChoice(item)
-  if item.manga and item.manga.callback then
-    item.manga.callback()
+  if runItemCallback(item) then
     return
   end
 
@@ -337,8 +334,7 @@ end
 
 --- @private
 function MangaSearchResults:onContextMenuChoice(item)
-  if item.manga and item.manga.callback then
-    item.manga.callback()
+  if runItemCallback(item) then
     return
   end
 

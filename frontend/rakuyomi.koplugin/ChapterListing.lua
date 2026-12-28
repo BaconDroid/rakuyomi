@@ -13,7 +13,6 @@ local _ = require("gettext+")
 local IconButton = require("ui/widget/iconbutton")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local Button = require("ui/widget/button")
-local md5 = require("ffi/sha2").md5
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
 local NetworkMgr = require("ui/network/manager")
@@ -39,6 +38,8 @@ local findLastRead = require("utils/findLastRead")
 local getChapterDisplayName = require("utils/getChapterDisplayName")
 local formatErrors = require("utils/formatErrors")
 local closeThen = require("utils/closeThen")
+local chapterLanguages = require("utils/chapterLanguages")
+local retryOnOffline = require("utils/retryOnOffline")
 local OrderedChapters = require("chapters/orderedChapters")
 
 local TrackingMenu = require("TrackingMenu")
@@ -128,37 +129,14 @@ function ChapterListing:updateChapterList(force)
   end
 
   if self._refresh_langs_selected == true then
-    local langs_set = {}
-    local langs_list = {}
-    for __, chapter in ipairs(self.raw_chapters) do
-      local lang = chapter.lang or "unknown"
-      if not langs_set[lang] then
-        langs_set[lang] = true
-        table.insert(langs_list, lang)
-      end
-    end
+    self.langs, self.langs_selected, self.chapters =
+      chapterLanguages.load(self.raw_chapters, self.manga.source.id, self.manga.id)
 
     -- Load / initialize language preferences only when it matters (2+ langs)
-    if #langs_list >= 2 then
-      table.sort(langs_list)
-      self.langs = {}
-      for __, lang in ipairs(langs_list) do
-        table.insert(self.langs, { id = lang, name = lang })
-      end
-      local key = self:hashMangaId() .. "_lang"
-      self.langs_selected = self:readSettings():readSetting(key, {})
-      -- If no preferences are set, default to selecting all available languages
-      if not self.langs_selected or #self.langs_selected == 0 then
-        self.langs_selected = langs_list
-      end
+    if #self.langs >= 2 then
       self:patchTitleBar(#self.langs_selected)
       UIManager:setDirty(self.show_parent, "ui", self.dimen)
-      self.chapters = filterChaptersByLang(self.raw_chapters, self.langs_selected)
     else
-      -- Single-language manga: no language UI/filtering needed
-      self.langs = {}
-      self.langs_selected = {}
-      self.chapters = self.raw_chapters
       self:patchTitleBar(0)
     end
 
@@ -238,17 +216,8 @@ function ChapterListing:patchTitleBar(count_lang)
 end
 
 --- @private
-function ChapterListing:hashMangaId()
-  ---@type Manga
-  local manga = self.manga
-  local key = md5(manga.source.id .. "/" .. manga.id)
-
-  return key
-end
-
---- @private
 function ChapterListing:showSelectLanguage()
-  local key = self:hashMangaId() .. "_lang"
+  local key = chapterLanguages.key(self.manga.source.id, self.manga.id)
   ---@diagnostic disable-next-line: redundant-parameter
   local dialog = CheckboxDialog:new {
     title = _("Languages"),
@@ -919,36 +888,9 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
     end
 
     if response.type == 'ERROR' then
-      if not NetworkMgr:isConnected() then
-        if retried then
-          -- The reconnect retry also failed while offline: stop here.
-          ErrorDialog:show(response.message)
-
-          return
-        end
-
-        -- The download failed because we're offline. Try to get back online
-        -- (honoring the "action when Wi-Fi is off" setting), then retry once.
-        local connection_pending = NetworkMgr.pending_connection
-        local wifi_enable = NetworkMgr:beforeWifiAction(function()
-          self:downloadChapter(chapter, nil, callback, true)
-        end)
-
-        if wifi_enable == false then
-          ErrorDialog:show(response.message)
-        elseif wifi_enable == nil and connection_pending then
-          -- beforeWifiAction dropped our retry callback (EBUSY) because a
-          -- previous connection attempt is still ongoing. Queue the retry for
-          -- when it finishes instead of silently giving up.
-          NetworkMgr:scheduleConnectivityCheck(function()
-            self:downloadChapter(chapter, nil, callback, true)
-          end)
-        end
-
-        return
-      end
-
-      ErrorDialog:show(response.message)
+      retryOnOffline(response, retried, function()
+        self:downloadChapter(chapter, nil, callback, true)
+      end)
 
       return
     end

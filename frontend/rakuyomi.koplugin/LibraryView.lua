@@ -36,10 +36,7 @@ local calcLastReadText = require("utils/calcLastReadText")
 local findEntries = require("utils/findEntries")
 local findLastRead = require("utils/findLastRead")
 local getChapterDisplayName = require("utils/getChapterDisplayName")
-local filterChaptersByLang = require("utils/filterChaptersByLang")
-local md5 = require("ffi/sha2").md5
-local DataStorage = require("datastorage")
-local LuaSettings = require("luasettings")
+local chapterLanguages = require("utils/chapterLanguages")
 local NotificationView = require("NotificationView")
 local CookieSyncView = require("CookieSyncView")
 local RadioButtonWidget = require("ui/widget/radiobuttonwidget")
@@ -96,8 +93,7 @@ function LibraryView:init()
   self.active_status_filter = G_reader_settings:readSetting("rakuyomi_status_filter", {})
   self.count_notify = 0
 
-  self:patchTitleBar(0)
-  self:fetchCountNotification()
+  self:patchTitleBar(self:fetchCountNotification())
 
   -- fix bottom bar size
   self:updateItems()
@@ -201,13 +197,10 @@ end
 --- @private
 function LibraryView:fetchCountNotification()
   local response = Backend.getCountNotification()
-  if ErrorDialog:showIfError(response) then return end
+  if ErrorDialog:showIfError(response) then return self.count_notify end
 
-  local count_notify = response.body
-  self.count_notify = count_notify
-  self:patchTitleBar(count_notify)
-
-  UIManager:setDirty(self.show_parent, "ui", self.dimen)
+  self.count_notify = response.body
+  return self.count_notify
 end
 
 --- @private
@@ -716,32 +709,7 @@ function LibraryView:_handleContinueReading(manga)
       return
     end
 
-    local langs_set = {}
-    local langs_list = {}
-    for __, chapter in ipairs(chapter_results) do
-      local lang = chapter.lang or "unknown"
-      if not langs_set[lang] then
-        langs_set[lang] = true
-        table.insert(langs_list, lang)
-      end
-    end
-
-    local chapters
-    -- Load / initialize language preferences only when it matters (2+ langs)
-    if #langs_list >= 2 then
-      table.sort(langs_list)
-
-      local key = md5(manga.source.id .. "/" .. manga.id) .. "_lang"
-      local langs_selected = LuaSettings:open(DataStorage:getSettingsDir() .. "/rakuyomi_lang.lua"):readSetting(key, {})
-      -- If no preferences are set, default to selecting all available languages
-      if not langs_selected or #langs_selected == 0 then
-        langs_selected = langs_list
-      end
-
-      chapters = filterChaptersByLang(chapter_results, langs_selected)
-    else
-      chapters = chapter_results
-    end
+    local _, _, chapters = chapterLanguages.load(chapter_results, manga.source.id, manga.id)
 
     local chapter_to_open = findLastRead(chapters)
     if not chapter_to_open then

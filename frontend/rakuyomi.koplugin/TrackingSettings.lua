@@ -59,12 +59,6 @@ local function set_nested(t, path, value)
   current[parts[#parts]] = value
 end
 
---- Check if a nested settings path has a non-empty value.
-local function has_value(settings, path)
-  local v = get_nested(settings, path)
-  return v ~= nil and v ~= ""
-end
-
 local function oauth_sign_in(self, service)
   return function()
     local OAuthFlowView = require("OAuthFlowView")
@@ -158,18 +152,10 @@ local service_configs = {
 local function build_service_sign_in(self, service_id)
   return {
     title = function(settings)
-      local key = service_id .. ".access_token"
-      local key2 = service_id .. ".api_key"
-      if has_value(settings, key) or has_value(settings, key2) then
-        return _("Sign out")
-      else
-        return _("Sign in")
-      end
+      return TrackingServices.hasToken(settings, service_id) and _("Sign out") or _("Sign in")
     end,
     callback = function()
-      local key = service_id .. ".access_token"
-      local key2 = service_id .. ".api_key"
-      if has_value(self.settings, key) or has_value(self.settings, key2) then
+      if TrackingServices.hasToken(self.settings, service_id) then
         oauth_sign_out(self, service_id)()
       else
         oauth_sign_in(self, service_id)()
@@ -291,9 +277,7 @@ function TrackingSettings:init()
     h = Screen:getHeight(),
   }
 
-  if self.dimen.w == Screen:getWidth() and self.dimen.h == Screen:getHeight() then
-    self.covers_fullscreen = true
-  end
+  self.covers_fullscreen = true
 
   local border_size = Size.border.window
   local padding = Size.padding.large
@@ -519,10 +503,8 @@ function TrackingSettings:fetchAllUsernames()
   for __, service in ipairs(services) do
     self:showUsername(service)
     local svc = self.settings[service] or {}
-    local has_token = (svc.access_token ~= nil and svc.access_token ~= "")
-        or (svc.api_key ~= nil and svc.api_key ~= "")
     local has_username = svc.username ~= nil and svc.username ~= ""
-    if has_token and not has_username then
+    if TrackingServices.hasToken(self.settings, service) and not has_username then
       self:fetchAndShowUsername(service)
     end
   end

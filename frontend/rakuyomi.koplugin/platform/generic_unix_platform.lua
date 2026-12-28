@@ -176,7 +176,6 @@ function UnixServer:new(pid, outputCapturer)
     pid = pid,
     outputCapturer = outputCapturer,
     logBuffer = {},
-    maxLogLines = 100,
     disable_logging = disable_logging,
     dead = false,
     reaped = false,

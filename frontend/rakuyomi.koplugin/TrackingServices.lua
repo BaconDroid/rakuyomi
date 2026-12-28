@@ -25,4 +25,16 @@ function TrackingServices.getKeys()
   return keys
 end
 
+--- Checks whether a service has a stored access token or API key.
+--- @param settings table|nil
+--- @param service string
+--- @return boolean
+function TrackingServices.hasToken(settings, service)
+  if settings == nil then return false end
+  local svc = settings[service]
+  if svc == nil then return false end
+  return (svc.access_token ~= nil and svc.access_token ~= "")
+      or (svc.api_key ~= nil and svc.api_key ~= "")
+end
+
 return TrackingServices

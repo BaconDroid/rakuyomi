@@ -39,9 +39,7 @@ function CookieSyncView:init()
     h = Screen:getHeight(),
   }
 
-  if self.dimen.w == Screen:getWidth() and self.dimen.h == Screen:getHeight() then
-    self.covers_fullscreen = true
-  end
+  self.covers_fullscreen = true
 
   local border_size = Size.border.window
   local padding = Size.padding.large
@@ -127,15 +125,6 @@ end
 
 function CookieSyncView:onReturn()
   self:onClose()
-end
-
-function CookieSyncView:getStatus()
-  local resp = Backend.getCookieSyncStatus()
-  if resp.type == 'ERROR' then
-    self.cookie_sync_status = nil
-    return
-  end
-  self.cookie_sync_status = resp.body
 end
 
 function CookieSyncView:fetchAndShow()

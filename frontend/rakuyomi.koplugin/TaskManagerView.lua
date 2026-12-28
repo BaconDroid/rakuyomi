@@ -162,7 +162,6 @@ function TaskManagerView:init()
       self:onClose()
     end,
   }
-  self.title_bar = title_bar
 
   self.scrollable = ScrollableContainer:new {
     dimen = Geom:new {
@@ -681,7 +680,6 @@ function TaskManagerSettingsView:init()
       self:onClose()
     end,
   }
-  self.title_bar = title_bar
 
   self.scrollable = ScrollableContainer:new {
     dimen = Geom:new {

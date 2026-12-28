@@ -48,9 +48,7 @@ function OAuthFlowView:init()
     h = Screen:getHeight(),
   }
 
-  if self.dimen.w == Screen:getWidth() and self.dimen.h == Screen:getHeight() then
-    self.covers_fullscreen = true
-  end
+  self.covers_fullscreen = true
 
   local border_size = Size.border.window
   local padding = Size.padding.large

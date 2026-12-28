@@ -592,9 +592,7 @@ function Settings:init()
     h = self.height or Screen:getHeight(),
   }
 
-  if self.dimen.w == Screen:getWidth() and self.dimen.h == Screen:getHeight() then
-    self.covers_fullscreen = true -- hint for UIManager:_repaint()
-  end
+  self.covers_fullscreen = true -- hint for UIManager:_repaint()
 
   local border_size = Size.border.window
   local padding = Size.padding.large

@@ -63,13 +63,80 @@ local function findTrackingBinding(bindings, service)
   return nil
 end
 
-local function isTrackingServiceEnabled(settings, service)
-  if settings == nil then return false end
-  local s = settings[service]
-  if s == nil then return false end
-  if s.access_token and s.access_token ~= "" then return true end
-  if s.api_key and s.api_key ~= "" then return true end
-  return false
+local function fetchTrackingBindings(manga)
+  local response = LoadingDialog:showAndRun(
+    _("Loading tracking..."),
+    function()
+      return Backend.getTrackingBindings(manga.source.id, manga.id)
+    end
+  )
+
+  if ErrorDialog:showIfError(response) then return nil end
+
+  return response.body or {}
+end
+
+local function showTrackingServiceActions(manga, service, on_pull_completed, bindings)
+  local binding = findTrackingBinding(bindings, service)
+  local dialog
+  local buttons = {}
+
+  -- Link / Relink
+  table.insert(buttons, {
+    {
+      text = Icons.SYNC .. " " .. (binding and _("Relink") or _("Link")),
+      callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingSearch(manga, service, on_pull_completed) end) end
+    }
+  })
+
+  if binding then
+    -- Pull & Push
+    table.insert(buttons, {
+      {
+        text = Icons.INFO .. " " .. _("Pull progress"),
+        callback = function() return closeThen(dialog, function() TrackingMenu.syncTrackingService(manga, service, "pull", on_pull_completed) end) end
+      },
+      {
+        text = Icons.SYNC .. " " .. _("Push progress"),
+        callback = function() return closeThen(dialog, function() TrackingMenu.syncTrackingService(manga, service, "push", on_pull_completed) end) end
+      }
+    })
+
+    -- Start / End dates
+    table.insert(buttons, {
+      {
+        text = Icons.INFO .. " " .. _("Start") .. ": " .. (formatDate(binding.started_at) or _("Not set")),
+        callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingDateInput(manga, service, binding, "started_at") end) end
+      },
+      {
+        text = Icons.INFO .. " " .. _("End") .. ": " .. (formatDate(binding.completed_at) or _("Not set")),
+        callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingDateInput(manga, service, binding, "completed_at") end) end
+      }
+    })
+
+    -- Unlink
+    table.insert(buttons, {
+      {
+        text = Icons.FA_TRASH .. " " .. _("Unlink") .. " (" .. binding.remote_title .. ")",
+        callback = function() return closeThen(dialog, function() TrackingMenu.unlinkTrackingService(manga, service) end) end
+      }
+    })
+  end
+
+  -- Other services
+  table.insert(buttons, {
+    {
+      text = Icons.SYNC .. " " .. _("Other services"),
+      callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingServicePicker(manga, on_pull_completed) end) end
+    }
+  })
+
+  dialog = ButtonDialog:new {
+    title = TrackingServices.getLabel(service),
+    buttons = buttons,
+  }
+
+  UIManager:show(dialog)
 end
 
 --- Main entry point: shows tracking actions if bound, or service picker if not.
@@ -77,19 +144,11 @@ end
 ---@param on_pull_completed? fun() called after a successful pull to refresh the chapter list
 function TrackingMenu.openTrackingMenu(manga, on_pull_completed)
   Trapper:wrap(function()
-    local bindings_response = LoadingDialog:showAndRun(
-      _("Loading tracking..."),
-      function()
-        return Backend.getTrackingBindings(manga.source.id, manga.id)
-      end
-    )
-
-    if ErrorDialog:showIfError(bindings_response) then return end
-
-    local bindings = bindings_response.body or {}
+    local bindings = fetchTrackingBindings(manga)
+    if bindings == nil then return end
 
     if #bindings > 0 then
-      TrackingMenu.openTrackingServiceActions(manga, bindings[1].service, on_pull_completed)
+      showTrackingServiceActions(manga, bindings[1].service, on_pull_completed, bindings)
     else
       TrackingMenu.openTrackingServicePicker(manga, on_pull_completed)
     end
@@ -108,7 +167,7 @@ function TrackingMenu.openTrackingServicePicker(manga, on_pull_completed)
     table.insert(buttons, {
       {
         text = TrackingServices.getLabel(s),
-        enabled = isTrackingServiceEnabled(settings, s),
+        enabled = TrackingServices.hasToken(settings, s),
         callback = function() UIManager:close(dialog) TrackingMenu.openTrackingServiceActions(manga, s, on_pull_completed) end
       }
     })
@@ -124,76 +183,10 @@ end
 
 function TrackingMenu.openTrackingServiceActions(manga, service, on_pull_completed)
   Trapper:wrap(function()
-    local response = LoadingDialog:showAndRun(
-      _("Loading tracking..."),
-      function()
-        return Backend.getTrackingBindings(manga.source.id, manga.id)
-      end
-    )
+    local bindings = fetchTrackingBindings(manga)
+    if bindings == nil then return end
 
-    if ErrorDialog:showIfError(response) then return end
-
-    local bindings = response.body or {}
-    local binding = findTrackingBinding(bindings, service)
-    local dialog
-    local buttons = {}
-
-    -- Link / Relink
-    table.insert(buttons, {
-      {
-        text = Icons.SYNC .. " " .. (binding and _("Relink") or _("Link")),
-        callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingSearch(manga, service, on_pull_completed) end) end
-      }
-    })
-
-    if binding then
-      -- Pull & Push
-      table.insert(buttons, {
-        {
-          text = Icons.INFO .. " " .. _("Pull progress"),
-          callback = function() return closeThen(dialog, function() TrackingMenu.syncTrackingService(manga, service, "pull", on_pull_completed) end) end
-        },
-        {
-          text = Icons.SYNC .. " " .. _("Push progress"),
-          callback = function() return closeThen(dialog, function() TrackingMenu.syncTrackingService(manga, service, "push", on_pull_completed) end) end
-        }
-      })
-
-      -- Start / End dates
-      table.insert(buttons, {
-        {
-          text = Icons.INFO .. " " .. _("Start") .. ": " .. (formatDate(binding.started_at) or _("Not set")),
-          callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingDateInput(manga, service, binding, "started_at") end) end
-        },
-        {
-          text = Icons.INFO .. " " .. _("End") .. ": " .. (formatDate(binding.completed_at) or _("Not set")),
-          callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingDateInput(manga, service, binding, "completed_at") end) end
-        }
-      })
-
-      -- Unlink
-      table.insert(buttons, {
-        {
-          text = Icons.FA_TRASH .. " " .. _("Unlink") .. " (" .. binding.remote_title .. ")",
-          callback = function() return closeThen(dialog, function() TrackingMenu.unlinkTrackingService(manga, service) end) end
-        }
-      })
-    end
-
-    -- Other services
-    table.insert(buttons, {
-      {
-        text = Icons.SYNC .. " " .. _("Other services"),
-        callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingServicePicker(manga, on_pull_completed) end) end
-      }
-    })
-
-    dialog = ButtonDialog:new {
-      title = TrackingServices.getLabel(service),
-      buttons = buttons,
-    }
-
-    UIManager:show(dialog)
+    showTrackingServiceActions(manga, service, on_pull_completed, bindings)
   end)
 end
 
