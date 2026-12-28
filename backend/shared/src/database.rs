@@ -3952,6 +3952,38 @@ mod tests {
             "poster index: {found}/300 resolved in {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0
         );
+
+        for number in 0..50 {
+            let chapter_id = ChapterId::new(manga_ids[0].clone(), format!("ch{number:03}"));
+            let path = storage.get_path_to_store_chapter(&chapter_id, false, false);
+            std::fs::write(path, b"cbz").unwrap();
+        }
+        let started = Instant::now();
+        let cached = database
+            .find_cached_chapters(&manga_ids[0], &storage, false)
+            .await
+            .unwrap();
+        let downloaded = cached.iter().filter(|chapter| chapter.downloaded).count();
+        println!(
+            "cached chapters: {} rows ({} downloaded) in {:.1} ms",
+            cached.len(),
+            downloaded,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+
+        let started = Instant::now();
+        for number in 100..200 {
+            let chapter_id = ChapterId::new(manga_ids[1].clone(), format!("ch{number:03}"));
+            database
+                .mark_chapter_as_read(&chapter_id, Some(true))
+                .await
+                .unwrap();
+        }
+        println!(
+            "single chapter marks: 100 in {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+
         let rss = std::fs::read_to_string("/proc/self/status")
             .ok()
             .and_then(|s| {
