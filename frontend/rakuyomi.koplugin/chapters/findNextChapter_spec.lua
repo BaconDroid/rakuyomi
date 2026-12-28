@@ -1,23 +1,6 @@
 ---@diagnostic disable: undefined-global, undefined-field
 local findNextChapter = require('chapters/findNextChapter')
-
---- @return Chapter
-local function makeChapter(fields)
-  local chapter = {
-    source_id = 'test',
-    manga_id = 'test',
-    downloaded = false,
-    read = false,
-    id = 'id-' .. (fields.volume_num or 'unknown') .. '-' .. (fields.chapter_num or 'unknown'),
-    scanlator = 'test'
-  }
-
-  for key, value in pairs(fields) do
-    chapter[key] = value
-  end
-
-  return chapter
-end
+local makeChapter = require('chapters/chapterFixture')
 
 describe('findNextChapter', function()
   it('should be nil when there is a single chapter', function()
@@ -103,9 +86,77 @@ describe('findNextChapter', function()
     local current_chapter = chapters[1]
     local expected_next_chapter = chapters[2]
 
-    local next_chapter = findNextChapter(chapters, current_chapter)
+    local next_chapter = findNextChapter(chapters, current_chapter, false)
 
     assert.equal(expected_next_chapter, next_chapter)
+  end)
+
+  it('reads the direction from an ascending list when the caller passes none', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1 }),
+      makeChapter({ volume_num = 1, chapter_num = 2 }),
+      makeChapter({ volume_num = 1, chapter_num = 3 }),
+    }
+
+    -- Only an unnumbered chapter exercises the positional fallback, so put one
+    -- in and nothing else the number/date logic can use.
+    local unnumbered = makeChapter({ volume_num = 1, title = '?' })
+    unnumbered.chapter_num = nil
+    table.insert(chapters, 2, unnumbered)
+
+    -- The list climbs 1, ?, 2, 3: ascending, so the chapter after the
+    -- unnumbered entry is the one at the following index.
+    local next_chapter = findNextChapter(chapters, chapters[2])
+
+    assert.equal(chapters[3], next_chapter)
+  end)
+
+  it('continues into the next volume when chapter numbers restart', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1, scanlator = 'a' }),
+      makeChapter({ volume_num = 1, chapter_num = 2, scanlator = 'a' }),
+      makeChapter({ volume_num = 2, chapter_num = 1, scanlator = 'c' }),
+      makeChapter({ volume_num = 2, chapter_num = 2, scanlator = 'b' }),
+    }
+
+    assert.equal(chapters[3], findNextChapter(chapters, chapters[2]))
+    assert.equal(chapters[4], findNextChapter(chapters, chapters[3]))
+  end)
+
+  it('keeps the chapter-only order in a mixed list with some volumes', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 1 }),
+      makeChapter({ volume_num = 1, chapter_num = 2 }),
+      makeChapter({ title = 'c3', id = 'c3' }),
+      makeChapter({ volume_num = 1, chapter_num = 4 }),
+      makeChapter({ title = 'Bonus', id = 'bonus' }),
+    }
+    chapters[3].chapter_num = 3
+
+    assert.equal(chapters[3], findNextChapter(chapters, chapters[2]))
+    assert.equal(chapters[4], findNextChapter(chapters, chapters[3]))
+  end)
+
+  it('keeps date candidates separate from numbered candidates', function()
+    --- @type Chapter[]
+    local chapters = {
+      makeChapter({ volume_num = 1, chapter_num = 2, last_updated = 100 }),
+      makeChapter({ volume_num = 2, last_updated = 200 }),
+      makeChapter({ volume_num = 2, chapter_num = 1, last_updated = 300 }),
+    }
+
+    assert.equal(chapters[2], findNextChapter(chapters, chapters[1]))
+  end)
+
+  it('returns nil when the current chapter is not in the list', function()
+    local chapters = { makeChapter({ chapter_num = 1 }) }
+    local missing = makeChapter({ volume_num = 9, chapter_num = 9 })
+    missing.chapter_num = nil
+
+    assert.is_nil(findNextChapter(chapters, missing))
   end)
 
   it('should pick the closest chapter published after the current one when numbers are unknown', function()
