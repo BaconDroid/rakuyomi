@@ -5,9 +5,8 @@ local logger = require("logger")
 local _ = require("gettext+")
 local OfflineAlertDialog = require("OfflineAlertDialog")
 
-local Backend = require("Backend")
+local BackendStart = require("BackendStart")
 local CbzDocument = require("extensions/CbzDocument")
-local ErrorDialog = require("ErrorDialog")
 local LibraryView = require("LibraryView")
 local MangaReader = require("MangaReader")
 local Testing = require("testing")
@@ -62,37 +61,16 @@ function Rakuyomi:addToMainMenu(menu_items)
   }
 end
 
-function Rakuyomi:showErrorDialog()
-  ErrorDialog:show(
-    _("Oops!") .. _("Rakuyomi encountered an issue while starting up!") .. "\n" ..
-    _("Here are some messages that might help identify the problem:") .. "\n\n" ..
-    Backend.getLogs(),
-    function()
-      Backend.cleanup()
-      Backend.getBackend()
-    end
-  )
-end
-
 ---@class OpenOptions
 ---@field hideTopClose? boolean - Whether to hide the top close button
 ---@field focus_manga_id? string
 ---@field focus_manga_source_id? string
 ---@param options OpenOptions?
 function Rakuyomi:openLibraryView(options)
-  Backend.getBackend()
-  if not Backend.getInitialized() then
-    self:showErrorDialog()
-
-    return
-  end
-
-  LibraryView:fetchAndShow(nil, nil, options)
-  OfflineAlertDialog:showIfOffline()
-end
-
-function Rakuyomi:openFromToolbar()
-  self:openLibraryView()
+  BackendStart.whenReady(function()
+    LibraryView:fetchAndShow(nil, nil, options)
+    OfflineAlertDialog:showIfOffline()
+  end)
 end
 
 return Rakuyomi
