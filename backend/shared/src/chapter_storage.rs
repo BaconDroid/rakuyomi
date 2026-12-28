@@ -30,7 +30,7 @@ pub struct ChapterStorage {
     /// new location.
     ram_size_mb: Option<usize>,
     tmpfs_mount_error: Option<String>,
-    storage_size_limit: Size,
+    storage_size_limit: Arc<AtomicU64>,
     cached_storage_size: Arc<AtomicU64>,
     persist_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -58,7 +58,7 @@ impl Clone for ChapterStorage {
             ram_enabled: self.ram_enabled,
             ram_size_mb: self.ram_size_mb,
             tmpfs_mount_error: self.tmpfs_mount_error.clone(),
-            storage_size_limit: self.storage_size_limit,
+            storage_size_limit: Arc::clone(&self.storage_size_limit),
             cached_storage_size: Arc::clone(&self.cached_storage_size),
             persist_lock: Arc::clone(&self.persist_lock),
         }
@@ -75,6 +75,23 @@ impl ChapterStorage {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    fn size_limit(&self) -> Size {
+        Size::from_bytes(self.storage_size_limit.load(Ordering::Relaxed))
+    }
+
+    fn subtract_stored_size(&self, bytes: u64) {
+        let _ =
+            self.cached_storage_size
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                    Some(current.saturating_sub(bytes))
+                });
+    }
+
+    pub fn set_storage_size_limit(&self, limit: Size) {
+        self.storage_size_limit
+            .store(limit.bytes().max(0) as u64, Ordering::Relaxed);
     }
 
     pub fn new(
@@ -107,7 +124,7 @@ impl ChapterStorage {
             ram_enabled,
             ram_size_mb: None,
             tmpfs_mount_error: None,
-            storage_size_limit,
+            storage_size_limit: Arc::new(AtomicU64::new(storage_size_limit.bytes().max(0) as u64)),
             cached_storage_size: Arc::new(AtomicU64::new(0)),
             persist_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
@@ -442,11 +459,17 @@ impl ChapterStorage {
                 "path traversal denied",
             ));
         }
-        // Get metadata before removal
-        let file_size = if tmpfs {
-            None
-        } else {
+        // Get metadata before removal. Only persistent chapter files are
+        // counted: not tmpfs files and not the `.errors` sidecars.
+        let counted = !tmpfs
+            && file_path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| CHAPTER_FILE_EXTENSION.contains(&ext));
+        let file_size = if counted {
             std::fs::metadata(&file_path).ok().map(|m| m.len())
+        } else {
+            None
         };
 
         // Perform the deletion
@@ -457,7 +480,7 @@ impl ChapterStorage {
 
         // Update cache only after successful removal
         if let Some(size) = file_size {
-            self.cached_storage_size.fetch_sub(size, Ordering::Relaxed);
+            self.subtract_stored_size(size);
         }
 
         Ok(())
@@ -739,24 +762,22 @@ impl ChapterStorage {
         use_ram: bool,
     ) -> Result<PathBuf> {
         let _persist_guard = self.persist_lock.lock().await;
+        let to_ram = use_ram && self.ram_enabled;
+        let storage_size_limit = self.size_limit();
         let mut current_size = self.cached_storage_size();
         let persisted_chapter_size = Size::from_bytes(temporary_file.as_file().metadata()?.len());
 
-        while current_size + persisted_chapter_size > self.storage_size_limit {
+        while !to_ram && current_size + persisted_chapter_size > storage_size_limit {
             debug!(
-                "persist_chapter: current storage is {current_size}/{}, new persisted chapter is \
-                {persisted_chapter_size}, attempting to evict",
-                self.storage_size_limit
+                "persist_chapter: current storage is {current_size}/{storage_size_limit}, new \
+                persisted chapter is {persisted_chapter_size}, attempting to evict"
             );
 
             let evicted_bytes = self
                 .evict_least_recently_modified_chapter()
                 .await
                 .with_context(|| format!(
-                    "while attempting to bring the storage size under the {} limit (current size: {}, persisted chapter size: {})",
-                    self.storage_size_limit,
-                    current_size,
-                    persisted_chapter_size,
+                    "while attempting to bring the storage size under the {storage_size_limit} limit (current size: {current_size}, persisted chapter size: {persisted_chapter_size})",
                 ))?;
 
             if evicted_bytes == 0 {
@@ -764,11 +785,7 @@ impl ChapterStorage {
             }
             let current_bytes = current_size.bytes() as u64;
             current_size = Size::from_bytes(current_bytes.saturating_sub(evicted_bytes));
-            let _ =
-                self.cached_storage_size
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |size| {
-                        Some(size.saturating_sub(evicted_bytes))
-                    });
+            self.subtract_stored_size(evicted_bytes);
         }
 
         // Persist using the new path format
@@ -776,9 +793,11 @@ impl ChapterStorage {
         Self::persist_into(temporary_file, &path)?;
 
         // Update cache with new file size
-        if let Ok(metadata) = std::fs::metadata(&path) {
-            self.cached_storage_size
-                .fetch_add(metadata.len(), Ordering::Relaxed);
+        if !to_ram {
+            if let Ok(metadata) = std::fs::metadata(&path) {
+                self.cached_storage_size
+                    .fetch_add(metadata.len(), Ordering::Relaxed);
+            }
         }
 
         if !errors.is_empty() {
@@ -1160,6 +1179,51 @@ mod tests {
             .decode()
             .unwrap();
         (img.width(), img.height())
+    }
+
+    #[test]
+    fn clones_share_an_updated_size_limit() {
+        let dir = tempdir().unwrap();
+        let storage =
+            ChapterStorage::new(dir.path().to_path_buf(), Size::from_mebibytes(100.0), false)
+                .unwrap();
+        let clone = storage.clone();
+        storage.set_storage_size_limit(Size::from_mebibytes(2.0));
+        assert_eq!(
+            clone.size_limit().bytes(),
+            Size::from_mebibytes(2.0).bytes()
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_an_errors_file_leaves_the_size_counter_alone() {
+        let dir = tempdir().unwrap();
+        let storage =
+            ChapterStorage::new(dir.path().to_path_buf(), Size::from_mebibytes(100.0), false)
+                .unwrap();
+        let chapter_id = ChapterId::from_strings(
+            "source".to_string(),
+            "manga".to_string(),
+            "chapter".to_string(),
+        );
+        let staging = tempdir().unwrap();
+        let temporary_file = NamedTempFile::new_in(staging.path()).unwrap();
+        fs::write(temporary_file.path(), b"chapter bytes").unwrap();
+        let persisted = storage
+            .persist_chapter(&chapter_id, false, temporary_file, &vec![], false)
+            .await
+            .unwrap();
+        let stored = storage.stored_size_bytes();
+        let errors = storage.errors_source_path(&persisted).unwrap();
+        fs::write(&errors, b"{}").unwrap();
+        storage
+            .delete_filename(
+                errors.file_name().unwrap().to_string_lossy().into_owned(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(storage.stored_size_bytes(), stored);
     }
 
     #[tokio::test]
