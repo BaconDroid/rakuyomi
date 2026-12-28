@@ -591,8 +591,9 @@ function LibraryView:onContextMenuChoice(item)
         callback = function() return closeThen(dialog_context_menu, function()
           Trapper:wrap(function()
             local onReturnCallback = self:returnCallback()
-            MangaInfoWidget:fetchAndShow(manga, onReturnCallback)
-            UIManager:close(self)
+            if MangaInfoWidget:fetchAndShow(manga, onReturnCallback) then
+              UIManager:close(self)
+            end
           end)
         end) end
       },

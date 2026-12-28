@@ -433,6 +433,7 @@ function MenuItemCover:genCover(wleft_width, wleft_height)
     wimage:_loadfile()
     local image_size = wimage:getSize() -- get final widget size
     local _, _, scale_factor = getCachedCoverSize(image_size.w, image_size.h, wleft_width, wleft_height)
+    wimage:free()
 
     wimage = ImageWidget:new {
       file = cover_path,

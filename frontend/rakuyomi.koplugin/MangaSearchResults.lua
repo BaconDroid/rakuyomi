@@ -425,8 +425,9 @@ function MangaSearchResults:onContextMenuChoice(item)
         text = Icons.INFO .. " " .. _("Details"),
         callback = function() return closeThen(dialog, function()
           Trapper:wrap(function()
-            MangaInfoWidget:fetchAndShow(manga, function() self:_reopen() end)
-            UIManager:close(self)
+            if MangaInfoWidget:fetchAndShow(manga, function() self:_reopen() end) then
+              UIManager:close(self)
+            end
           end)
         end) end
       }
