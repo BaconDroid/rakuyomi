@@ -9,9 +9,8 @@ local allChaptersNumbered = require('chapters/allChaptersNumbered')
 --- @param current_chapter Chapter The current chapter.
 --- @param is_desc boolean? Whether the chapter list is sorted newest first.
 --- @param want_next boolean Whether to look for the next rather than previous chapter.
---- @param require_index boolean Whether a missing chapter index raises instead of returning nil.
 --- @return Chapter|nil chapter The adjacent chapter, if found, or nil.
-local function findAdjacentChapter(chapters, current_chapter, is_desc, want_next, require_index)
+local function findAdjacentChapter(chapters, current_chapter, is_desc, want_next)
   local best_numbered = nil
   local best_dated = nil
   local compare_volumes = allChaptersNumbered(chapters)
@@ -79,10 +78,6 @@ local function findAdjacentChapter(chapters, current_chapter, is_desc, want_next
 
   local index = findChapterIndex(chapters, current_chapter)
   if index == nil then
-    if require_index then
-      assert(index ~= nil)
-    end
-
     return nil
   end
 
