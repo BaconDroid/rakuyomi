@@ -27,21 +27,16 @@ pub fn register_defaults_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
     Ok(())
 }
 
-#[allow(dead_code)]
 enum ResultContext {
-    Success,
     InvalidKey,
     InvalidValue,
-    FailedEncoding,
     FailedDecoding,
 }
 impl From<ResultContext> for i32 {
     fn from(result: ResultContext) -> Self {
         match result {
-            ResultContext::Success => 0,
             ResultContext::InvalidKey => -1,
             ResultContext::InvalidValue => -2,
-            ResultContext::FailedEncoding => -3,
             ResultContext::FailedDecoding => -4,
         }
     }
@@ -65,7 +60,7 @@ fn get(mut caller: Caller<'_, WasmStore>, key: Option<String>) -> Result<i32> {
             return Ok(ResultContext::InvalidValue.into());
         };
 
-        let pointer = wasm_store.store_std_value(Parc::from(Value::from(value)), None);
+        let pointer = wasm_store.store_std_value(Parc::from(Value::from(value)));
         wasm_store.mark_str_encode(pointer);
 
         return Ok(pointer as i32);
@@ -75,17 +70,16 @@ fn get(mut caller: Caller<'_, WasmStore>, key: Option<String>) -> Result<i32> {
     {
         // FIXME actually implement a defaults system
         if key == "languages" {
-            return Ok(wasm_store.store_std_value(
-                Value::from(wasm_store.settings.languages.clone()).into(),
-                None,
-            ) as i32);
+            return Ok(wasm_store
+                .store_std_value(Value::from(wasm_store.settings.languages.clone()).into())
+                as i32);
         }
 
         let Some(value) = wasm_store.source_settings.get(&key) else {
             return Ok(ResultContext::InvalidValue.into());
         };
 
-        let pointer = wasm_store.store_std_value(Parc::from(Value::from(value)), None);
+        let pointer = wasm_store.store_std_value(Parc::from(Value::from(value)));
         wasm_store.mark_str_encode(pointer);
         Ok(pointer as i32)
     }

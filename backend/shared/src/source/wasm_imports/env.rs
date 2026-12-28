@@ -1,5 +1,5 @@
 use anyhow::Result;
-use log::{error, info};
+use log::error;
 use wasm_macros::{aidoku_wasm_function, register_wasm_function};
 use wasm_shared::{
     get_memory,
@@ -18,17 +18,7 @@ pub fn register_env_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
 
 #[aidoku_wasm_function]
 fn print(caller: Caller<'_, WasmStore>, string: Option<String>) -> Result<()> {
-    let string = string.unwrap_or_default();
-    let wasm_store = caller.data();
-
-    info!("{}: env.print: {string}", wasm_store.id);
-    #[cfg(not(feature = "all"))]
-    (anyhow::Context::context(
-        crate::source::wasm_imports::next::env::LOG_PRINT.get(),
-        "Please set LOG_PRINT",
-    )?)(&caller, &string)?;
-
-    Ok(())
+    crate::source::wasm_imports::next::env::print(caller, string)
 }
 
 #[derive(thiserror::Error, Debug)]

@@ -30,7 +30,7 @@ use std::{
         Arc, Mutex,
     },
     thread::JoinHandle,
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 
 use anyhow::{anyhow, bail, Context as _, Result};
@@ -50,9 +50,11 @@ use crate::{
     resource_usage::ResourceRegistry,
     settings::SourceSettingValue,
     source::{
+        manga_to_aidoku,
         model::{Chapter, Manga, Page, SettingDefinition},
+        probe_cache,
         source_settings::SourceSettings,
-        BlockingSource, SourceFeatures, SourceInfo, SourceManifest, SourceMeta,
+        SourceFeatures, SourceInfo, SourceManifest,
     },
     source_manager::SourceManager,
     util::DEFAULT_USER_AGENT,
@@ -181,13 +183,13 @@ pub struct ApkProbe {
     /// `eu.kanade.tachiyomi.extension.vi.cuutruyenmoe`).
     pub package_id: String,
     /// The `AndroidManifest` `versionName` (e.g. `1.6.8`), when declared.
-    /// `serde(default)` keeps probe caches written before this field was
-    /// introduced readable.
-    #[serde(default)]
     pub version_name: Option<String>,
     /// The `(name, lang, supports_latest)` triple of every source bundled
     /// in the APK.
     pub sources: Vec<(String, String, bool)>,
+    /// Website URLs in the same order as `sources`.
+    #[serde(default)]
+    pub base_urls: Vec<String>,
     /// Preference definitions materialised by the APK's sources.
     pub setting_definitions: Vec<SettingDefinition>,
 }
@@ -203,19 +205,17 @@ struct ProbeCache {
 }
 
 fn probe_cache_path(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let stem = name.strip_suffix(KEIYOUSHI_FILE_SUFFIX).unwrap_or(name);
-    path.with_file_name(format!("{stem}{KEIYOUSHI_PROBE_SUFFIX}"))
+    probe_cache::path(path, &[KEIYOUSHI_FILE_SUFFIX], KEIYOUSHI_PROBE_SUFFIX)
 }
 
 /// Returns the cached probe when it matches the APK fingerprint on disk.
 fn read_probe_cache(path: &Path, apk_len: u64, apk_mtime_ns: u128) -> Option<ApkProbe> {
     let contents = fs::read_to_string(probe_cache_path(path)).ok()?;
     let cache: ProbeCache = serde_json::from_str(&contents).ok()?;
-    (cache.apk_len == apk_len && cache.apk_mtime_ns == apk_mtime_ns).then_some(cache.probe)
+    (cache.apk_len == apk_len
+        && cache.apk_mtime_ns == apk_mtime_ns
+        && cache.probe.base_urls.len() == cache.probe.sources.len())
+    .then_some(cache.probe)
 }
 
 /// Persists the probe next to the APK. Failures are logged, never fatal:
@@ -226,12 +226,7 @@ fn write_probe_cache(path: &Path, apk_len: u64, apk_mtime_ns: u128, probe: &ApkP
         apk_mtime_ns,
         probe: probe.clone(),
     };
-    let result = serde_json::to_vec(&cache)
-        .map_err(anyhow::Error::from)
-        .and_then(|bytes| fs::write(probe_cache_path(path), bytes).map_err(anyhow::Error::from));
-    if let Err(err) = result {
-        log::warn!("failed to write probe cache for {}: {err}", path.display());
-    }
+    probe_cache::write(path, &probe_cache_path(path), &cache);
 }
 
 /// Boots the extension APK once, wiring its HTTP callback to the RakuYomi
@@ -535,10 +530,23 @@ fn handle_request(
         }
     };
     result.map_err(|e| {
-        format!(
-            "keiyoushi extension call failed: {}",
-            engine.ext.describe_error(&e)
-        )
+        let described = engine.ext.describe_error(&e);
+
+        // A resolution failure is the common case worth explaining, and its raw
+        // form is the interpreter's internal wording: readable to nobody. Keep it
+        // for the log, where a bug report can find it, and lead with the meaning.
+        if matches!(e, dexvm::vm::error::JvmError::Resolution(_)) {
+            // warn, not debug: the default logging configuration filters debug,
+            // and this descriptor is the only record of which method failed.
+            log::warn!("keiyoushi resolution failure: {described}");
+
+            return "keiyoushi extension call failed: the extension called something the bundled \
+                    JVM interpreter could not resolve. Not every extension can run here; try an \
+                    Aidoku, LNReader or MangaYomi source for the same site"
+                .to_string();
+        }
+
+        format!("keiyoushi extension call failed: {described}")
     })
 }
 
@@ -572,14 +580,7 @@ impl KeiyoushiSource {
         // The APK is only booted when the probe cache is missing or stale;
         // booting happens again on the first actual call (`with_engine`),
         // so load time never runs the VM.
-        let metadata = fs::metadata(path)
-            .with_context(|| format!("failed to stat extension file {}", path.display()))?;
-        let apk_len = metadata.len();
-        let apk_mtime_ns = metadata
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos());
+        let (apk_len, apk_mtime_ns) = probe_cache::fingerprint(path, "extension file")?;
         let probe = match apk_mtime_ns.and_then(|mtime| read_probe_cache(path, apk_len, mtime)) {
             Some(probe) => probe,
             None => {
@@ -609,17 +610,9 @@ impl KeiyoushiSource {
         // The meta file records where the extension was installed from and,
         // for multi-source APKs, which bundled languages were selected at
         // install time; a missing selection keeps every bundled source.
-        let (source_of_source, selected_languages) = {
-            let meta_file = BlockingSource::meta_source_path(path)?;
-            if meta_file.exists() {
-                let meta: SourceMeta = serde_json::from_str(
-                    &fs::read_to_string(&meta_file)
-                        .with_context(|| format!("failed to read meta file {:?}", meta_file))?,
-                )?;
-                (meta.source_of_source, meta.languages)
-            } else {
-                (None, None)
-            }
+        let (source_of_source, selected_languages) = match probe_cache::read_meta(path)? {
+            Some(meta) => (meta.source_of_source, meta.languages),
+            None => (None, None),
         };
 
         let single = probe.sources.len() == 1;
@@ -673,7 +666,7 @@ impl KeiyoushiSource {
                 manifest,
                 setting_definitions: probe.setting_definitions.clone(),
                 features: SourceFeatures::default(),
-                base_url: String::new(),
+                base_url: probe.base_urls.get(index).cloned().unwrap_or_default(),
                 name: name.clone(),
                 lang: lang.clone(),
                 supports_latest: *supports_latest,
@@ -850,12 +843,13 @@ impl KeiyoushiSource {
         }
     }
 
-    /// Implements `get_image_request`: image URLs carry their own
-    /// authentication parameters, so a plain GET with the shared
-    /// user-agent and the per-domain cookie store is enough.
+    /// Implements `get_image_request` with the source site's Referer,
+    /// shared user-agent and per-domain cookies.
     ///
-    /// # TODO
-    /// maybe is deadcode because matches in chapter_downloader only call fetch_page_image
+    /// Chapter page images do not go through this path: the downloader sends
+    /// Keiyoushi pages through [`Self::fetch_page_image`] so the extension's
+    /// own client and its interceptors run. This method covers the direct
+    /// requests built on the source's behalf, such as cover downloads.
     pub fn get_image_request(
         &self,
         url: Url,
@@ -870,9 +864,17 @@ impl KeiyoushiSource {
             reqwest::header::USER_AGENT,
             reqwest::header::HeaderValue::from_static(DEFAULT_USER_AGENT),
         );
-        if let Some(host) = url.host_str() {
+        if let Ok(base_url) = Url::parse(&self.base_url) {
+            if matches!(base_url.scheme(), "http" | "https") {
+                let origin = format!("{}/", base_url.origin().ascii_serialization());
+                if let Ok(referer) = reqwest::header::HeaderValue::from_str(&origin) {
+                    header_map.insert(reqwest::header::REFERER, referer);
+                }
+            }
+        }
+        if url.host_str().is_some() {
             let (_override_ua, cookie_value) =
-                crate::cookie_store::get_user_agent_and_cookie_header(host);
+                crate::cookie_store::get_user_agent_and_cookie_header_for_url(&url);
             if let Some(cookies) = cookie_value {
                 if let Ok(header) = reqwest::header::HeaderValue::from_str(&cookies) {
                     header_map.insert(reqwest::header::COOKIE, header);
@@ -981,27 +983,6 @@ impl KeiyoushiSource {
     }
 }
 
-/// Converts a rakuyomi manga to the aidoku representation used by the
-/// next-SDK shaped results.
-fn manga_to_aidoku(manga: Manga) -> aidoku::Manga {
-    aidoku::Manga {
-        key: manga.id.clone(),
-        title: manga.title.unwrap_or_default(),
-        cover: manga.cover_url.map(|u| u.to_string()),
-        artists: manga.artist.map(|a| vec![a]),
-        authors: manga.author.map(|a| vec![a]),
-        description: manga.description,
-        url: manga.url.map(|u| u.to_string()),
-        tags: manga.tags,
-        status: aidoku::MangaStatus::Unknown,
-        content_rating: aidoku::ContentRating::Unknown,
-        viewer: aidoku::Viewer::Unknown,
-        update_strategy: aidoku::UpdateStrategy::Never,
-        next_update_time: None,
-        chapters: None,
-    }
-}
-
 /// Boots an extension APK once and collects the metadata shared by all of
 /// its bundled sources: the manifest package id, the source names/languages
 /// and the preference definitions.
@@ -1020,11 +1001,22 @@ fn probe_apk(bytes: &[u8]) -> Result<ApkProbe> {
         bail!("keiyoushi extension bundles no sources");
     }
     let mut out = Vec::with_capacity(sources.len());
+    let mut base_urls = Vec::with_capacity(sources.len());
     for source in &sources {
         let name = ext.source_name(source)?;
         let lang = ext.source_lang(source)?;
         let supports_latest = ext.supports_latest(source)?;
+        let base_url = match ext.source_base_url(source) {
+            Ok(base_url) => base_url,
+            Err(err) => {
+                // The site URL only feeds the Referer of direct image
+                // requests; a source without one still works.
+                log::warn!("keiyoushi: could not read the base URL of source `{name}`: {err}");
+                String::new()
+            }
+        };
         out.push((name, lang, supports_latest));
+        base_urls.push(base_url);
     }
     let defs = ext
         .preference_definitions(&sources[0])
@@ -1036,6 +1028,7 @@ fn probe_apk(bytes: &[u8]) -> Result<ApkProbe> {
         package_id,
         version_name,
         sources: out,
+        base_urls,
         setting_definitions: defs,
     })
 }
@@ -1307,9 +1300,53 @@ mod tests {
             package_id: "eu.kanade.tachiyomi.extension.en.mangapill".to_string(),
             version_name: Some("1.4.9".to_string()),
             sources: vec![("MangaPill".to_string(), "en".to_string(), true)],
+            base_urls: vec!["https://mangapill.com".to_string()],
             setting_definitions: vec![],
         };
         write_probe_cache(&apk, 14, 12345, &probe);
+        let raw = fs::read_to_string(probe_cache_path(&apk)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut keys: Vec<&str> = json
+            .as_object()
+            .expect("probe cache should be a JSON object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["apk_len", "apk_mtime_ns", "probe"]);
+        assert_eq!(json["apk_len"], 14);
+        assert_eq!(json["apk_mtime_ns"], 12345);
+        let mut probe_keys: Vec<&str> = json["probe"]
+            .as_object()
+            .expect("probe should be a JSON object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        probe_keys.sort_unstable();
+        assert_eq!(
+            probe_keys,
+            [
+                "base_urls",
+                "package_id",
+                "setting_definitions",
+                "sources",
+                "version_name"
+            ]
+        );
+        assert_eq!(
+            json["probe"]["package_id"],
+            "eu.kanade.tachiyomi.extension.en.mangapill"
+        );
+        assert_eq!(json["probe"]["version_name"], "1.4.9");
+        assert_eq!(
+            json["probe"]["sources"],
+            serde_json::json!([["MangaPill", "en", true]])
+        );
+        assert_eq!(
+            json["probe"]["base_urls"],
+            serde_json::json!(["https://mangapill.com"])
+        );
+        assert_eq!(json["probe"]["setting_definitions"], serde_json::json!([]));
         let cached = read_probe_cache(&apk, 14, 12345).expect("cache should hit");
         assert_eq!(cached.package_id, probe.package_id);
         assert_eq!(cached.sources, probe.sources);
@@ -1325,6 +1362,64 @@ mod tests {
             read_probe_cache(&apk, 14, 12345).is_some(),
             "cached value survives reads"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_probe_cache_requires_matching_base_url_count() {
+        let dir = std::env::temp_dir().join(format!(
+            "rakuyomi-keiyoushi-probe-counts-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let apk = dir.join("eu.kanade.tachiyomi.extension.en.mangapill.keiyoushi.apk");
+        fs::write(&apk, b"fake apk bytes").unwrap();
+        let too_few_urls = ApkProbe {
+            package_id: "eu.kanade.tachiyomi.extension.en.mangapill".to_string(),
+            version_name: None,
+            sources: vec![
+                ("MangaPill".to_string(), "en".to_string(), true),
+                ("MangaPill Alt".to_string(), "en".to_string(), false),
+            ],
+            base_urls: vec!["https://mangapill.com".to_string()],
+            setting_definitions: vec![],
+        };
+        write_probe_cache(&apk, 14, 12345, &too_few_urls);
+        assert!(
+            read_probe_cache(&apk, 14, 12345).is_none(),
+            "base_urls shorter than sources"
+        );
+        let too_many_urls = ApkProbe {
+            package_id: "eu.kanade.tachiyomi.extension.en.mangapill".to_string(),
+            version_name: None,
+            sources: vec![("MangaPill".to_string(), "en".to_string(), true)],
+            base_urls: vec![
+                "https://mangapill.com".to_string(),
+                "https://mangapill.example".to_string(),
+            ],
+            setting_definitions: vec![],
+        };
+        write_probe_cache(&apk, 14, 12345, &too_many_urls);
+        assert!(
+            read_probe_cache(&apk, 14, 12345).is_none(),
+            "base_urls longer than sources"
+        );
+        let matched = ApkProbe {
+            package_id: "eu.kanade.tachiyomi.extension.en.mangapill".to_string(),
+            version_name: None,
+            sources: vec![
+                ("MangaPill".to_string(), "en".to_string(), true),
+                ("MangaPill Alt".to_string(), "en".to_string(), false),
+            ],
+            base_urls: vec![
+                "https://mangapill.com".to_string(),
+                "https://mangapill.example".to_string(),
+            ],
+            setting_definitions: vec![],
+        };
+        write_probe_cache(&apk, 14, 12345, &matched);
+        let cached = read_probe_cache(&apk, 14, 12345).expect("matching counts should hit");
+        assert_eq!(cached.base_urls, matched.base_urls);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1721,15 +1816,6 @@ mod tests {
                 "sibling source sharing the APK must be unregistered too"
             );
         }
-    }
-
-    fn dump_probe_definitions() {
-        let apk = std::env::var("RAKUYOMI_APK").unwrap();
-        let probe = probe_apk(&std::fs::read(&apk).unwrap()).unwrap();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&probe.setting_definitions).unwrap()
-        );
     }
 
     #[test]

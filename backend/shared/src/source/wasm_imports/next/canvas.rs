@@ -48,16 +48,12 @@ enum ResultContext {
     Success,
     InvalidContext,
     InvalidImagePointer,
-    #[allow(dead_code)]
-    InvalidImage,
     // InvalidSrcRec,
     // InvalidResult,
-    // InvalidBounds,
     InvalidPath,
     InvalidStyle,
     InvalidString,
     InvalidFont,
-    #[allow(dead_code)]
     InvalidData,
     FontLoadFailed,
 }
@@ -67,10 +63,6 @@ impl From<ResultContext> for i32 {
             ResultContext::Success => 0,
             ResultContext::InvalidContext => -1,
             ResultContext::InvalidImagePointer => -2,
-            ResultContext::InvalidImage => -3,
-            // Result::InvalidSrcRec => -4,
-            // Result::InvalidResult => -5,
-            // Result::InvalidBounds => -6,
             ResultContext::InvalidPath => -7,
             ResultContext::InvalidStyle => -8,
             ResultContext::InvalidString => -9,
@@ -509,7 +501,7 @@ fn get_image_data(mut caller: Caller<'_, WasmStore>, img_id: i32) -> Result<i32>
         png_data
     };
 
-    Ok(store.store_std_value(Value::Vec(png_data).into(), None) as i32)
+    Ok(store.store_std_value(Value::Vec(png_data).into()) as i32)
 }
 #[aidoku_wasm_function]
 fn get_image_width(mut caller: Caller<'_, WasmStore>, img_id: i32) -> Result<f32> {

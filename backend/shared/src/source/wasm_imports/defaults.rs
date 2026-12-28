@@ -27,7 +27,7 @@ fn get(mut caller: Caller<'_, WasmStore>, key: Option<String>) -> Result<i32> {
             anyhow::bail!("invalid key {}", key)
         };
 
-        let pointer = wasm_store.store_std_value(Parc::from(Value::from(value)), None);
+        let pointer = wasm_store.store_std_value(Parc::from(Value::from(value)));
 
         return Ok(pointer as i32);
     }
@@ -36,10 +36,9 @@ fn get(mut caller: Caller<'_, WasmStore>, key: Option<String>) -> Result<i32> {
     {
         // FIXME actually implement a defaults system
         if key == "languages" {
-            return Ok(wasm_store.store_std_value(
-                Value::from(wasm_store.settings.languages.clone()).into(),
-                None,
-            ) as i32);
+            return Ok(wasm_store
+                .store_std_value(Value::from(wasm_store.settings.languages.clone()).into())
+                as i32);
         }
 
         let value = wasm_store
@@ -47,7 +46,7 @@ fn get(mut caller: Caller<'_, WasmStore>, key: Option<String>) -> Result<i32> {
             .get(&key)
             .context("key not found in source settings")?;
 
-        Ok(wasm_store.store_std_value(Parc::from(Value::from(value)), None) as i32)
+        Ok(wasm_store.store_std_value(Parc::from(Value::from(value))) as i32)
     }
 }
 

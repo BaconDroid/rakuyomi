@@ -50,17 +50,13 @@ pub fn register_net_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
     Ok(())
 }
 
-#[allow(dead_code)]
 enum ResultContext {
     Success,
     InvalidDescriptor,
-    InvalidString,
     InvalidMethod,
-    InvalidUrl,
     // InvalidHtml,
     // InvalidBufferSize,
     MissingData,
-    MissingResponse,
     // MissingUrl,
     RequestError,
     FailedMemoryWrite,
@@ -69,21 +65,7 @@ enum ResultContext {
 
 impl From<ResultContext> for Result<i32> {
     fn from(result: ResultContext) -> Self {
-        match result {
-            ResultContext::Success => Ok(0),
-            ResultContext::InvalidDescriptor => Ok(-1),
-            ResultContext::InvalidString => Ok(-2),
-            ResultContext::InvalidMethod => Ok(-3),
-            ResultContext::InvalidUrl => Ok(-4),
-            // Result::InvalidHtml => -5,
-            // Result::InvalidBufferSize => Ok(-6),
-            ResultContext::MissingData => Ok(-7),
-            ResultContext::MissingResponse => Ok(-8),
-            // Result::MissingUrl => Ok(-9),
-            ResultContext::RequestError => Ok(-10),
-            ResultContext::FailedMemoryWrite => Ok(-11),
-            ResultContext::NotAnImage => Ok(-12),
-        }
+        Ok(result.into())
     }
 }
 
@@ -92,14 +74,8 @@ impl From<ResultContext> for i32 {
         match result {
             ResultContext::Success => 0,
             ResultContext::InvalidDescriptor => -1,
-            ResultContext::InvalidString => -2,
             ResultContext::InvalidMethod => -3,
-            ResultContext::InvalidUrl => -4,
-            // Result::InvalidHtml => -5,
-            // Result::InvalidBufferSize => Ok(-6),
             ResultContext::MissingData => -7,
-            ResultContext::MissingResponse => -8,
-            // Result::MissingUrl => Ok(-9),
             ResultContext::RequestError => -10,
             ResultContext::FailedMemoryWrite => -11,
             ResultContext::NotAnImage => -12,

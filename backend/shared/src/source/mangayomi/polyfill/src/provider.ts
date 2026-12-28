@@ -9,7 +9,7 @@ export class MProvider {
         throw new Error("supportsLatest not implemented");
     }
     getHeaders(_url: string): Record<string, string> {
-        throw new Error("getHeaders not implemented");
+        return {};
     }
     async getPopular(_page: number): Promise<unknown> {
         throw new Error("getPopular not implemented");
