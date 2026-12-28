@@ -7,9 +7,9 @@ display.
 
 ## Requirements
 
-- **Python 3.11-3.13.** `pyproject.toml` allows 3.11 and newer, but
-  `pydantic-core` 2.27.2 only ships wheels for CPython 3.11-3.13 and does not
-  build on 3.14. `devenv.nix` uses Python 3.13.
+- **Python 3.13.** This is the version the tests are run with. `pyproject.toml`
+  allows 3.11 and newer, the lockfile pins `pydantic-core` 2.50.5, and
+  `devenv.nix` provides `python313Full`.
 - **KOReader plus the plugin**, provided by the `dev` script, which runs
   `nix run .#rakuyomi.koreader-with-plugin`. The driver launches `dev` and
   waits for the IPC socket, so `nix` and the devenv shell (for `dev` and

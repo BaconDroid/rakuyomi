@@ -15,7 +15,7 @@ body:
     attributes:
       label: RakuYomi version
       description: "`BUILD_INFO.json` inside the zip you installed."
-      placeholder: "1.45.1"
+      placeholder: "1.48.0"
     validations:
       required: true
 

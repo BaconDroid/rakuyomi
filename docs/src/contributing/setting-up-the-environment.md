@@ -39,3 +39,13 @@ After installing the recommended extensions, another prompt will show up - askin
 
 - `dev`: starts KOReader with the rakuyomi plugin built from source. Run this in your terminal when you want to test your changes.
 - `debug`: starts KOReader with the rakuyomi plugin, and attaches a Rust debugger to the `server` process. Use this when you need to debug issues in the server component.
+- `check-format`: checks the backend's Rust formatting with `cargo fmt --check`.
+- `check-lint`: runs `cargo clippy -- -D warnings` on the backend and checks the Lua frontend with `lua-language-server-check.py`.
+- `fix-rust-format`: formats the backend's Rust code with `cargo fmt --all`.
+- `fix-rust-lint`: applies `cargo clippy --fix` to the backend with warnings denied.
+- `docs`: serves the documentation with `mdbook serve --open`.
+- `prepare-sql-queries`: runs `tools/prepare-sqlx-queries.sh`.
+- `remote-install`: installs the plugin into a remote KOReader using `tools/install-into-remote-koreader.py`.
+- `remote-ssh`: opens an interactive SSH session to the remote KOReader at `REMOTE_KOREADER_HOST`, port `REMOTE_KOREADER_SSH_PORT`, forwarding any arguments.
+- `test-frontend`: runs the Lua frontend tests with `busted`.
+- `test-e2e`: installs the e2e test dependencies and runs `pytest` against a real KOReader instance. See `e2e-tests/README.md` for the requirements.
