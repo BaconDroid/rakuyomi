@@ -55,7 +55,6 @@ end
 --- @field key_events table<string, any>
 --- @field ges_events table<string, any>
 --- @field dimen boolean
---- @field close_callback fun() | nil
 --- @field new fun(self: FocusManager): FocusManager
 
 --- @class MangaInfoWidget : FocusManager
@@ -260,44 +259,27 @@ end
 
 function MangaInfoWidget:genMetadataGroup(manga, width)
   local widgets = {}
-  if manga.author ~= nil then
-    local text_author = TextBoxWidget:new {
-      text = manga.author,
+  local function add_text(widget, text, alignment, width_key)
+    table.insert(widgets, centered(widget:new {
+      text = text,
       face = self.small_font_face,
-      width = width,
-      alignment = "center",
-    }
-    table.insert(widgets, centered(text_author, width))
+      [width_key] = width,
+      alignment = alignment or "center",
+    }, width))
+  end
+  if manga.author ~= nil then
+    add_text(TextBoxWidget, manga.author, "center", "width")
   end
   if manga.artist ~= nil then
-    local text_artist = TextBoxWidget:new {
-      text = manga.artist,
-      face = self.small_font_face,
-      width = width,
-      alignment = "center",
-    }
-    table.insert(widgets, centered(text_artist, width))
+    add_text(TextBoxWidget, manga.artist, "center", "width")
   end
   if manga.tags ~= nil and #manga.tags > 0 then
-    local tags_text = table.concat(manga.tags, ", ")
-    local text_tags = TextBoxWidget:new {
-      text = "\n" .. tags_text,
-      face = self.small_font_face,
-      width = width,
-      alignment = "center",
-    }
-    table.insert(widgets, centered(text_tags, width))
+    add_text(TextBoxWidget, "\n" .. table.concat(manga.tags, ", "), "center", "width")
   end
   if manga.last_read ~= nil then
     local ts = parse_iso8601(manga.last_read)
     local last_read_str = ts and calcLastReadText(ts) or _("N/A")
-    local text_last_read = TextWidget:new {
-      text = T(_("Last read: %1"), last_read_str),
-      face = self.small_font_face,
-      max_width = width,
-      alignment = "right",
-    }
-    table.insert(widgets, centered(text_last_read, width))
+    add_text(TextWidget, T(_("Last read: %1"), last_read_str), "right", "max_width")
   end
   return widgets
 end
@@ -526,9 +508,6 @@ end
 function MangaInfoWidget:onClose(run_return_callback)
   -- NOTE: Flash on close to avoid ghosting, since we show an image.
   UIManager:close(self, "flashpartial")
-  if self.close_callback then
-    self.close_callback()
-  end
   if self.on_return_callback and run_return_callback ~= false then
     self.on_return_callback()
   end

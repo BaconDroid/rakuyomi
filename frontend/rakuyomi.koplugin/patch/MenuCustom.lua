@@ -1,4 +1,5 @@
 local Menu = require("widgets/Menu")
+local MenuItemGrid = require("patch/MenuItemGrid")
 
 local Device = require("device")
 local UIManager = require("ui/uimanager")
@@ -11,6 +12,44 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local Screen = Device.screen
 
 local MenuCustom = Menu:extend {}
+
+--- Builds the MenuItem fields shared by grid and list layouts.
+--- @param menu table
+--- @param MenuItem any
+--- @param item table
+--- @param extra table|nil List-only fields
+--- @return table
+local function newMenuItem(menu, MenuItem, item, extra)
+  local fields = {
+    idx = item.idx,
+    show_parent = menu.show_parent,
+    state_w = menu.state_w,
+    text = Menu.getMenuText(item),
+    manga_cover = item.manga_cover,
+    text_bgcolor = item.text_bgcolor,
+    bidi_wrap_func = item.bidi_wrap_func,
+    post_text = item.post_text,
+    mandatory = item.mandatory,
+    mandatory_func = item.mandatory_func,
+    mandatory_dim = item.mandatory_dim or item.dim,
+    mandatory_dim_func = item.mandatory_dim_func,
+    bold = menu.item_table.current == item.idx or item.bold == true,
+    dim = item.dim,
+    font_size = menu.font_size,
+    infont_size = menu.items_mandatory_font_size or (menu.font_size - 4),
+    dimen = menu.item_dimen:copy(),
+    entry = item,
+    menu = menu,
+    linesize = menu.linesize,
+    single_line = menu.single_line,
+    line_color = menu.line_color,
+    handle_hold_on_hold_release = menu.handle_hold_on_hold_release,
+  }
+  for key, value in pairs(extra or {}) do
+    fields[key] = value
+  end
+  return MenuItem:new(fields)
+end
 
 --- @param MenuItem any
 --- @param select_number number|nil
@@ -54,31 +93,7 @@ function MenuCustom:updateItems(MenuItem, select_number, no_recalculate_dimen)
             select_number = idx_in_page
           end
 
-          local item_tmp = MenuItem:new {
-            idx = index,
-            show_parent = self.show_parent,
-            state_w = self.state_w,
-            text = Menu.getMenuText(item),
-            manga_cover = item.manga_cover,
-            text_bgcolor = item.text_bgcolor,
-            bidi_wrap_func = item.bidi_wrap_func,
-            post_text = item.post_text,
-            mandatory = item.mandatory,
-            mandatory_func = item.mandatory_func,
-            mandatory_dim = item.mandatory_dim or item.dim,
-            mandatory_dim_func = item.mandatory_dim_func,
-            bold = self.item_table.current == index or item.bold == true,
-            dim = item.dim,
-            font_size = self.font_size,
-            infont_size = self.items_mandatory_font_size or (self.font_size - 4),
-            dimen = self.item_dimen:copy(),
-            entry = item,
-            menu = self,
-            linesize = self.linesize,
-            single_line = self.single_line,
-            line_color = self.line_color,
-            handle_hold_on_hold_release = self.handle_hold_on_hold_release,
-          }
+          local item_tmp = newMenuItem(self, MenuItem, item)
           table.insert(row_group, item_tmp)
         end
       end
@@ -101,40 +116,17 @@ function MenuCustom:updateItems(MenuItem, select_number, no_recalculate_dimen)
         shortcut_style = (idx < 11 or idx > 20) and "square" or "grey_square"
       end
 
-      local item_tmp = MenuItem:new {
-        idx = index,
-        show_parent = self.show_parent,
-        state_w = self.state_w,
-        text = Menu.getMenuText(item),
-        manga_cover = item.manga_cover,
-        text_bgcolor = item.text_bgcolor,
-        bidi_wrap_func = item.bidi_wrap_func,
-        post_text = item.post_text,
-        mandatory = item.mandatory,
-        mandatory_func = item.mandatory_func,
-        mandatory_dim = item.mandatory_dim or item.dim,
-        mandatory_dim_func = item.mandatory_dim_func,
-        bold = self.item_table.current == index or item.bold == true,
-        dim = item.dim,
-        font_size = self.font_size,
-        infont_size = self.items_mandatory_font_size or (self.font_size - 4),
-        dimen = self.item_dimen:copy(),
+      local item_tmp = newMenuItem(self, MenuItem, item, {
         shortcut = item_shortcut,
         shortcut_style = shortcut_style,
-        entry = item,
-        menu = self,
-        linesize = self.linesize,
-        single_line = self.single_line,
         multilines_forced = self.multilines_forced,
         multilines_show_more_text = multilines_show_more_text,
         items_max_lines = self.items_max_lines,
         truncate_left = self.truncate_left,
         align_baselines = self.align_baselines,
         with_dots = self.with_dots,
-        line_color = self.line_color,
         items_padding = self.items_padding,
-        handle_hold_on_hold_release = self.handle_hold_on_hold_release,
-      }
+      })
       table.insert(self.item_group, item_tmp)
       -- this is for focus manager
       table.insert(self.layout, { item_tmp })
@@ -183,16 +175,7 @@ function MenuCustom:_recalculateDimen(no_recalculate_dimen)
   local perpage
   local columns = self.grid_columns or 1
   if columns > 1 then
-    local show_title = G_reader_settings:readSetting("rakuyomi_grid_show_title", true)
-    local show_metadata = G_reader_settings:readSetting("rakuyomi_grid_show_metadata", true)
-    local grid_text_height
-    if show_title then
-      grid_text_height = Screen:scaleBySize(44)
-    elseif show_metadata then
-      grid_text_height = Screen:scaleBySize(20)
-    else
-      grid_text_height = 0
-    end
+    local grid_text_height = MenuItemGrid.getTextHeight()
 
     local rows = G_reader_settings:readSetting("rakuyomi_grid_rows")
     if rows == nil or rows < 1 then

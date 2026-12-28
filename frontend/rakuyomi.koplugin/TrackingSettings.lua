@@ -1,7 +1,6 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local Button = require("ui/widget/button")
 local FocusManager = require("widgets/FocusManagerWithTopZone")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -18,6 +17,7 @@ local Font = require("ui/font")
 local TextWidget = require("ui/widget/textwidget")
 local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
 local shallow_clone = require("utils/shallowClone")
+local rootFrame = require("utils/rootFrame")
 
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
@@ -421,17 +421,7 @@ function TrackingSettings:init()
     }
   }
 
-  self[1] = FrameContainer:new {
-    show_parent = self,
-    width = self.dimen.w,
-    height = self.dimen.h,
-    padding = 0,
-    margin = 0,
-    bordersize = border_size,
-    focusable = true,
-    background = Blitbuffer.COLOR_WHITE,
-    content
-  }
+  self[1] = rootFrame(self, border_size, content)
 
   scrollable.show_parent = self
 

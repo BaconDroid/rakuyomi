@@ -1,6 +1,4 @@
-local Blitbuffer = require("ffi/blitbuffer")
 local FocusManager = require("widgets/FocusManagerWithTopZone")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -24,6 +22,7 @@ local ErrorDialog = require("ErrorDialog")
 local SettingItem = require('widgets/SettingItem')
 local formatBytes = require("utils/formatBytes")
 local PageOverlap = require("utils/pageOverlap")
+local rootFrame = require("utils/rootFrame")
 
 local ffi = require("ffi")
 
@@ -695,17 +694,7 @@ function Settings:init()
     }
   }
 
-  self[1] = FrameContainer:new {
-    show_parent = self,
-    width = self.dimen.w,
-    height = self.dimen.h,
-    padding = 0,
-    margin = 0,
-    bordersize = border_size,
-    focusable = true,
-    background = Blitbuffer.COLOR_WHITE,
-    content
-  }
+  self[1] = rootFrame(self, border_size, content)
 
   self.movable = MovableContainer:new {
     self[1],

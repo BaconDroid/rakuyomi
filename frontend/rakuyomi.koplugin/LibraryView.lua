@@ -51,9 +51,8 @@ local titleBarTextButtonHeight = require("widgets/TitleBarButtonHeight")
 local RefreshLibrary = require("jobs/RefreshLibrary")
 local BasicJobDialog = require("BasicJobDialog")
 
-local MenuItemCover = require("patch/MenuItemCover")
-local MenuItemGrid = require("patch/MenuItemGrid")
 local MenuCustom = require("patch/MenuCustom")
+local MenuListing = require("utils/MenuListing")
 local PlaylistDialog = require("PlaylistDialog")
 local formatBytes = require("utils/formatBytes")
 local closeThen = require("utils/closeThen")
@@ -386,41 +385,18 @@ end
 function LibraryView:updateItems()
   if #self.mangas > 0 then
     self.item_table = self:generateItemTableFromMangas(self.mangas)
-    self.multilines_show_more_text = false
-    self.single_line = true
-    self.items_per_page = nil
   else
     self.item_table = Listing.emptyItemTable(
       _("No mangas found in library") .. ". " .. _("Try adding some by holding their name on the search results!")
     )
-    self.multilines_show_more_text = true
-    self.single_line = false
-    self.items_per_page = 1
   end
 
-  local mode = self:getLibraryViewMode()
-  local MenuItemChoice = MenuItemCover
-  if mode == "grid" then
-    MenuItemChoice = MenuItemGrid
-    self.grid_columns = G_reader_settings:readSetting("rakuyomi_grid_columns") or 3
-  else
-    self.grid_columns = nil
-  end
-
-  if mode ~= "base" then
-    MenuCustom.updateItems(self, MenuItemChoice)
-  else
-    Menu.updateItems(self)
-  end
+  MenuListing.updateItems(self, self:getLibraryViewMode(), #self.mangas > 0)
 end
 
 --- @private
 function LibraryView:_recalculateDimen(flag)
-  if self:getLibraryViewMode() ~= "base" then
-    MenuCustom._recalculateDimen(self, flag)
-  else
-    Menu._recalculateDimen(self, flag)
-  end
+  MenuListing.recalculateDimen(self, self:getLibraryViewMode(), flag)
 end
 
 --- @private

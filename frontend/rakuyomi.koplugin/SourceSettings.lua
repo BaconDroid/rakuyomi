@@ -4,7 +4,6 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local Geom = require("ui/geometry")
 local Font = require("ui/font")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local Screen = require("device").screen
 local Size = require("ui/size")
@@ -18,6 +17,7 @@ local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local SettingItem = require("widgets/SettingItem")
 local _ = require("gettext+")
+local rootFrame = require("utils/rootFrame")
 
 local FOOTER_FONT_SIZE = 14
 
@@ -219,17 +219,7 @@ function SourceSettings:init()
     }
   }
 
-  self[1] = FrameContainer:new {
-    show_parent = self,
-    width = self.dimen.w,
-    height = self.dimen.h,
-    padding = 0,
-    margin = 0,
-    bordersize = border_size,
-    focusable = true,
-    background = Blitbuffer.COLOR_WHITE,
-    content
-  }
+  self[1] = rootFrame(self, border_size, content)
 
   UIManager:setDirty(self, "ui")
 end

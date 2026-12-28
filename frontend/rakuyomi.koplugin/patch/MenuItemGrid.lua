@@ -17,6 +17,19 @@ local Screen = Device.screen
 
 local MenuItemGrid = MenuItemRaw:extend {}
 
+--- Height reserved under each cover for the title/metadata text.
+--- @return number
+function MenuItemGrid.getTextHeight()
+  local show_title = G_reader_settings:readSetting("rakuyomi_grid_show_title", true)
+  local show_metadata = G_reader_settings:readSetting("rakuyomi_grid_show_metadata", true)
+  if show_title then
+    return Screen:scaleBySize(44)
+  elseif show_metadata then
+    return Screen:scaleBySize(20)
+  end
+  return 0
+end
+
 function MenuItemGrid:init()
   self.content_width = self.dimen.w - 2 * Size.padding.fullscreen
   self.content_height = self.dimen.h - 2 * Size.padding.fullscreen
@@ -38,14 +51,7 @@ function MenuItemGrid:init()
 
   local show_title = G_reader_settings:readSetting("rakuyomi_grid_show_title", true)
   local show_metadata = G_reader_settings:readSetting("rakuyomi_grid_show_metadata", true)
-  local text_height
-  if show_title then
-    text_height = Screen:scaleBySize(44)
-  elseif show_metadata then
-    text_height = Screen:scaleBySize(20)
-  else
-    text_height = 0
-  end
+  local text_height = MenuItemGrid.getTextHeight()
 
   local img_width = self.dimen.w - 6
   local img_height = self.dimen.h - text_height - 12 - 6 -- padding y = 3

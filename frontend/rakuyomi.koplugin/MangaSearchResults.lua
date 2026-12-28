@@ -12,8 +12,7 @@ local ErrorDialog = require("ErrorDialog")
 local Menu = require("widgets/Menu")
 local Listing = require("widgets/Listing")
 local MenuCustom = require("patch/MenuCustom")
-local MenuItemCover = require("patch/MenuItemCover")
-local MenuItemGrid = require("patch/MenuItemGrid")
+local MenuListing = require("utils/MenuListing")
 local LoadingDialog = require("LoadingDialog")
 local ChapterListing = require("ChapterListing")
 local Testing = require("testing")
@@ -89,11 +88,7 @@ function MangaSearchResults:cycleViewMode()
 end
 
 function MangaSearchResults:_recalculateDimen(flag)
-  if self.search_view_mode ~= "base" then
-    MenuCustom._recalculateDimen(self, flag)
-  else
-    Menu._recalculateDimen(self, flag)
-  end
+  MenuListing.recalculateDimen(self, self.search_view_mode, flag)
 end
 
 MangaSearchResults.onClose = Listing.onClose
@@ -102,31 +97,7 @@ MangaSearchResults.onClose = Listing.onClose
 --- @private
 function MangaSearchResults:updateItems()
   self.item_table = self:generateItemTableFromSearchResults(self.results)
-
-  if #self.item_table > 0 then
-    self.multilines_show_more_text = false
-    self.single_line = true
-    self.items_per_page = nil
-  else
-    self.multilines_show_more_text = true
-    self.single_line = false
-    self.items_per_page = 1
-  end
-
-  local mode = self.search_view_mode
-  local MenuItemChoice = MenuItemCover
-  if mode == "grid" then
-    MenuItemChoice = MenuItemGrid
-    self.grid_columns = G_reader_settings:readSetting("rakuyomi_grid_columns") or 3
-  else
-    self.grid_columns = nil
-  end
-
-  if mode ~= "base" then
-    MenuCustom.updateItems(self, MenuItemChoice)
-  else
-    Menu.updateItems(self)
-  end
+  MenuListing.updateItems(self, self.search_view_mode, #self.item_table > 0)
 end
 
 --- Generates the item table for displaying the search results.

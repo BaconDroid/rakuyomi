@@ -1,9 +1,7 @@
-local Blitbuffer = require("ffi/blitbuffer")
 local Button = require("ui/widget/button")
 local ConfirmBox = require("ui/widget/confirmbox")
 local FocusManager = require("widgets/FocusManagerWithTopZone")
 local Font = require("ui/font")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -22,6 +20,7 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local _ = require("gettext+")
 
 local Backend = require("Backend")
+local rootFrame = require("utils/rootFrame")
 local uiDialogs = require("utils/uiDialogs")
 
 local CookieSyncView = FocusManager:extend {
@@ -99,17 +98,7 @@ function CookieSyncView:init()
     },
   }
 
-  self[1] = FrameContainer:new {
-    show_parent = self,
-    width = self.dimen.w,
-    height = self.dimen.h,
-    padding = 0,
-    margin = 0,
-    bordersize = border_size,
-    focusable = true,
-    background = Blitbuffer.COLOR_WHITE,
-    content,
-  }
+  self[1] = rootFrame(self, border_size, content)
 
   scrollable.show_parent = self
 

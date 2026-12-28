@@ -1,15 +1,6 @@
 local CustomDialog = require("CustomDialog")
-local MenuItem = require("MenuItem")
-local UnderlineContainer = require("ui/widget/container/underlinecontainer")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local OverlapGroup = require("ui/widget/overlapgroup")
-local TextWidget = require("ui/widget/textwidget")
-local LeftContainer = require("ui/widget/container/leftcontainer")
-local GestureRange = require("ui/gesturerange")
-local Font = require("ui/font")
-local Size = require("ui/size")
+local DialogMenuItem = require("widgets/DialogMenuItem")
 local Geom = require("ui/geometry")
-local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local UIManager = require("ui/uimanager")
 local Trapper = require("ui/trapper")
@@ -20,68 +11,6 @@ local ErrorDialog = require("ErrorDialog")
 local InfoMessage = require("ui/widget/infomessage")
 
 local Screen = Device.screen
-
---- A MenuItem subclass that dispatches taps to a plain callback instead of
---- requiring a Menu parent object.
-local StatusItem = MenuItem:extend {
-  on_tap = nil,  -- fun(): nil
-  status = nil,  -- ReadingStatus
-}
-
-function StatusItem:init()
-  self.ges_events = {
-    TapSelect = {
-      GestureRange:new {
-        ges = "tap",
-        range = self.dimen,
-      },
-    },
-    Pan = { -- (for mousewheel scrolling support)
-      GestureRange:new {
-        ges = "pan",
-        range = self.dimen,
-      }
-    },
-  }
-
-  local face = Font:getFace(self.font)
-  self.content_width = self.dimen.w - 2 * Size.padding.fullscreen
-
-  ---@type ReadingStatus
-  local status = self.status
-  self._underline_container = UnderlineContainer:new {
-    color = self.line_color,
-    linesize = self.linesize,
-    vertical_align = "center",
-    padding = 0,
-    dimen = Geom:new {
-      x = 0, y = 0,
-      w = self.content_width,
-      h = self.dimen.h
-    },
-    HorizontalGroup:new {
-      align = "center",
-      OverlapGroup:new {
-        dimen = Geom:new { w = self.content_width, h = self.dimen.h },
-        LeftContainer:new {
-          dimen = Geom:new { w = self.content_width, h = self.dimen.h },
-          TextWidget:new {
-            text = status.name,
-            face = face,
-            max_width = self.content_width,
-          },
-        },
-      }
-    },
-  }
-
-  self[1] = self._underline_container
-end
-
-function StatusItem:onTapSelect()
-  if self.on_tap then self.on_tap() end
-  return true
-end
 
 --- @class StatusPickerDialog: CustomDialog
 ---@diagnostic disable-next-line: redundant-parameter
@@ -129,17 +58,11 @@ function StatusPickerDialog:_buildAndShow(statuses, manga)
     options = options,
     generate = function(option, max_width, _index)
       if option._type == "empty" then
-        local tw = TextWidget:new {
-          text = _("No statuses available."),
-          face = Font:getFace("smallffont"),
-          fgcolor = Blitbuffer.COLOR_DARK_GRAY,
-        }
-        tw.dimen = tw:getSize()
-        return tw
+        return DialogMenuItem.emptyText(_("No statuses available."))
       else
         local s = option.status
-        local item = StatusItem:new {
-          status = s,
+        local item = DialogMenuItem:new {
+          text = s.name,
           width = max_width,
           dimen = Geom:new {
             x = 0, y = 0,

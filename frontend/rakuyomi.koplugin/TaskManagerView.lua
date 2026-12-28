@@ -1,4 +1,3 @@
-local Blitbuffer = require("ffi/blitbuffer")
 local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
@@ -25,6 +24,7 @@ local ErrorDialog = require("ErrorDialog")
 local Testing = require("testing")
 local TopZoneHandler = require("widgets/TopZoneHandler")
 local formatBytes = require("utils/formatBytes")
+local rootFrame = require("utils/rootFrame")
 
 --- The columns of the table, left to right. The `weight` fields are used to
 --- split the available width; the name column takes whatever is left. The
@@ -188,17 +188,7 @@ function TaskManagerView:init()
     },
   }
 
-  self[1] = FrameContainer:new {
-    show_parent = self,
-    width = self.dimen.w,
-    height = self.dimen.h,
-    padding = 0,
-    margin = 0,
-    bordersize = border_size,
-    focusable = true,
-    background = Blitbuffer.COLOR_WHITE,
-    content,
-  }
+  self[1] = rootFrame(self, border_size, content)
 
   self:scheduleRefresh()
 
@@ -690,24 +680,14 @@ function TaskManagerSettingsView:init()
   }
   self:rebuildRows()
 
-  self[1] = FrameContainer:new {
-    show_parent = self,
-    width = self.dimen.w,
-    height = self.dimen.h,
-    padding = 0,
-    margin = 0,
-    bordersize = border_size,
-    focusable = true,
-    background = Blitbuffer.COLOR_WHITE,
-    VerticalGroup:new {
-      align = "left",
-      title_bar,
-      HorizontalGroup:new {
-        HorizontalSpan:new { width = padding },
-        self.scrollable,
-      },
+  self[1] = rootFrame(self, border_size, VerticalGroup:new {
+    align = "left",
+    title_bar,
+    HorizontalGroup:new {
+      HorizontalSpan:new { width = padding },
+      self.scrollable,
     },
-  }
+  })
 
   UIManager:setDirty(self, "ui")
 end

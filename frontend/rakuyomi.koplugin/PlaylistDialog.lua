@@ -1,20 +1,13 @@
 local CustomDialog = require("CustomDialog")
-local MenuItem = require("MenuItem")
+local DialogMenuItem = require("widgets/DialogMenuItem")
 local ButtonWidget = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local InputDialog = require("ui/widget/inputdialog")
-local UnderlineContainer = require("ui/widget/container/underlinecontainer")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local OverlapGroup = require("ui/widget/overlapgroup")
-local TextWidget = require("ui/widget/textwidget")
-local LeftContainer = require("ui/widget/container/leftcontainer")
 local RightContainer = require("ui/widget/container/rightcontainer")
-local GestureRange = require("ui/gesturerange")
 local Font = require("ui/font")
 local Size = require("ui/size")
 local Geom = require("ui/geometry")
-local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local UIManager = require("ui/uimanager")
 local Trapper = require("ui/trapper")
@@ -25,97 +18,8 @@ local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 
 local Screen = Device.screen
---- A MenuItem subclass that dispatches tap/hold to plain callbacks
---- instead of requiring a Menu parent object.
-local PlaylistItem = MenuItem:extend {
-  on_tap = nil,   -- fun(): nil
-  on_hold = nil,  -- fun(): nil
-  playlist = nil, -- Playlist
-}
 
 local BUTTON_FONT = Font:getFace("smallffont")
-function PlaylistItem:init()
-  self.ges_events = {
-    TapSelect = {
-      GestureRange:new {
-        ges = "tap",
-        range = self.dimen,
-      },
-    },
-    HoldSelect = {
-      GestureRange:new {
-        ges = "hold",
-        range = self.dimen,
-      },
-    },
-    Pan = { -- (for mousewheel scrolling support)
-      GestureRange:new {
-        ges = "pan",
-        range = self.dimen,
-      }
-    },
-  }
-
-  local face = Font:getFace(self.font)
-  self.content_width = self.dimen.w - 2 * Size.padding.fullscreen
-  local button_w = Screen:scaleBySize(30)
-  local button_p = Screen:scaleBySize(4)
-
-  ---@type Playlist
-  local playlist = self.playlist
-  self._underline_container = UnderlineContainer:new {
-    color = self.line_color,
-    linesize = self.linesize,
-    vertical_align = "center",
-    padding = 0,
-    dimen = Geom:new {
-      x = 0, y = 0,
-      w = self.content_width,
-      h = self.dimen.h
-    },
-    HorizontalGroup:new {
-      align = "center",
-      OverlapGroup:new {
-        dimen = Geom:new { w = self.content_width, h = self.dimen.h },
-        LeftContainer:new {
-          dimen = Geom:new { w = self.content_width, h = self.dimen.h },
-          TextWidget:new {
-            text = playlist.name,
-            face = face,
-            max_width = self.content_width - button_w - button_p * 2,
-          },
-        },
-
-        RightContainer:new {
-          dimen = Geom:new { w = self.content_width, h = self.dimen.h },
-          ButtonWidget:new {
-            text = Icons.FA_ELLIPSIS_VERTICAL,
-            face = BUTTON_FONT,
-            radius = 0,
-            bordersize = 0,
-            padding = button_p,
-            width = button_w,
-            callback = function()
-              self.on_hold(playlist)
-            end,
-          },
-        }
-      }
-    },
-  }
-
-  self[1] = self._underline_container
-end
-
-function PlaylistItem:onTapSelect()
-  if self.on_tap then self.on_tap() end
-  return true
-end
-
-function PlaylistItem:onHoldSelect()
-  if self.on_hold then self.on_hold() end
-  return true
-end
 
 --- @class PlaylistDialog: CustomDialog
 ---@diagnostic disable-next-line: redundant-parameter
@@ -297,23 +201,36 @@ function PlaylistDialog:_buildAndShow(playlists, on_select_override)
         btn.dimen = btn:getSize()
         return btn
       elseif option._type == "empty" then
-        local tw = TextWidget:new {
-          text = _("No playlists yet."),
-          face = Font:getFace("smallffont"),
-          fgcolor = Blitbuffer.COLOR_DARK_GRAY,
-        }
-        tw.dimen = tw:getSize()
-        return tw
+        return DialogMenuItem.emptyText(_("No playlists yet."))
       else
         -- Proper MenuItem-style row with tap (open) and hold (context menu)
         local p = option.playlist
-        local item = PlaylistItem:new {
-          playlist = p,
+        local button_w = Screen:scaleBySize(30)
+        local button_p = Screen:scaleBySize(4)
+        local item
+        item = DialogMenuItem:new {
+          text = p.name,
           width = max_width,
           dimen = Geom:new {
             x = 0, y = 0,
             w = max_width,
             h = item_height,
+          },
+          trailing_width = button_w + button_p * 2,
+          trailing_table = RightContainer:new {
+            dimen = Geom:new {
+              w = max_width - 2 * Size.padding.fullscreen,
+              h = item_height,
+            },
+            ButtonWidget:new {
+              text = Icons.FA_ELLIPSIS_VERTICAL,
+              face = BUTTON_FONT,
+              radius = 0,
+              bordersize = 0,
+              padding = button_p,
+              width = button_w,
+              callback = function() item.on_hold(p) end,
+            },
           },
           on_tap = function() on_select(p) end,
           on_hold = function() on_context(p) end,

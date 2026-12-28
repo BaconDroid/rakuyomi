@@ -24,6 +24,7 @@ local _ = require("gettext+")
 
 local Backend = require("Backend")
 local TrackingServices = require("TrackingServices")
+local rootFrame = require("utils/rootFrame")
 local uiDialogs = require("utils/uiDialogs")
 
 local TOKEN_FIELDS = {
@@ -155,17 +156,7 @@ function OAuthFlowView:init()
     },
   }
 
-  self[1] = FrameContainer:new {
-    show_parent = self,
-    width = self.dimen.w,
-    height = self.dimen.h,
-    padding = 0,
-    margin = 0,
-    bordersize = border_size,
-    focusable = true,
-    background = Blitbuffer.COLOR_WHITE,
-    content,
-  }
+  self[1] = rootFrame(self, border_size, content)
 
   scrollable.show_parent = self
 
