@@ -7,13 +7,7 @@ local function beforeWifi(callback)
     return
   end
 
-  if not NetworkMgr:isConnected() then
-    NetworkMgr:beforeWifiAction(callback)
-    return
-  end
-  NetworkMgr:beforeWifiAction()
-
-  callback()
+  return NetworkMgr:beforeWifiAction(callback) ~= false
 end
 
 return beforeWifi
