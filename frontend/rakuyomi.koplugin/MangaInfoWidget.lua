@@ -30,6 +30,7 @@ local LoadingDialog = require("LoadingDialog")
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local calcLastReadText = require("utils/calcLastReadText")
+local plainMarkdown = require("utils/plainMarkdown")
 
 local function parse_iso8601(str)
   local year, month, day, hour, min, sec =
@@ -399,14 +400,11 @@ function MangaInfoWidget:genSummaryGroup(width, manga)
 
   local text_padding = Size.padding.default
   self.input_note = ScrollTextWidget:new {
-    text = manga.description or "N/A",
+    text = plainMarkdown(manga.description) or "N/A",
     face = self.medium_font_face,
     width = width - self.padding * 3,
     height = math.floor(height),
-    dialog = TextViewer:new {
-      title = _("Description"),
-      text = manga.description
-    },
+    dialog = self,
     scroll = true,
     bordersize = Size.border.default,
     focused = false,
@@ -431,7 +429,7 @@ function MangaInfoWidget:onSwipe(__, ges_ev)
   elseif ges_ev.direction == "west" or ges_ev.direction == "north" then
     UIManager:show(TextViewer:new {
       title = _("Description"),
-      text = self.manga.description
+      text = plainMarkdown(self.manga.description) or "N/A"
     })
   elseif ges_ev.direction == "east" then
     return
