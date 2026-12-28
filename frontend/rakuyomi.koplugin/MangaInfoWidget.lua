@@ -425,7 +425,7 @@ function MangaInfoWidget:onSwipe(__, ges_ev)
   if ges_ev.direction == "south" then
     -- Allow easier closing with swipe down
     self:onClose()
-  elseif ges_ev.direction == "east" then
+  elseif ges_ev.direction == "east" or ges_ev.direction == "west" or ges_ev.direction == "north" then
     return
   else     -- diagonal swipe
     -- trigger full refresh
