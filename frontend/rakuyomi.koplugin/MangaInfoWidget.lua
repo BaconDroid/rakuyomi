@@ -129,6 +129,14 @@ local function statTile(tile_width, tile_height, text, face)
   }
 end
 
+local function local_cover(uri)
+  return uri and uri:match("^file://(.+)$")
+end
+
+local function decode_cover_path(path)
+  return path:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
+end
+
 --- @param manga MManga
 function MangaInfoWidget:getStatusContent(width, manga)
   local title_bar = TitleBar:new {
@@ -202,29 +210,31 @@ function MangaInfoWidget:genHeader(title)
   }
 end
 
---- @param manga MManga
-function MangaInfoWidget:genBookInfoGroup(manga, max_height)
+function MangaInfoWidget:genBookInfoLayout(manga, max_height)
   local screen_width = Screen:getWidth()
   local split_span_width = math.floor(screen_width * 0.05)
-  local height = math.min(max_height, Screen:scaleBySize(Screen:getScreenMode() == "landscape" and 184 or 276))
+  local max_image_height = Screen:getScreenMode() == "landscape" and 184 or 276
+  local height = math.min(max_height, Screen:scaleBySize(max_image_height))
   local img_width = math.min(math.floor(screen_width / 3), math.max(1, math.floor(height * 132 / 184)))
-  local function local_cover(uri)
-    return uri and uri:match("^file://(.+)$")
-  end
   local thumbnail = local_cover(manga.cover_url) or local_cover(self.raw_manga.manga_cover) or local_cover(manga.url)
-  local column_width = screen_width - 2 * split_span_width - (thumbnail and img_width + split_span_width or 0)
+  local column_width = screen_width - 2 * split_span_width
+  if thumbnail then
+    column_width = column_width - img_width - split_span_width
+  end
   local width = column_width - ScrollableContainer:getScrollbarWidth()
 
-  local book_meta_info_group = VerticalGroup:new {
-    align = "center",
-    TextBoxWidget:new {
-      text = manga.title or self.raw_manga.title,
-      width = width,
-      face = self.medium_font_face,
-      alignment = "center",
-    },
+  return {
+    screen_width = screen_width,
+    split_span_width = split_span_width,
+    height = height,
+    img_width = img_width,
+    thumbnail = thumbnail,
+    column_width = column_width,
+    width = width,
   }
-  local source = self.raw_manga.source
+end
+
+function MangaInfoWidget:genOriginGroup(width, source)
   local origin = {}
   local source_name = source.name or source.id
   if source_name then
@@ -236,15 +246,20 @@ function MangaInfoWidget:genBookInfoGroup(manga, max_height)
   if source.source_of_source then
     origin[#origin + 1] = _("Repository") .. ": " .. source.source_of_source
   end
-  if #origin > 0 then
-    table.insert(book_meta_info_group, TextBoxWidget:new {
-      text = table.concat(origin, "\n"),
-      width = width,
-      face = self.small_font_face,
-      alignment = "center",
-    })
+  if #origin == 0 then
+    return nil
   end
-  -- author
+
+  return TextBoxWidget:new {
+    text = table.concat(origin, "\n"),
+    width = width,
+    face = self.small_font_face,
+    alignment = "center",
+  }
+end
+
+function MangaInfoWidget:genMetadataGroup(manga, width)
+  local widgets = {}
   if manga.author ~= nil then
     local text_author = TextBoxWidget:new {
       text = manga.author,
@@ -252,9 +267,8 @@ function MangaInfoWidget:genBookInfoGroup(manga, max_height)
       width = width,
       alignment = "center",
     }
-    table.insert(book_meta_info_group, centered(text_author, width))
+    table.insert(widgets, centered(text_author, width))
   end
-  -- artist
   if manga.artist ~= nil then
     local text_artist = TextBoxWidget:new {
       text = manga.artist,
@@ -262,26 +276,8 @@ function MangaInfoWidget:genBookInfoGroup(manga, max_height)
       width = width,
       alignment = "center",
     }
-    table.insert(book_meta_info_group, centered(text_artist, width))
+    table.insert(widgets, centered(text_artist, width))
   end
-  -- progress bar
-  local read_percentage = self.per_read
-  if type(read_percentage) == "number" then
-    local progress_bar = ProgressWidget:new {
-      width = math.floor(width * 0.7),
-      height = Screen:scaleBySize(10),
-      percentage = read_percentage,
-    }
-    table.insert(book_meta_info_group, centered(progress_bar, width))
-    local text_complete = TextWidget:new {
-      text = T(_("%1\xE2\x80\xAF% Completed"), string.format("%1.f", read_percentage * 100)),
-      face = self.small_font_face,
-      max_width = width,
-    }
-    table.insert(book_meta_info_group, centered(text_complete, width))
-  end
-
-  -- tags text
   if manga.tags ~= nil and #manga.tags > 0 then
     local tags_text = table.concat(manga.tags, ", ")
     local text_tags = TextBoxWidget:new {
@@ -290,10 +286,8 @@ function MangaInfoWidget:genBookInfoGroup(manga, max_height)
       width = width,
       alignment = "center",
     }
-    table.insert(book_meta_info_group, centered(text_tags, width))
+    table.insert(widgets, centered(text_tags, width))
   end
-
-  -- last read text
   if manga.last_read ~= nil then
     local ts = parse_iso8601(manga.last_read)
     local last_read_str = ts and calcLastReadText(ts) or _("N/A")
@@ -303,47 +297,96 @@ function MangaInfoWidget:genBookInfoGroup(manga, max_height)
       max_width = width,
       alignment = "right",
     }
-    table.insert(book_meta_info_group, centered(text_last_read, width))
+    table.insert(widgets, centered(text_last_read, width))
   end
+  return widgets
+end
 
-  -- build the final group
-  local book_info_group = HorizontalGroup:new {
-    align = "top",
-    HorizontalSpan:new { width = split_span_width }
+function MangaInfoWidget:genProgressWidgets(width)
+  local read_percentage = self.per_read
+  if type(read_percentage) ~= "number" then
+    return {}
+  end
+  local progress_bar = ProgressWidget:new {
+    width = math.floor(width * 0.7),
+    height = Screen:scaleBySize(10),
+    percentage = read_percentage,
   }
-  if thumbnail then
-    table.insert(book_info_group, ImageWidget:new {
-      file = thumbnail:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end),
-      width = img_width,
-      height = height,
-    })
-    table.insert(book_info_group, HorizontalSpan:new { width = split_span_width })
-  end
+  local text_complete = TextWidget:new {
+    text = T(_("%1\xE2\x80\xAF% Completed"), string.format("%1.f", read_percentage * 100)),
+    face = self.small_font_face,
+    max_width = width,
+  }
+  return {
+    centered(progress_bar, width),
+    centered(text_complete, width),
+  }
+end
 
-  if book_meta_info_group:getSize().h > height then
-    local scrollable = ScrollableContainer:new {
-      dimen = Geom:new { w = column_width, h = height },
-      book_meta_info_group,
-    }
-    local scroll_swipe = scrollable.onScrollableSwipe
-    scrollable.onScrollableSwipe = function(container, arg, ges)
-      local direction = ges.direction
-      if direction == "northeast" or direction == "northwest"
-          or direction == "southeast" or direction == "southwest" then
-        return false
-      end
-      return scroll_swipe(container, arg, ges)
-    end
-    table.insert(book_info_group, scrollable)
-  else
+function MangaInfoWidget:appendBookInfoContent(book_info_group, book_meta_info_group, column_width, height)
+  if book_meta_info_group:getSize().h <= height then
     table.insert(book_info_group, CenterContainer:new {
       dimen = Geom:new { w = column_width, h = height },
       book_meta_info_group,
     })
+    return
   end
 
+  local scrollable = ScrollableContainer:new {
+    dimen = Geom:new { w = column_width, h = height },
+    book_meta_info_group,
+  }
+  local scroll_swipe = scrollable.onScrollableSwipe
+  scrollable.onScrollableSwipe = function(container, arg, ges)
+    local direction = ges.direction
+    if direction == "northeast" or direction == "northwest"
+        or direction == "southeast" or direction == "southwest" then
+      return false
+    end
+    return scroll_swipe(container, arg, ges)
+  end
+  table.insert(book_info_group, scrollable)
+end
+
+--- @param manga MManga
+function MangaInfoWidget:genBookInfoGroup(manga, max_height)
+  local layout = self:genBookInfoLayout(manga, max_height)
+  local book_meta_info_group = VerticalGroup:new {
+    align = "center",
+    TextBoxWidget:new {
+      text = manga.title or self.raw_manga.title,
+      width = layout.width,
+      face = self.medium_font_face,
+      alignment = "center",
+    },
+  }
+  local origin_group = self:genOriginGroup(layout.width, self.raw_manga.source)
+  if origin_group then
+    table.insert(book_meta_info_group, origin_group)
+  end
+  for _, widget in ipairs(self:genMetadataGroup(manga, layout.width)) do
+    table.insert(book_meta_info_group, widget)
+  end
+  for _, widget in ipairs(self:genProgressWidgets(layout.width)) do
+    table.insert(book_meta_info_group, widget)
+  end
+
+  local book_info_group = HorizontalGroup:new {
+    align = "top",
+    HorizontalSpan:new { width = layout.split_span_width }
+  }
+  if layout.thumbnail then
+    table.insert(book_info_group, ImageWidget:new {
+      file = decode_cover_path(layout.thumbnail),
+      width = layout.img_width,
+      height = layout.height,
+    })
+    table.insert(book_info_group, HorizontalSpan:new { width = layout.split_span_width })
+  end
+
+  self:appendBookInfoContent(book_info_group, book_meta_info_group, layout.column_width, layout.height)
   return CenterContainer:new {
-    dimen = Geom:new { w = screen_width, h = height },
+    dimen = Geom:new { w = layout.screen_width, h = layout.height },
     book_info_group,
   }
 end
