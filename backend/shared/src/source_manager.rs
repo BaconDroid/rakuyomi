@@ -64,6 +64,19 @@ impl SourceManager {
         );
     }
 
+    fn stage_file(target_path: &Path, contents: &[u8]) -> Result<(tempfile::TempDir, PathBuf)> {
+        let folder = target_path.parent().context("source path has no parent")?;
+        fs::create_dir_all(folder)?;
+        let dir = tempfile::tempdir_in(folder)?;
+        let path = dir.path().join(
+            target_path
+                .file_name()
+                .context("source path has no file name")?,
+        );
+        fs::write(&path, contents)?;
+        Ok((dir, path))
+    }
+
     fn cleanup_failed_probe(&self, target_path: &Path, probe_path: PathBuf, extra: &[PathBuf]) {
         let _ = fs::remove_file(target_path);
         for path in extra {
@@ -83,10 +96,10 @@ impl SourceManager {
         arc_manager: &Arc<Mutex<SourceManager>>,
     ) -> Result<()> {
         let target_path = self.source_path(id);
-        fs::write(&target_path, contents)?;
-
+        let (_staging, staged_path) = Self::stage_file(&target_path, contents.as_ref())?;
+        Source::from_aix_file(&staged_path, self, arc_manager)?;
+        fs::rename(&staged_path, &target_path)?;
         Source::write_meta_file(&target_path, source_of_source, None)?;
-
         let source = Source::from_aix_file(&target_path, self, arc_manager)?;
         self.register_source(id.clone(), source, &target_path);
 
@@ -102,10 +115,10 @@ impl SourceManager {
         arc_manager: &Arc<Mutex<SourceManager>>,
     ) -> Result<()> {
         let target_path = self.lnreader_source_path(id);
-        fs::write(&target_path, contents)?;
-
+        let (_staging, staged_path) = Self::stage_file(&target_path, contents.as_ref())?;
+        Source::from_lnreader_file(&staged_path, self, arc_manager)?;
+        fs::rename(&staged_path, &target_path)?;
         Source::write_meta_file(&target_path, source_of_source, None)?;
-
         let source = Source::from_lnreader_file(&target_path, self, arc_manager)?;
         // Installing is an explicit user action with the network up, so the
         // probe runs right away: it writes the probe cache (later loads read
@@ -172,11 +185,13 @@ impl SourceManager {
         } else {
             self.mangayomi_source_path(id)
         };
-        fs::write(&target_path, code)?;
-        fs::write(target_path.with_extension("json"), metadata.to_string())?;
-
+        let (_staging, staged_path) = Self::stage_file(&target_path, code.as_ref())?;
+        let staged_meta = staged_path.with_extension("json");
+        fs::write(&staged_meta, metadata.to_string())?;
+        Source::from_mangayomi_file(&staged_path, self, arc_manager)?;
+        fs::rename(&staged_path, &target_path)?;
+        fs::rename(&staged_meta, target_path.with_extension("json"))?;
         Source::write_meta_file(&target_path, source_of_source, None)?;
-
         let source = Source::from_mangayomi_file(&target_path, self, arc_manager)?;
         // See `install_lnreader_source`: the probe runs eagerly so the probe
         // cache is written and the source is fully probed from the start.
@@ -217,8 +232,9 @@ impl SourceManager {
         }
 
         let target_path = self.keiyoushi_source_path(id);
-        fs::write(&target_path, contents)?;
-
+        let (_staging, staged_path) = Self::stage_file(&target_path, contents.as_ref())?;
+        Source::from_keiyoushi_file(&staged_path, self, arc_manager)?;
+        fs::rename(&staged_path, &target_path)?;
         Source::write_meta_file(
             &target_path,
             source_of_source,
@@ -731,5 +747,26 @@ mod tests {
             Some(SourceSettingValue::Bool(true)),
             "reloaded source must read the updated stored setting"
         );
+    }
+
+    #[test]
+    fn installing_invalid_bytes_keeps_the_installed_source_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = SourceId::new("en.test".to_string());
+        let path = directory.path().join("en.test.aix");
+        write_minimal_aix(&path);
+        let original = std::fs::read(&path).unwrap();
+        let arc = std::sync::Arc::new(Mutex::new(
+            SourceManager::from_folder(directory.path().to_path_buf(), Settings::default())
+                .unwrap(),
+        ));
+        let mut manager =
+            SourceManager::from_folder(directory.path().to_path_buf(), Settings::default())
+                .unwrap();
+
+        let result = manager.install_source(&id, b"not a zip", "list".to_string(), &arc);
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
     }
 }

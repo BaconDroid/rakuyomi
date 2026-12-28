@@ -202,9 +202,12 @@ async fn delete_file(
 ) -> Result<Json<()>, AppError> {
     let chapter_storage = chapter_storage.lock().await.clone();
 
-    let _ = chapter_storage.delete_filename(filename, false).await;
-
-    Ok(Json(()))
+    match chapter_storage.delete_filename(filename, false).await {
+        Ok(()) => Ok(Json(())),
+        // Already gone: the caller has what it asked for.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Json(())),
+        Err(e) => Err(e.into()),
+    }
 }
 async fn sync_database(
     StateExtractor(State {
