@@ -8,5 +8,5 @@ edition = "2021"
 anyhow = "1.0.104"
 chrono = "0.4.45"
 chrono-tz = "0.10.4"
-log = "0.4.35"
+log = "0.4.34"
 wasmi.workspace = true
