@@ -89,6 +89,7 @@ async fn update_settings(
     }
 
     shared::tls::set_proxy_url(settings.proxy_url.clone());
+    chapter_storage.set_storage_size_limit(settings.storage_size_limit.0);
 
     Ok(Json(UpdateableSettings::from(&*settings)))
 }

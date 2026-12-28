@@ -111,6 +111,18 @@ async fn existing_chapter_paths(
             paths.push(path_file_errors);
         }
     }
+    if let Some(stored) = chapter_storage.get_stored_chapter(id, false) {
+        if !paths.contains(&stored) {
+            paths.push(stored.clone());
+        }
+        if let Ok(errors_path) = chapter_storage.errors_source_path(&stored) {
+            if !paths.contains(&errors_path)
+                && tokio::fs::try_exists(&errors_path).await.unwrap_or(false)
+            {
+                paths.push(errors_path);
+            }
+        }
+    }
     paths
 }
 
