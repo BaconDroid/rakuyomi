@@ -10,7 +10,7 @@ use anyhow::Result;
 use sqlx::{
     pool::PoolOptions,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
-    Error, Pool, QueryBuilder, Sqlite,
+    Error, Pool, QueryBuilder, Row, Sqlite,
 };
 use tokio::sync::RwLock;
 use url::Url;
@@ -22,6 +22,7 @@ use crate::{
         TrackingBinding, TrackingCandidate, TrackingProgressSnapshot, TrackingService,
         TrackingStatus,
     },
+    settings::LibrarySortingMode,
     source::model::{MangaViewer, PublishingStatus},
     source_collection::SourceCollection,
 };
@@ -42,10 +43,92 @@ impl Clone for Database {
 
 const BIND_LIMIT: usize = 32766;
 
-// FIXME add proper error handling
+/// The write that marks a sibling's chapters read when the origin has the same
+/// chapter number marked read.
+///
+/// Membership and exact title equality are rechecked here rather than trusted
+/// from the lookup, so a removal or retitle between the two cannot land.
+const MARK_READ_HEAD: &str = "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read) \
+     SELECT ci.source_id, ci.manga_id, ci.chapter_id, 1 \
+     FROM chapter_informations AS ci \
+     JOIN manga_library AS sibling_lib \
+         ON sibling_lib.source_id = ci.source_id \
+         AND sibling_lib.manga_id = ci.manga_id \
+     JOIN manga_informations AS sibling_info \
+         ON sibling_info.source_id = ci.source_id \
+         AND sibling_info.manga_id = ci.manga_id \
+     JOIN manga_informations AS source_info \
+         ON source_info.source_id = ";
+
+const MARK_READ_BETWEEN: &str = " JOIN manga_library AS source_lib \
+         ON source_lib.source_id = source_info.source_id \
+         AND source_lib.manga_id = source_info.manga_id \
+     WHERE ci.source_id = ";
+
+const MARK_READ_BEFORE_SELECTOR: &str = " AND ci.chapter_number IS NOT NULL \
+     AND sibling_info.title IS NOT NULL \
+     AND sibling_info.title <> '' \
+     AND source_info.title IS NOT NULL \
+     AND source_info.title <> '' \
+     AND sibling_info.title = source_info.title \
+     AND sibling_info.source_id <> source_info.source_id \
+     AND ci.chapter_number IN ( \
+         SELECT src.chapter_number \
+         FROM chapter_informations AS src \
+         JOIN chapter_state AS src_state \
+           ON src_state.source_id = src.source_id \
+          AND src_state.manga_id = src.manga_id \
+          AND src_state.chapter_id = src.chapter_id \
+          AND src_state.read = 1 \
+         WHERE src.source_id = ";
+
+const MARK_READ_SELECTOR_REST: &str = " AND src.manga_id = ";
+
+const MARK_READ_SELECTOR_IDS: &str = " AND src.chapter_number IS NOT NULL AND src.chapter_id IN ";
+
+const MARK_READ_TAIL: &str = ") AND NOT EXISTS (SELECT 1 FROM chapter_state AS cs WHERE \
+     cs.source_id = ci.source_id AND cs.manga_id = ci.manga_id \
+     AND cs.chapter_id = ci.chapter_id AND cs.read = 1) \
+     ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET read = 1";
+
+async fn existing_chapter_paths(
+    chapter_storage: &crate::chapter_storage::ChapterStorage,
+    id: &ChapterId,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for is_novel in [false, true] {
+        let path = chapter_storage.get_path_to_store_chapter(id, is_novel, false);
+        if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            paths.push(path.clone());
+        }
+        let Some(path_file_errors) = chapter_storage.errors_source_path(&path).ok() else {
+            continue;
+        };
+        if tokio::fs::try_exists(&path_file_errors)
+            .await
+            .unwrap_or(false)
+        {
+            paths.push(path_file_errors);
+        }
+    }
+    if let Some(stored) = chapter_storage.get_stored_chapter(id, false) {
+        if !paths.contains(&stored) {
+            paths.push(stored.clone());
+        }
+        if let Ok(errors_path) = chapter_storage.errors_source_path(&stored) {
+            if !paths.contains(&errors_path)
+                && tokio::fs::try_exists(&errors_path).await.unwrap_or(false)
+            {
+                paths.push(errors_path);
+            }
+        }
+    }
+    paths
+}
+
 impl Database {
-    pub async fn new(filename: &Path) -> Result<Self> {
-        let options = SqliteConnectOptions::new()
+    fn connect_options(filename: &Path) -> SqliteConnectOptions {
+        SqliteConnectOptions::new()
             .filename(filename)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
@@ -53,13 +136,19 @@ impl Database {
             .pragma("busy_timeout", "5000")
             .pragma("cache_size", "-2000")
             .pragma("temp_store", "MEMORY")
-            .foreign_keys(true);
+            .foreign_keys(true)
+    }
 
-        let pool = PoolOptions::new()
+    fn pool_options() -> PoolOptions<Sqlite> {
+        PoolOptions::new()
             .max_connections(4)
             .min_connections(1)
             .acquire_timeout(std::time::Duration::from_secs(5))
-            .connect_with(options)
+    }
+
+    pub async fn new(filename: &Path) -> Result<Self> {
+        let pool = Self::pool_options()
+            .connect_with(Self::connect_options(filename))
             .await?;
 
         sqlx::migrate!().run(&pool).await?;
@@ -70,84 +159,73 @@ impl Database {
         })
     }
 
+    /// Flushes the write-ahead log into the main database file.
+    pub async fn checkpoint_wal(&self) -> Result<()> {
+        let row = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(&*self.pool.read().await)
+            .await?;
+        let busy: i64 = row.try_get(0)?;
+        if busy != 0 {
+            anyhow::bail!("sqlite WAL checkpoint busy; refusing an inconsistent snapshot");
+        }
+        Ok(())
+    }
+
     pub async fn hot_replace(&self, buf: &[u8]) -> Result<()> {
-        // Acquire write lock first to prevent any concurrent access
+        // Hold the write lock for the whole swap so readers wait instead of
+        // observing the temporary pool while the file is being replaced.
         let mut pool = self.pool.write().await;
 
-        // Close and drain the current pool before file operations
         let old_pool = std::mem::replace(&mut *pool, Pool::connect("sqlite::memory:").await?);
-        drop(pool);
         old_pool.close().await;
 
-        // Replace database file via temporary backup swap
         let backup_path = self.filename.with_extension("db.backup");
-        if self.filename.exists() {
-            tokio::fs::rename(&self.filename, &backup_path).await?;
-        }
-
-        // Write new database file
-        let write_result = tokio::fs::write(&self.filename, buf).await;
-
-        // If write fails, restore backup
-        if write_result.is_err() {
-            if backup_path.exists() {
-                let _ = tokio::fs::rename(&backup_path, &self.filename).await;
+        let swap = async {
+            if self.filename.exists() {
+                tokio::fs::rename(&self.filename, &backup_path).await?;
             }
-            write_result?;
+
+            tokio::fs::write(&self.filename, buf).await?;
+
+            let new_pool = Self::pool_options()
+                .connect_with(Self::connect_options(&self.filename))
+                .await?;
+            if let Err(e) = sqlx::migrate!().run(&new_pool).await {
+                new_pool.close().await;
+                return Err(e.into());
+            }
+
+            Ok::<_, anyhow::Error>(new_pool)
         }
+        .await;
 
-        // Create new pool with proper configuration
-        let options = SqliteConnectOptions::new()
-            .filename(&self.filename)
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Normal)
-            .pragma("busy_timeout", "5000")
-            .pragma("cache_size", "-2000")
-            .pragma("temp_store", "MEMORY")
-            .foreign_keys(true);
-
-        let new_pool = PoolOptions::new()
-            .max_connections(4)
-            .min_connections(1)
-            .acquire_timeout(std::time::Duration::from_secs(5))
-            .connect_with(options)
-            .await;
-
-        // If connection fails, restore backup
-        let new_pool = match new_pool {
-            Ok(p) => p,
-            Err(e) => {
+        match swap {
+            Ok(new_pool) => {
+                *pool = new_pool;
+                drop(pool);
+                if backup_path.exists() {
+                    let _ = tokio::fs::remove_file(&backup_path).await;
+                }
+                Ok(())
+            }
+            Err(err) => {
                 if backup_path.exists() {
                     let _ = tokio::fs::rename(&backup_path, &self.filename).await;
                 }
-                return Err(e.into());
+                let recovered = Self::pool_options()
+                    .connect_with(Self::connect_options(&self.filename))
+                    .await;
+                match recovered {
+                    Ok(recovered) => *pool = recovered,
+                    Err(recover_err) => {
+                        log::error!(
+                            "failed to reopen database after failed replace: {recover_err}"
+                        );
+                    }
+                }
+                Err(err)
             }
-        };
-
-        // Run migrations on the new pool
-        let migration_result = sqlx::migrate!().run(&new_pool).await;
-
-        // If migrations fail, restore backup
-        if let Err(e) = migration_result {
-            new_pool.close().await;
-            if backup_path.exists() {
-                let _ = tokio::fs::rename(&backup_path, &self.filename).await;
-            }
-            return Err(e.into());
         }
-
-        // Swap new pool into shared reference
-        let mut pool = self.pool.write().await;
-        *pool = new_pool;
-        drop(pool);
-
-        // Clean up backup file on success
-        if backup_path.exists() {
-            let _ = tokio::fs::remove_file(&backup_path).await;
-        }
-
-        Ok(())
     }
 
     pub async fn get_manga_library(&self) -> Result<Vec<MangaId>> {
@@ -161,6 +239,112 @@ impl Database {
         .await?;
 
         Ok(rows.into_iter().map(|row| row.manga_id()).collect())
+    }
+
+    /// Other library entries whose title is exactly equal to `manga_id`'s, or
+    /// an empty list when `manga_id` itself is not in the library.
+    ///
+    /// Exact equality, deliberately: no case folding, no punctuation stripping.
+    /// A near-match that silently marks the wrong work read is worse than a miss.
+    /// The pair's sources are checked in [`Self::mark_chapters_read_matching_numbers`],
+    /// which only writes between entries from different sources.
+    pub async fn get_library_siblings_by_title(&self, manga_id: &MangaId) -> Result<Vec<MangaId>> {
+        let rows: Vec<SiblingRow> = sqlx::query_as!(
+            SiblingRow,
+            r#"
+            SELECT sibling.source_id, sibling.manga_id
+            FROM manga_library AS sibling
+            JOIN manga_informations AS sibling_info
+                ON sibling_info.source_id = sibling.source_id
+                AND sibling_info.manga_id = sibling.manga_id
+            JOIN manga_library AS self_lib
+                ON self_lib.source_id = ?1
+                AND self_lib.manga_id = ?2
+            JOIN manga_informations AS self_info
+                ON self_info.source_id = ?1
+                AND self_info.manga_id = ?2
+            WHERE sibling_info.title IS NOT NULL
+                AND sibling_info.title <> ''
+                AND self_info.title IS NOT NULL
+                AND self_info.title <> ''
+                AND sibling_info.title = self_info.title
+                AND NOT (sibling.source_id = ?1 AND sibling.manga_id = ?2)
+            "#,
+            manga_id.source_id().value(),
+            manga_id.value()
+        )
+        .fetch_all(&*self.pool.read().await)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| MangaId::from_strings(row.source_id, row.manga_id))
+            .collect())
+    }
+
+    /// Marks `sibling`'s chapters read where their number equals the stored
+    /// number of one of `source_chapter_ids` on `source`, and returns how many
+    /// chapter rows were newly marked.
+    ///
+    /// One statement per chunk of `BIND_LIMIT - 6` ids, so eligibility is
+    /// decided at write time: the numbers the origin currently has, the chapters
+    /// the sibling currently has and their current read state are all read in
+    /// the same statement that writes. A source refresh that renumbers a chapter
+    /// between the read and the write cannot leave the wrong chapter marked.
+    /// Already-read chapters are not matched, so they are not rewritten and
+    /// their `last_read` is left alone.
+    pub async fn mark_chapters_read_matching_numbers(
+        &self,
+        source: &MangaId,
+        source_chapter_ids: &[ChapterId],
+        sibling: &MangaId,
+    ) -> Result<u64> {
+        // Six binds outside the tuple list (origin ids twice, one pair for the
+        // origin join and one for the selector; sibling ids once), one per
+        // chapter id inside it, so a chunk of n ids binds 6 + n parameters.
+        let chunk_size = BIND_LIMIT - 6;
+        let mut marked = 0;
+
+        for chunk in source_chapter_ids.chunks(chunk_size) {
+            marked += self
+                .mark_chapters_read_for_chunk(source, chunk, sibling)
+                .await?;
+        }
+
+        Ok(marked)
+    }
+
+    /// One chunk of [`Self::mark_chapters_read_matching_numbers`]: eligibility
+    /// is decided by this statement, not read beforehand, so a source refresh
+    /// cannot land between a check and the write.
+    async fn mark_chapters_read_for_chunk(
+        &self,
+        source: &MangaId,
+        source_chapter_ids: &[ChapterId],
+        sibling: &MangaId,
+    ) -> Result<u64> {
+        let mut builder = QueryBuilder::new(MARK_READ_HEAD);
+        builder
+            .push_bind(source.source_id().value())
+            .push(" AND source_info.manga_id = ")
+            .push_bind(source.value())
+            .push(MARK_READ_BETWEEN)
+            .push_bind(sibling.source_id().value())
+            .push(" AND ci.manga_id = ")
+            .push_bind(sibling.value())
+            .push(MARK_READ_BEFORE_SELECTOR)
+            .push_bind(source.source_id().value())
+            .push(MARK_READ_SELECTOR_REST)
+            .push_bind(source.value())
+            .push(MARK_READ_SELECTOR_IDS)
+            .push_tuples(source_chapter_ids, |mut b, id| {
+                b.push_bind(id.value());
+            })
+            .push(MARK_READ_TAIL);
+
+        let result = builder.build().execute(&*self.pool.read().await).await?;
+
+        Ok(result.rows_affected())
     }
 
     pub async fn get_manga_library_and_status(&self) -> Result<Vec<(MangaId, PublishingStatus)>> {
@@ -194,758 +378,118 @@ impl Database {
             .collect())
     }
 
-    pub async fn get_manga_library_with_read_count(
-        &self,
-        source_collection: &impl SourceCollection,
-        library_sorting_mode: &crate::settings::LibrarySortingMode,
-    ) -> Result<Vec<Manga>> {
-        let rows = match *library_sorting_mode {
-            crate::settings::LibrarySortingMode::Ascending => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY ml.rowid
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::Descending => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY ml.rowid DESC
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::TitleAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY mi.title COLLATE NOCASE ASC
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::TitleDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY mi.title COLLATE NOCASE DESC
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::UnreadAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY unread_chapters_count ASC
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::UnreadDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY unread_chapters_count DESC
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::LastReadAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY lti.last_read_time ASC NULLS LAST
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::LastReadDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY lti.last_read_time DESC NULLS LAST
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::SourceAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY ml.source_id COLLATE NOCASE ASC, mi.title COLLATE NOCASE ASC
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::SourceDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        ml.source_id,
-                        ml.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS unread_chapters_count,
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM manga_library ml
-                    JOIN manga_informations mi
-                        ON mi.source_id = ml.source_id AND mi.manga_id = ml.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = ml.source_id AND ms.manga_id = ml.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = ml.source_id AND md.id = ml.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = ml.source_id AND lr.manga_id = ml.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = ml.source_id AND lti.manga_id = ml.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = ml.source_id
-                        AND ci.manga_id = ml.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    GROUP BY ml.source_id, ml.manga_id, lti.last_read_time
-                    ORDER BY ml.source_id COLLATE NOCASE DESC, mi.title COLLATE NOCASE DESC
-                    "#
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-        };
+    /// SQL shared by the library and the playlist manga listings.
+    ///
+    /// Both listings alias their base table to `ml`, so a single
+    /// [`LibrarySortingMode::order_by_clause`] serves the two of them and the
+    /// rest of the query cannot drift apart. Only the base table and the
+    /// playlist filter differ.
+    fn manga_listing_sql(base: ListingBase, sorting_mode: &LibrarySortingMode) -> String {
+        Self::manga_listing_sql_for(base.table(), base.filter(), &sorting_mode.order_by_clause())
+    }
 
-        let mangas = rows
-            .into_iter()
+    /// The shared listing body, parameterised by base table, `WHERE` clause
+    /// and full `ORDER BY` clause.
+    ///
+    /// Split from [`Self::manga_listing_sql`] so a listing with a dynamic
+    /// filter can supply its own `IN` placeholders -- and its own leading sort
+    /// key -- while still sharing the CTE, the joins and the aggregate.
+    fn manga_listing_sql_for(table: &str, filter: &str, order_by: &str) -> String {
+        format!(
+            r#"
+            WITH manga_chapter_stats AS (
+                SELECT
+                    ci.source_id,
+                    ci.manga_id,
+                    MAX(IIF(cs.read = 1, ci.chapter_number, NULL)) AS last_read_chapter,
+                    MAX(cs.last_read) AS last_read_time
+                FROM chapter_informations ci
+                INNER JOIN chapter_state cs
+                    ON ci.source_id = cs.source_id
+                    AND ci.manga_id = cs.manga_id
+                    AND ci.chapter_id = cs.chapter_id
+                LEFT JOIN manga_state ms
+                    ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
+                WHERE (ms.preferred_scanlator IS NULL
+                    OR ci.scanlator = ms.preferred_scanlator
+                    OR ci.scanlator IS NULL)
+                GROUP BY ci.source_id, ci.manga_id
+            )
+            SELECT
+                ml.source_id,
+                ml.manga_id,
+                mi.title,
+                mi.author,
+                mi.artist,
+                mi.cover_url,
+                COUNT(CASE
+                    WHEN ci.chapter_number > COALESCE(mcs.last_read_chapter, -1) THEN 1
+                    WHEN ci.chapter_number IS NULL AND ci.chapter_id IS NOT NULL
+                        AND COALESCE(cs.read, 0) = 0 THEN 1
+                END) AS unread_chapters_count,
+                mcs.last_read_time AS last_read,
+                COALESCE(ms.viewer, md.viewer, 0) AS viewer,
+                IIF(ms.viewer IS NOT NULL, 1, 0) AS state_viewer,
+                mrs.status_id
+            FROM {table} ml
+            INNER JOIN manga_informations mi
+                ON mi.source_id = ml.source_id
+                AND mi.manga_id = ml.manga_id
+            LEFT JOIN manga_state ms
+                ON ms.source_id = ml.source_id
+                AND ms.manga_id = ml.manga_id
+            LEFT JOIN manga_details md
+                ON md.source_id = ml.source_id
+                AND md.id = ml.manga_id
+            -- `mrs` is what makes `order_by_list`'s reading-status arms valid on every
+            -- listing: `manga_library` and `playlist_mangas` have no `status_id` of their
+            -- own. On the status-filtered listing the base table already is
+            -- `manga_reading_status`, so this self-join is redundant but harmless, and it
+            -- buys a single ORDER BY string instead of one per listing.
+            LEFT JOIN manga_reading_status mrs
+                ON mrs.source_id = ml.source_id
+                AND mrs.manga_id = ml.manga_id
+            LEFT JOIN manga_chapter_stats mcs
+                ON mcs.source_id = ml.source_id
+                AND mcs.manga_id = ml.manga_id
+            LEFT JOIN chapter_informations ci
+                ON ci.source_id = ml.source_id
+                AND ci.manga_id = ml.manga_id
+                AND (ms.preferred_scanlator IS NULL
+                    OR ci.scanlator = ms.preferred_scanlator
+                    OR ci.scanlator IS NULL)
+            LEFT JOIN chapter_state cs
+                ON cs.source_id = ci.source_id
+                AND cs.manga_id = ci.manga_id
+                AND cs.chapter_id = ci.chapter_id
+            {filter}
+            -- `mrs.status_id` is functionally dependent on the grouping keys (at most one
+            -- `manga_reading_status` row per manga), so listing it here does not change
+            -- the grouping. It is spelled out to keep the bare selected column portable.
+            GROUP BY ml.source_id, ml.manga_id, mcs.last_read_time, mrs.status_id
+            {order_by}
+            "#,
+        )
+    }
+
+    /// Maps listing rows to mangas, dropping rows whose source is gone.
+    ///
+    /// Shared by the library, playlist and status listings so their mapping
+    /// cannot drift apart; `in_library` is the only thing that differs.
+    fn mangas_from_rows(
+        rows: Vec<MangaLibraryRowWithReadCount>,
+        source_collection: &impl SourceCollection,
+        in_library: bool,
+    ) -> Vec<Manga> {
+        let mut source_informations = HashMap::new();
+        rows.into_iter()
             .filter_map(|row| {
-                let source = source_collection.get_by_id(&SourceId::new(row.source_id.clone()))?;
+                let source_id = SourceId::new(row.source_id.clone());
+                let source = source_collection.get_by_id(&source_id)?;
+                let source_information = source_informations
+                    .entry(source_id)
+                    .or_insert_with(|| SourceInformation::from(source.manifest()))
+                    .clone();
                 let info = MangaInformation {
                     id: MangaId::from_strings(row.source_id, row.manga_id),
                     title: row.title,
@@ -956,20 +500,78 @@ impl Database {
                 };
 
                 Some(Manga {
-                    source_information: SourceInformation::from(source.manifest()),
+                    source_information,
                     information: info,
                     state: MangaState::default(),
                     unread_chapters_count: row.unread_chapters_count.map(|v| v as usize),
                     last_read: row.last_read,
-                    in_library: true,
+                    in_library,
                     state_viewer: row.state_viewer != 0,
                 })
             })
-            .collect();
-
-        Ok(mangas)
+            .collect()
     }
 
+    pub async fn get_manga_library_with_read_count(
+        &self,
+        source_collection: &impl SourceCollection,
+        library_sorting_mode: &LibrarySortingMode,
+    ) -> Result<Vec<Manga>> {
+        let sql = Self::manga_listing_sql(ListingBase::Library, library_sorting_mode);
+        let rows = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(&*sql))
+            .fetch_all(&*self.pool.read().await)
+            .await?;
+
+        Ok(Self::mangas_from_rows(rows, source_collection, true))
+    }
+
+    pub async fn get_manga_library_in_playlist_with_read_count(
+        &self,
+        playlist_id: i64,
+        source_collection: &impl SourceCollection,
+        library_sorting_mode: &LibrarySortingMode,
+    ) -> Result<Vec<Manga>> {
+        let sql = Self::manga_listing_sql(ListingBase::Playlist, library_sorting_mode);
+        let rows = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(&*sql))
+            .bind(playlist_id)
+            .fetch_all(&*self.pool.read().await)
+            .await?;
+
+        Ok(Self::mangas_from_rows(rows, source_collection, false))
+    }
+}
+
+/// Which set of mangas a listing query walks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListingBase {
+    /// The whole library.
+    Library,
+    /// The members of a single playlist.
+    Playlist,
+}
+
+impl ListingBase {
+    /// The base table, aliased to `ml` by the query.
+    fn table(self) -> &'static str {
+        match self {
+            Self::Library => "manga_library",
+            Self::Playlist => "playlist_mangas",
+        }
+    }
+
+    /// The `WHERE` clause narrowing the listing, empty for the whole library.
+    ///
+    /// Binds parameter `?1`, which only the playlist query passes.
+    fn filter(self) -> &'static str {
+        match self {
+            Self::Library => "",
+            Self::Playlist => "WHERE ml.playlist_id = ?1",
+        }
+    }
+}
+
+impl Database {
+    /// Re-adding a manga that is already in the library must not reset its status.
     pub async fn add_manga_to_library(&self, manga_id: MangaId) -> Result<()> {
         let source_id = manga_id.source_id().value();
         let manga_id = manga_id.value();
@@ -986,9 +588,22 @@ impl Database {
         .execute(&*self.pool.read().await)
         .await?;
 
+        sqlx::query!(
+            r#"
+                INSERT INTO manga_reading_status (source_id, manga_id, status_id)
+                VALUES (?1, ?2, 1)
+                ON CONFLICT DO NOTHING
+            "#,
+            source_id,
+            manga_id
+        )
+        .execute(&*self.pool.read().await)
+        .await?;
+
         Ok(())
     }
 
+    /// Clears the reading status as well, so re-adding the manga starts fresh at Unread.
     pub async fn remove_manga_from_library(&self, manga_id: MangaId) -> Result<()> {
         let source_id = manga_id.source_id().value();
         let manga_id = manga_id.value();
@@ -996,6 +611,28 @@ impl Database {
         sqlx::query!(
             r#"
                 DELETE FROM manga_library
+                WHERE source_id = ?1 AND manga_id = ?2
+            "#,
+            source_id,
+            manga_id
+        )
+        .execute(&*self.pool.read().await)
+        .await?;
+
+        sqlx::query!(
+            r#"
+                DELETE FROM manga_reading_status
+                WHERE source_id = ?1 AND manga_id = ?2
+            "#,
+            source_id,
+            manga_id
+        )
+        .execute(&*self.pool.read().await)
+        .await?;
+
+        sqlx::query!(
+            r#"
+                DELETE FROM last_check_update
                 WHERE source_id = ?1 AND manga_id = ?2
             "#,
             source_id,
@@ -1037,10 +674,15 @@ impl Database {
                     WHERE read = 1
                 )
                 SELECT
-                    COUNT(*) AS count,
+                    COALESCE(SUM(CASE
+                        WHEN filtered.chapter_number IS NULL
+                            THEN CASE WHEN COALESCE(filtered.read, 0) = 0 THEN 1 ELSE 0 END
+                        WHEN filtered.chapter_number > max_read.last_read THEN 1
+                        ELSE 0
+                    END), 0) AS count,
                     CASE WHEN EXISTS (SELECT 1 FROM filtered) THEN 1 ELSE 0 END AS "has_chapters: bool"
                 FROM filtered, max_read
-                WHERE filtered.chapter_number > max_read.last_read
+                WHERE filtered.chapter_number IS NULL OR filtered.chapter_number > max_read.last_read
             "#,
             source_id, manga_id, preferred_scanlator
         )
@@ -1064,7 +706,31 @@ impl Database {
             return Ok(map);
         }
 
-        // Build dynamic SQL placeholders
+        let mut seen = std::collections::HashSet::new();
+        let unique_ids: Vec<MangaId> = manga_ids
+            .iter()
+            .filter(|id| seen.insert((*id).clone()))
+            .cloned()
+            .collect();
+        let chunk_size = (BIND_LIMIT / 2).saturating_sub(1).max(1);
+
+        for chunk in unique_ids.chunks(chunk_size) {
+            self.fetch_unread_chapter_counts_minimal_chunk(chunk, &mut map)
+                .await?;
+        }
+
+        for id in &unique_ids {
+            map.entry(id.clone()).or_insert((None, None, false));
+        }
+
+        Ok(map)
+    }
+
+    async fn fetch_unread_chapter_counts_minimal_chunk(
+        &self,
+        manga_ids: &[MangaId],
+        map: &mut HashMap<MangaId, (Option<usize>, Option<i64>, bool)>,
+    ) -> Result<()> {
         let pairs: Vec<String> = manga_ids.iter().map(|_| "(?, ?)".into()).collect();
         let in_clause = pairs.join(", ");
 
@@ -1078,12 +744,18 @@ impl Database {
                 SELECT
                     i.source_id,
                     i.manga_id,
+                    ci.chapter_id,
                     ci.chapter_number,
                     cs.read,
                     cs.last_read as last_time
                 FROM inputs i
+                LEFT JOIN manga_state ms
+                    ON ms.source_id = i.source_id AND ms.manga_id = i.manga_id
                 LEFT JOIN chapter_informations ci
                     ON ci.source_id = i.source_id AND ci.manga_id = i.manga_id
+                    AND (ms.preferred_scanlator IS NULL
+                        OR ci.scanlator = ms.preferred_scanlator
+                        OR ci.scanlator IS NULL)
                 LEFT JOIN chapter_state cs
                     ON ci.source_id = cs.source_id
                     AND ci.manga_id = cs.manga_id
@@ -1101,13 +773,20 @@ impl Database {
             SELECT
                 i.source_id,
                 i.manga_id,
-                COALESCE(COUNT(f.chapter_number), -1) AS count,
+                COALESCE(SUM(CASE
+                    WHEN f.chapter_id IS NOT NULL AND (
+                        f.chapter_number > COALESCE((SELECT last_read FROM max_read mr2 WHERE mr2.source_id = i.source_id AND mr2.manga_id = i.manga_id), -1)
+                        OR (f.chapter_number IS NULL AND COALESCE(f.read, 0) = 0)
+                    ) THEN 1 ELSE 0 END), 0) AS count,
                 mr.last_read_time AS last_time,
                 CASE WHEN ml.source_id IS NOT NULL THEN TRUE ELSE FALSE END AS in_library
             FROM inputs i
             LEFT JOIN filtered f
                 ON i.source_id = f.source_id AND i.manga_id = f.manga_id
-                AND f.chapter_number > COALESCE((SELECT last_read FROM max_read mr2 WHERE mr2.source_id = i.source_id AND mr2.manga_id = i.manga_id), -1)
+                AND (
+                    f.chapter_number > COALESCE((SELECT last_read FROM max_read mr2 WHERE mr2.source_id = i.source_id AND mr2.manga_id = i.manga_id), -1)
+                    OR (f.chapter_number IS NULL AND f.chapter_id IS NOT NULL AND COALESCE(f.read, 0) = 0)
+                )
             LEFT JOIN max_read mr
                 ON i.source_id = mr.source_id AND i.manga_id = mr.manga_id
             LEFT JOIN manga_library ml
@@ -1144,11 +823,7 @@ impl Database {
             );
         }
 
-        for id in manga_ids {
-            map.entry(id.clone()).or_insert((None, None, false));
-        }
-
-        Ok(map)
+        Ok(())
     }
 
     pub async fn find_cached_manga_information(
@@ -1214,23 +889,8 @@ impl Database {
 
             while let Some(row) = stream.try_next().await? {
                 let id = ChapterId::from_strings(row.source_id, row.manga_id, row.chapter_id);
-
-                for is_novel in [false, true] {
-                    let path = chapter_storage.get_path_to_store_chapter(&id, is_novel, false);
-                    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
-                        remaining.remove(&path);
-                    }
-
-                    let Some(path_file_errors) = chapter_storage.errors_source_path(&path).ok()
-                    else {
-                        continue;
-                    };
-                    if tokio::fs::try_exists(&path_file_errors)
-                        .await
-                        .unwrap_or(false)
-                    {
-                        remaining.remove(&path_file_errors);
-                    }
+                for path in existing_chapter_paths(chapter_storage, &id).await {
+                    remaining.remove(&path);
                 }
             }
 
@@ -1250,24 +910,7 @@ impl Database {
 
             while let Some(row) = stream.try_next().await? {
                 let id = ChapterId::from_strings(row.source_id, row.manga_id, row.chapter_id);
-
-                for is_novel in [false, true] {
-                    let path = chapter_storage.get_path_to_store_chapter(&id, is_novel, false);
-                    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
-                        paths.push(path.clone());
-                    }
-
-                    let Some(path_file_errors) = chapter_storage.errors_source_path(&path).ok()
-                    else {
-                        continue;
-                    };
-                    if tokio::fs::try_exists(&path_file_errors)
-                        .await
-                        .unwrap_or(false)
-                    {
-                        paths.push(path_file_errors);
-                    }
-                }
+                paths.extend(existing_chapter_paths(chapter_storage, &id).await);
             }
 
             Ok(paths)
@@ -1377,7 +1020,6 @@ impl Database {
 
                     chapter_number: row.chapter_number.map(|v| v as f32),
                     volume_number: row.volume_number.map(|v| v as f32),
-                    // manga_order: row.manga_order as usize,
                     last_updated: row.last_updated,
                     thumbnail: row.thumbnail.and_then(|s| Url::parse(&s).ok()),
                     lang: row.lang,
@@ -1412,52 +1054,28 @@ impl Database {
         &self,
         manga_informations: &[MangaInformation],
     ) -> Result<(), Error> {
-        if manga_informations.is_empty() {
-            return Ok(());
-        }
-
         const MAX_BATCH_SIZE: usize = 100; // Kindle safe size. Old value is 20
-        let mut start = 0;
 
-        while start < manga_informations.len() {
-            let end = (start + MAX_BATCH_SIZE).min(manga_informations.len());
-            let chunk = &manga_informations[start..end];
-            start = end;
-
-            // Build VALUES (?, ?, ?, ?, ?, ?), ...
-            let mut values_sql = String::new();
-            for (i, _) in chunk.iter().enumerate() {
-                if i > 0 {
-                    values_sql.push_str(", ");
-                }
-                values_sql.push_str("(?, ?, ?, ?, ?, ?)");
-            }
-
-            let sql = format!(
-                r#"
-                INSERT INTO manga_informations (
-                    source_id, manga_id, title, author, artist, cover_url
-                )
-                VALUES {values_sql}
-                ON CONFLICT(source_id, manga_id) DO UPDATE SET
+        for chunk in manga_informations.chunks(MAX_BATCH_SIZE) {
+            let mut builder = QueryBuilder::new(
+                "INSERT INTO manga_informations (source_id, manga_id, title, author, artist, cover_url) ",
+            );
+            builder.push_values(chunk, |mut b, info| {
+                b.push_bind(info.id.source_id().value())
+                    .push_bind(info.id.value())
+                    .push_bind(&info.title)
+                    .push_bind(&info.author)
+                    .push_bind(&info.artist)
+                    .push_bind(info.cover_url.as_ref().map(|url| url.to_string()));
+            });
+            builder.push(
+                " ON CONFLICT(source_id, manga_id) DO UPDATE SET
                     title = excluded.title,
                     author = excluded.author,
                     artist = excluded.artist,
-                    cover_url = excluded.cover_url
-                "#
+                    cover_url = excluded.cover_url",
             );
-
-            let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql));
-            for info in chunk {
-                query = query.bind(info.id.source_id().value());
-                query = query.bind(info.id.value());
-                query = query.bind(&info.title);
-                query = query.bind(&info.author);
-                query = query.bind(&info.artist);
-                query = query.bind(info.cover_url.as_ref().map(|url| url.to_string()));
-            }
-
-            query.execute(&*self.pool.read().await).await?;
+            builder.build().execute(&*self.pool.read().await).await?;
         }
 
         Ok(())
@@ -1524,11 +1142,7 @@ impl Database {
                     .push_bind(last_updated)
                     .push_bind(info.thumbnail.as_ref().map(|s| s.to_string()))
                     .push_bind(info.lang.as_ref().map(|s| s.to_string()))
-                    .push_bind(if info.locked.unwrap_or_default() {
-                        1
-                    } else {
-                        0
-                    });
+                    .push_bind(info.locked.unwrap_or_default() as i64);
             });
 
             builder.push(
@@ -1539,7 +1153,9 @@ impl Database {
                 chapter_number = excluded.chapter_number,
                 volume_number = excluded.volume_number,
                 last_updated = excluded.last_updated,
-                lang = excluded.lang",
+                thumbnail = excluded.thumbnail,
+                lang = excluded.lang,
+                locked = excluded.locked",
             );
 
             builder.build().execute(&*self.pool.read().await).await?;
@@ -1575,11 +1191,21 @@ impl Database {
                 md.last_opened,
                 COALESCE(MAX(cs.last_read), 0) AS "last_read: i64",
                 md.date_added,
-                COALESCE(AVG(cs.read), 0) AS "per_read: f64"
+                COALESCE(AVG(COALESCE(cs.read, 0)), 0) AS "per_read: f64"
             FROM manga_details md
+            LEFT JOIN manga_state ms
+                ON ms.source_id = md.source_id
+                AND ms.manga_id = md.id
+            LEFT JOIN chapter_informations ci
+                ON ci.source_id = md.source_id
+                AND ci.manga_id = md.id
+                AND (ms.preferred_scanlator IS NULL
+                    OR ci.scanlator = ms.preferred_scanlator
+                    OR ci.scanlator IS NULL)
             LEFT JOIN chapter_state cs
-                ON cs.source_id = md.source_id
-                AND cs.manga_id = md.id
+                ON cs.source_id = ci.source_id
+                AND cs.manga_id = ci.manga_id
+                AND cs.chapter_id = ci.chapter_id
             WHERE md.source_id = ?1 AND md.id = ?2
             GROUP BY md.source_id, md.id
             "#,
@@ -1852,6 +1478,9 @@ impl Database {
         .execute(&*self.pool.read().await)
         .await?;
 
+        self.sync_reading_status_with_progress(source_id, manga_id)
+            .await?;
+
         Ok(())
     }
 
@@ -1876,6 +1505,10 @@ impl Database {
         )
         .execute(&*self.pool.read().await)
         .await?;
+
+        // Opening a chapter does not advance the reading status: only
+        // `read = 1` counts. The frontend marks the chapter read at the
+        // end of the book (see `onEndOfBookCallback`).
 
         Ok(())
     }
@@ -2154,7 +1787,7 @@ impl Database {
         // Each row: (source_id, manga_id, chapter_id, read, last_read)
         let mut sql = String::from(
             r#"
-            INSERT INTO chapter_state (source_id, manga_id, chapter_id, read)
+            INSERT INTO chapter_state (source_id, manga_id, chapter_id, read, last_read)
             VALUES
             "#,
         );
@@ -2163,7 +1796,7 @@ impl Database {
             if i > 0 {
                 sql.push_str(", ");
             }
-            sql.push_str("(?, ?, ?, ?)");
+            sql.push_str("(?, ?, ?, ?, ?)");
         }
 
         sql.push_str(
@@ -2172,12 +1805,17 @@ impl Database {
             DO UPDATE SET
                 read = excluded.read,
                 last_read = CASE
-                    WHEN excluded.read = TRUE THEN chapter_state.last_read
+                    WHEN excluded.read = TRUE THEN COALESCE(chapter_state.last_read, excluded.last_read)
                     ELSE NULL
                 END
             "#,
         );
 
+        let now = if read {
+            Some(chrono::Utc::now().timestamp())
+        } else {
+            None
+        };
         let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql));
 
         for id in ids {
@@ -2185,10 +1823,16 @@ impl Database {
                 .bind(id.source_id().value())
                 .bind(id.manga_id().value())
                 .bind(id.value())
-                .bind(read);
+                .bind(read)
+                .bind(now);
         }
 
         query.execute(&*self.pool.read().await).await?;
+
+        let source_id = manga_id.source_id().value();
+        let id = manga_id.value();
+        self.sync_reading_status_with_progress(source_id, id)
+            .await?;
 
         self.count_unread_chapters(manga_id).await
     }
@@ -2349,8 +1993,8 @@ impl Database {
             LocalTrackingProgressRow,
             r#"
             SELECT
-                MAX(CASE WHEN cs.read = 1 OR cs.last_read IS NOT NULL THEN ci.chapter_number END) AS progress_number,
-                SUM(CASE WHEN cs.read = 1 OR cs.last_read IS NOT NULL THEN 1 ELSE 0 END) AS progress_count,
+                MAX(CASE WHEN cs.read = 1 THEN ci.chapter_number END) AS progress_number,
+                SUM(CASE WHEN cs.read = 1 THEN 1 ELSE 0 END) AS progress_count,
                 COUNT(*) AS total_count
             FROM chapter_informations ci
             LEFT JOIN chapter_state cs
@@ -2454,801 +2098,269 @@ impl Database {
         Ok(())
     }
 
-    pub async fn get_manga_library_in_playlist_with_read_count(
+    /// In seed (`id`) order, which is the automation progression order.
+    pub async fn get_reading_statuses(&self) -> Result<Vec<crate::model::ReadingStatus>> {
+        let rows = sqlx::query_as!(
+            crate::model::ReadingStatus,
+            r#"
+            SELECT id, name
+            FROM reading_statuses
+            ORDER BY id ASC
+            "#
+        )
+        .fetch_all(&*self.pool.read().await)
+        .await?;
+
+        Ok(rows)
+    }
+
+    /// The manual override. Unguarded on purpose: only automation is
+    /// forward-only, so the picker must be able to move a manga backwards and
+    /// to drop it.
+    pub async fn set_manga_status(
         &self,
-        playlist_id: i64,
-        source_collection: &impl SourceCollection,
-        library_sorting_mode: &crate::settings::LibrarySortingMode,
-    ) -> Result<Vec<Manga>> {
-        let rows = match *library_sorting_mode {
-            crate::settings::LibrarySortingMode::Ascending => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY pm.rowid
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-             crate::settings::LibrarySortingMode::Descending => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY pm.rowid DESC
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::TitleAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY mi.title COLLATE NOCASE ASC
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::TitleDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY mi.title COLLATE NOCASE DESC
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::UnreadAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY 7 ASC
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::UnreadDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY 7 DESC
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::LastReadAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY lti.last_read_time ASC NULLS LAST
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::LastReadDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY lti.last_read_time DESC NULLS LAST
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::SourceAsc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY pm.source_id COLLATE NOCASE ASC, mi.title COLLATE NOCASE ASC
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
-            }
-            crate::settings::LibrarySortingMode::SourceDesc => {
-                sqlx::query_as!(
-                    MangaLibraryRowWithReadCount,
-                    r#"
-                    WITH last_read AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            MAX(ci.chapter_number) AS last_read_chapter
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.read = 1
-                        GROUP BY ci.source_id, ci.manga_id
-                    ),
-                    last_time_interacted AS (
-                        SELECT
-                            ci.source_id,
-                            ci.manga_id,
-                            COALESCE(MAX(cs.last_read), 0) AS last_read_time
-                        FROM chapter_informations ci
-                        JOIN chapter_state cs
-                            ON ci.source_id = cs.source_id
-                            AND ci.manga_id = cs.manga_id
-                            AND ci.chapter_id = cs.chapter_id
-                        LEFT JOIN manga_state ms
-                            ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-                        WHERE (ms.preferred_scanlator IS NULL
-                        OR ci.scanlator = ms.preferred_scanlator
-                        OR ci.scanlator IS NULL)
-                        AND cs.last_read IS NOT NULL
-                        GROUP BY ci.source_id, ci.manga_id
-                    )
-                    SELECT
-                        pm.source_id,
-                        pm.manga_id,
-                        mi.title,
-                        mi.author,
-                        mi.artist,
-                        mi.cover_url,
-                        COUNT(ci.chapter_number) AS "unread_chapters_count: i64",
-                        lti.last_read_time AS "last_read?: i64",
-                        COALESCE(ms.viewer, md.viewer, 0) AS viewer,
-                        CASE WHEN ms.viewer IS NOT NULL THEN 1 ELSE 0 END AS "state_viewer!"
-                    FROM playlist_mangas pm
-                    JOIN manga_informations mi
-                        ON mi.source_id = pm.source_id AND mi.manga_id = pm.manga_id
-                    LEFT JOIN manga_state ms
-                        ON ms.source_id = pm.source_id AND ms.manga_id = pm.manga_id
-                    LEFT JOIN manga_details md
-                        ON md.source_id = pm.source_id AND md.id = pm.manga_id
-                    LEFT JOIN last_read lr
-                        ON lr.source_id = pm.source_id AND lr.manga_id = pm.manga_id
-                    LEFT JOIN last_time_interacted lti
-                        ON lti.source_id = pm.source_id AND lti.manga_id = pm.manga_id
-                    LEFT JOIN chapter_informations ci
-                        ON ci.source_id = pm.source_id
-                        AND ci.manga_id = pm.manga_id
-                        AND (ms.preferred_scanlator IS NULL OR ci.scanlator = ms.preferred_scanlator OR ci.scanlator IS NULL)
-                        AND ci.chapter_number > COALESCE(lr.last_read_chapter, -1)
-                    WHERE pm.playlist_id = ?1
-                    GROUP BY pm.source_id, pm.manga_id, lti.last_read_time
-                    ORDER BY pm.source_id COLLATE NOCASE DESC, mi.title COLLATE NOCASE DESC
-                    "#,
-                    playlist_id
-                )
-                .fetch_all(&*self.pool.read().await)
-                .await?
+        source_id: &str,
+        manga_id: &str,
+        status_id: i64,
+    ) -> Result<()> {
+        sqlx::query!(
+            r#"
+            INSERT INTO manga_reading_status (source_id, manga_id, status_id)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT (source_id, manga_id) DO UPDATE SET status_id = excluded.status_id
+            "#,
+            source_id,
+            manga_id,
+            status_id
+        )
+        .execute(&*self.pool.read().await)
+        .await?;
+
+        Ok(())
+    }
+
+    /// The stored reading status id, `None` when the manga has no row.
+    ///
+    /// Test-only: nothing in production needs a single manga's status row back.
+    #[cfg(test)]
+    pub async fn find_manga_status_id(&self, manga_id: &MangaId) -> Result<Option<i64>> {
+        let row: Option<(i64,)> = sqlx::query_as(
+            r#"
+            SELECT status_id
+            FROM manga_reading_status
+            WHERE source_id = ?1 AND manga_id = ?2
+            "#,
+        )
+        .bind(manga_id.source_id().value())
+        .bind(manga_id.value())
+        .fetch_optional(&*self.pool.read().await)
+        .await?;
+
+        Ok(row.map(|(status_id,)| status_id))
+    }
+
+    /// Recomputes a manga's reading status from its read progress, moving
+    /// it forward only: automation never moves a manga backward and never
+    /// assigns Dropped.
+    ///
+    /// Only genuinely read chapters (`read = 1`) count: merely opening one
+    /// (which only sets `last_read`) deliberately does not advance the
+    /// status, so a previewed manga stays Unread until a chapter is
+    /// actually marked read. Chapters are compared by number, not by row:
+    /// each scanlator contributes its own row per number, so both counts
+    /// use distinct numbers over the preferred-scanlator slice the library
+    /// listing shows. Only chapters with a non-NULL `chapter_number`
+    /// count as known, so extras without a number never mark a series
+    /// finished.
+    ///
+    /// Automation only manages library members, and the status picker may
+    /// leave rows for manga outside it, so membership is read from
+    /// `manga_library`: non-members return before any write, while a
+    /// member without a row still counts as below any real status.
+    /// Dropped is structurally unreachable: status ids ascend with
+    /// progression (Unread 1 < Reading 2 < On Hold 3 < Completed 4 <
+    /// Dropped 5), so no read activity ever targets it. Backward moves and
+    /// dropping stay manual-only via the status picker. That seed order in
+    /// the `reading_statuses` migration must never be renumbered. The
+    /// final write repeats the forward check in its own `WHERE`, so a
+    /// manual choice committed between the pre-read and the write still
+    /// wins; the pre-read only spares a pointless write once the status
+    /// has converged.
+    pub async fn sync_reading_status_with_progress(
+        &self,
+        source_id: &str,
+        manga_id: &str,
+    ) -> Result<()> {
+        let current = sqlx::query!(
+            r#"
+            SELECT mrs.status_id AS "status_id: i64"
+            FROM manga_library lib
+            LEFT JOIN manga_reading_status mrs
+                ON mrs.source_id = lib.source_id
+                AND mrs.manga_id = lib.manga_id
+            WHERE lib.source_id = ?1 AND lib.manga_id = ?2
+            "#,
+            source_id,
+            manga_id
+        )
+        .fetch_optional(&*self.pool.read().await)
+        .await?;
+        let Some(current) = current else {
+            return Ok(());
+        };
+        let current = current.status_id.unwrap_or(0);
+
+        let known = sqlx::query!(
+            r#"
+            SELECT COUNT(DISTINCT ci.chapter_number) AS "known!: i64"
+            FROM chapter_informations ci
+            LEFT JOIN manga_state ms
+                ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
+            WHERE ci.source_id = ?1 AND ci.manga_id = ?2
+            AND ci.chapter_number IS NOT NULL
+            AND (ms.preferred_scanlator IS NULL
+                OR ci.scanlator = ms.preferred_scanlator
+                OR ci.scanlator IS NULL)
+            "#,
+            source_id,
+            manga_id
+        )
+        .fetch_one(&*self.pool.read().await)
+        .await?
+        .known;
+
+        let progress = sqlx::query!(
+            r#"
+            SELECT
+                COUNT(*) AS "started!: i64",
+                COUNT(DISTINCT ci.chapter_number) AS "read_known!: i64"
+            FROM chapter_informations ci
+            INNER JOIN chapter_state cs
+                ON cs.source_id = ci.source_id
+                AND cs.manga_id = ci.manga_id
+                AND cs.chapter_id = ci.chapter_id
+            LEFT JOIN manga_state ms
+                ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
+            WHERE ci.source_id = ?1
+            AND ci.manga_id = ?2
+            AND cs.read = 1
+            AND (ms.preferred_scanlator IS NULL
+                OR ci.scanlator = ms.preferred_scanlator
+                OR ci.scanlator IS NULL)
+            "#,
+            source_id,
+            manga_id
+        )
+        .fetch_one(&*self.pool.read().await)
+        .await?;
+
+        let target_id = if progress.started == 0 {
+            1
+        } else if known == 0 || progress.read_known < known {
+            2
+        } else {
+            let publishing = sqlx::query!(
+                r#"
+                SELECT status FROM manga_details
+                WHERE source_id = ?1 AND id = ?2
+                "#,
+                source_id,
+                manga_id
+            )
+            .fetch_optional(&*self.pool.read().await)
+            .await?;
+            match publishing.map(|row| row.status) {
+                Some(2) | Some(3) => 4,
+                _ => 3,
             }
         };
 
-        let mangas = rows
-            .into_iter()
-            .filter_map(|row| {
-                let source = source_collection.get_by_id(&SourceId::new(row.source_id.clone()))?;
-                let info = MangaInformation {
-                    id: MangaId::from_strings(row.source_id, row.manga_id),
-                    title: row.title,
-                    author: row.author,
-                    artist: row.artist,
-                    cover_url: row.cover_url.and_then(|url| Url::parse(&url).ok()),
-                    viewer: MangaViewer::from(row.viewer.unwrap_or(0) as u8),
-                };
+        if target_id <= current {
+            return Ok(());
+        }
+        self.upsert_status_forward_only(source_id, manga_id, target_id)
+            .await
+    }
 
-                Some(Manga {
-                    source_information: SourceInformation::from(source.manifest()),
-                    information: info,
-                    state: MangaState::default(),
-                    unread_chapters_count: row.unread_chapters_count.map(|v| v as usize),
-                    last_read: row.last_read,
-                    in_library: false,
-                    state_viewer: row.state_viewer != 0,
-                })
-            })
+    /// Stores `target_id`, moving the stored status forward only. The guard
+    /// lives in the write itself, so it stays atomic against a concurrent
+    /// manual choice: a `WHERE` that matches nothing updates nothing and
+    /// reports success.
+    async fn upsert_status_forward_only(
+        &self,
+        source_id: &str,
+        manga_id: &str,
+        target_id: i64,
+    ) -> Result<()> {
+        sqlx::query!(
+            r#"
+            INSERT INTO manga_reading_status (source_id, manga_id, status_id)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT (source_id, manga_id) DO UPDATE SET status_id = excluded.status_id
+            WHERE excluded.status_id > manga_reading_status.status_id
+            "#,
+            source_id,
+            manga_id,
+            target_id
+        )
+        .execute(&*self.pool.read().await)
+        .await?;
+
+        Ok(())
+    }
+
+    /// SQL for the status-filtered listing.
+    ///
+    /// Shares the CTE, the joins and the aggregate with the other listings:
+    /// only the base table, the `IN` filter and the leading status grouping
+    /// differ. Binds one parameter per status id, in order.
+    ///
+    /// Restricted to library members: a status can be set from search results
+    /// on a manga that was never added. This listing feeds the library view,
+    /// and the mapping marks every row `in_library`, so those rows must be
+    /// filtered out here.
+    fn status_listing_sql(status_ids: &[i64], sorting_mode: &LibrarySortingMode) -> String {
+        let placeholders: Vec<String> = (0..status_ids.len())
+            .map(|index| format!("?{}", index + 1))
             .collect();
+        let filter = format!(
+            "WHERE ml.status_id IN ({}) AND EXISTS (
+                SELECT 1 FROM manga_library lib
+                WHERE lib.source_id = ml.source_id AND lib.manga_id = ml.manga_id
+            )",
+            placeholders.join(", ")
+        );
+        let order_by = if sorting_mode.sorts_by_reading_status() {
+            sorting_mode.order_by_clause()
+        } else {
+            format!(
+                "ORDER BY ml.status_id ASC, {}",
+                sorting_mode.order_by_list()
+            )
+        };
+        Self::manga_listing_sql_for("manga_reading_status", &filter, &order_by)
+    }
 
-        Ok(mangas)
+    pub async fn get_mangas_by_status(
+        &self,
+        status_ids: &[i64],
+        source_collection: &impl SourceCollection,
+        library_sorting_mode: &crate::settings::LibrarySortingMode,
+    ) -> Result<Vec<Manga>> {
+        if status_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let sql = Self::status_listing_sql(status_ids, library_sorting_mode);
+
+        let mut query =
+            sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(&*sql));
+        for &status_id in status_ids {
+            query = query.bind(status_id);
+        }
+        let rows = query.fetch_all(&*self.pool.read().await).await?;
+
+        Ok(Self::mangas_from_rows(rows, source_collection, true))
     }
 }
 
@@ -3284,6 +2396,10 @@ pub struct MangaLibraryRowWithReadCount {
     /// Effective viewer: COALESCE(manga_state.viewer, manga_informations.viewer, 0)
     pub viewer: Option<i64>,
     pub state_viewer: i64,
+
+    /// Reading status ID, NULL when the manga has no `manga_reading_status` row
+    #[sqlx(default)]
+    pub status_id: Option<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -3378,18 +2494,15 @@ impl From<MangaDetailsRow> for crate::source::model::Manga {
 
             last_updated: parse_dt(row.last_updated),
             last_opened: parse_dt(row.last_opened),
-            last_read: if let Some(last_read) = row.last_read {
-                if last_read >= 0 {
+            last_read: row
+                .last_read
+                .filter(|&last_read| last_read >= 0)
+                .and_then(|last_read| {
                     chrono::Utc
                         .timestamp_opt(last_read, 0)
                         .single()
                         .map(|d| d.with_timezone(&chrono_tz::UTC))
-                } else {
-                    None
-                }
-            } else {
-                None
-            },
+                }),
             date_added: parse_dt(row.date_added),
         }
     }
@@ -3440,6 +2553,11 @@ impl MangaLibraryRow {
     pub fn manga_id(self) -> MangaId {
         MangaId::from_strings(self.source_id, self.manga_id)
     }
+}
+
+struct SiblingRow {
+    source_id: String,
+    manga_id: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -3525,7 +2643,7 @@ impl TryFrom<TrackingBindingRow> for TrackingBinding {
 
     fn try_from(value: TrackingBindingRow) -> std::result::Result<Self, Self::Error> {
         Ok(Self {
-            service: TrackingService::try_from(value.service.as_str())?,
+            service: value.service.parse()?,
             remote_media_id: value.remote_media_id,
             remote_title: value.remote_title,
             remote_url: value.remote_url.and_then(|url| Url::parse(&url).ok()),
@@ -3584,12 +2702,1067 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn upsert_cached_chapter_informations_chunks_at_sqlite_bind_limit() {
+    async fn test_database() -> (tempfile::TempDir, Database) {
         let directory = tempdir().unwrap();
         let database = Database::new(&directory.path().join("database.sqlite"))
             .await
             .unwrap();
+        (directory, database)
+    }
+
+    fn manga_information(id: MangaId, name: &str) -> MangaInformation {
+        MangaInformation {
+            id,
+            title: Some(name.to_string()),
+            author: None,
+            artist: None,
+            cover_url: None,
+            viewer: MangaViewer::default(),
+        }
+    }
+
+    /// Every sorting mode, so the loop below cannot silently cover fewer.
+    const SORTING_MODES: [LibrarySortingMode; 12] = [
+        LibrarySortingMode::Ascending,
+        LibrarySortingMode::Descending,
+        LibrarySortingMode::TitleAsc,
+        LibrarySortingMode::TitleDesc,
+        LibrarySortingMode::UnreadAsc,
+        LibrarySortingMode::UnreadDesc,
+        LibrarySortingMode::LastReadAsc,
+        LibrarySortingMode::LastReadDesc,
+        LibrarySortingMode::SourceAsc,
+        LibrarySortingMode::SourceDesc,
+        LibrarySortingMode::ReadingStatusAsc,
+        LibrarySortingMode::ReadingStatusDesc,
+    ];
+
+    /// A database with three library entries: `read` fully read, `never` never
+    /// read, `partial` with one of three chapters read. Returns the database
+    /// and the playlist the three entries were also added to.
+    async fn database_with_mixed_read_state() -> (tempfile::TempDir, Database, i64) {
+        let (directory, database) = test_database().await;
+
+        let informations = ["read", "never", "partial"]
+            .into_iter()
+            .map(|manga_id| {
+                let id = MangaId::from_strings("source".to_string(), manga_id.to_string());
+                let information = manga_information(id.clone(), manga_id);
+                // Three chapters each, so the unread counts are distinguishable.
+                let chapters = (1..=3)
+                    .map(|number| {
+                        let mut chapter =
+                            chapter_information(&id, &format!("chapter{number}"), "en");
+                        chapter.chapter_number = Some(number as f32);
+                        chapter
+                    })
+                    .collect::<Vec<_>>();
+                (information, chapters)
+            })
+            .collect::<Vec<_>>();
+        for (information, chapters) in &informations {
+            database
+                .upsert_cached_chapter_informations(&information.id, chapters)
+                .await
+                .unwrap();
+        }
+        let informations = informations
+            .into_iter()
+            .map(|(information, _)| information)
+            .collect::<Vec<_>>();
+        database
+            .upsert_cached_manga_information(&informations)
+            .await
+            .unwrap();
+
+        for manga_id in ["read", "never", "partial"] {
+            let id = MangaId::from_strings("source".to_string(), manga_id.to_string());
+            database.add_manga_to_library(id.clone()).await.unwrap();
+        }
+        // "read": every chapter read. "partial": only the first one. "never":
+        // no chapter state at all, so the aggregate sees no rows. The chapter
+        // ids must match the ones the fixture inserted, otherwise the listing
+        // aggregates join on nothing.
+        for (manga_id, chapters) in [
+            ("read", vec!["chapter1", "chapter2", "chapter3"]),
+            ("partial", vec!["chapter1"]),
+        ] {
+            let id = MangaId::from_strings("source".to_string(), manga_id.to_string());
+            for chapter_id in chapters {
+                database
+                    .mark_chapter_as_read(
+                        &ChapterId::new(id.clone(), chapter_id.to_string()),
+                        Some(true),
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+
+        let playlist = database
+            .create_playlist("listing".to_string())
+            .await
+            .unwrap();
+        for manga_id in ["read", "never", "partial"] {
+            let id = MangaId::from_strings("source".to_string(), manga_id.to_string());
+            database
+                .add_manga_to_playlist(playlist.id, id)
+                .await
+                .unwrap();
+        }
+
+        (directory, database, playlist.id)
+    }
+
+    #[tokio::test]
+    async fn duplicate_manga_ids_do_not_inflate_unread_counts() {
+        let (_directory, database, _playlist_id) = database_with_mixed_read_state().await;
+        let partial = MangaId::from_strings("source".to_string(), "partial".to_string());
+
+        let counts = database
+            .fetch_unread_chapter_counts_minimal(&[
+                partial.clone(),
+                partial.clone(),
+                partial.clone(),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(counts.get(&partial).map(|entry| entry.0), Some(Some(2)));
+    }
+
+    /// Both listing queries must be valid SQL for every sorting mode.
+    ///
+    /// `order_by_clause` is shared by the library and the playlist listing, so a
+    /// clause naming a column or an alias that does not resolve in one of them
+    /// would only surface at runtime. This runs each one against a populated
+    /// database and fails on any SQL error.
+    #[tokio::test]
+    async fn every_sorting_mode_runs_on_both_listing_queries() {
+        let (_directory, database, playlist_id) = database_with_mixed_read_state().await;
+
+        for mode in SORTING_MODES {
+            let sql = Database::manga_listing_sql(ListingBase::Library, &mode);
+            let rows = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(
+                sql.as_str(),
+            ))
+            .fetch_all(&*database.pool.read().await)
+            .await
+            .unwrap_or_else(|error| panic!("library listing failed for {mode:?}: {error:#}"));
+            assert_eq!(rows.len(), 3, "library listing for {mode:?}");
+
+            let sql = Database::manga_listing_sql(ListingBase::Playlist, &mode);
+            let rows = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(
+                sql.as_str(),
+            ))
+            .bind(playlist_id)
+            .fetch_all(&*database.pool.read().await)
+            .await
+            .unwrap_or_else(|error| panic!("playlist listing failed for {mode:?}: {error:#}"));
+            assert_eq!(rows.len(), 3, "playlist listing for {mode:?}");
+        }
+    }
+
+    /// The library and playlist listings only differ by their base table and
+    /// filter, so both must expose the same rows in the same order.
+    #[tokio::test]
+    async fn library_and_playlist_listings_agree() {
+        let (_directory, database, playlist_id) = database_with_mixed_read_state().await;
+
+        for mode in SORTING_MODES {
+            let library = {
+                let sql = Database::manga_listing_sql(ListingBase::Library, &mode);
+                sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(sql.as_str()))
+                    .fetch_all(&*database.pool.read().await)
+                    .await
+                    .unwrap()
+            };
+            let playlist = {
+                let sql = Database::manga_listing_sql(ListingBase::Playlist, &mode);
+                sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(sql.as_str()))
+                    .bind(playlist_id)
+                    .fetch_all(&*database.pool.read().await)
+                    .await
+                    .unwrap()
+            };
+
+            let library_ids = library
+                .iter()
+                .map(|row| row.manga_id.clone())
+                .collect::<Vec<_>>();
+            let playlist_ids = playlist
+                .iter()
+                .map(|row| row.manga_id.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(library_ids, playlist_ids, "order differs for {mode:?}");
+        }
+    }
+
+    /// The unread count and the `last_read` fallback must not drift from what
+    /// the front end displays.
+    #[tokio::test]
+    async fn unread_count_and_last_read_are_reported_per_manga() {
+        let (_directory, database, _playlist_id) = database_with_mixed_read_state().await;
+        let sql = Database::manga_listing_sql(ListingBase::Library, &LibrarySortingMode::Ascending);
+        let rows =
+            sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(sql.as_str()))
+                .fetch_all(&*database.pool.read().await)
+                .await
+                .unwrap();
+
+        let by_id = rows
+            .iter()
+            .map(|row| (row.manga_id.as_str(), row.unread_chapters_count))
+            .collect::<HashMap<_, _>>();
+
+        // Chapters above the last read one count as unread, and the read
+        // chapters themselves do not.
+        assert_eq!(by_id["read"], Some(0), "fully read");
+        assert_eq!(by_id["partial"], Some(2), "one of three read");
+        // Never read: no chapter state at all, so every chapter is unread.
+        assert_eq!(by_id["never"], Some(3), "never read");
+    }
+
+    /// A manga that was never read reports no `last_read`, so the Lua front
+    /// end hides the line instead of rendering the Unix epoch as an age.
+    ///
+    /// The front end guards on `if manga.last_read then`, and in Lua only
+    /// `nil` is falsy: a `0` would render. Ordering still uses the raw
+    /// nullable `mcs.last_read_time`, so `LastReadAsc` keeps never-read
+    /// entries first.
+    #[tokio::test]
+    async fn never_read_manga_reports_no_last_read() {
+        let (_directory, database, _playlist_id) = database_with_mixed_read_state().await;
+        let sql = Database::manga_listing_sql(ListingBase::Library, &LibrarySortingMode::Ascending);
+        let rows =
+            sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(sql.as_str()))
+                .fetch_all(&*database.pool.read().await)
+                .await
+                .unwrap();
+
+        for row in &rows {
+            if row.manga_id == "never" {
+                assert_eq!(
+                    row.last_read, None,
+                    "never-read manga must report no timestamp, not 0"
+                );
+            } else {
+                assert!(
+                    row.last_read.is_some(),
+                    "{} must report a last_read, not NULL",
+                    row.manga_id
+                );
+            }
+        }
+
+        // The read mangas carry a real timestamp rather than the fallback.
+        for manga_id in ["read", "partial"] {
+            let row = rows
+                .iter()
+                .find(|row| row.manga_id == manga_id)
+                .expect("read manga missing");
+            assert!(
+                row.last_read.is_some_and(|last_read| last_read > 0),
+                "{manga_id} should carry its own timestamp, got {:?}",
+                row.last_read
+            );
+        }
+    }
+
+    /// The status-filtered listing reuses the shared query body, so it must
+    /// stay valid for every sorting mode and actually honour its filter.
+    ///
+    /// Every library manga carries a status: adding to the library defaults
+    /// it to Unread (id 1), an explicit `set_manga_status` moves it, and
+    /// removing the manga from the library clears it, so re-adding starts
+    /// fresh at Unread again.
+    #[tokio::test]
+    async fn status_listing_runs_for_every_sorting_mode() {
+        let (_directory, database, _playlist_id) = database_with_mixed_read_state().await;
+
+        // Adding to the library defaults the status to Unread (id 1), and
+        // the fixture's read activity already advanced it from there: every
+        // chapter read with no `manga_details` row means On Hold (id 3), one
+        // of three read means Reading (id 2), nothing read stays Unread.
+        for (manga_id, status_id) in [("read", 3), ("partial", 2), ("never", 1)] {
+            assert_eq!(
+                status_of(&database, manga_id).await,
+                Some(status_id),
+                "{manga_id} should have advanced to {status_id}"
+            );
+        }
+
+        // The migration seeds the five predefined statuses; use two so the
+        // leading `status_id` grouping is observable.
+        for (manga_id, status_id) in [("read", 3_i64), ("partial", 2_i64)] {
+            database
+                .set_manga_status("source", manga_id, status_id)
+                .await
+                .unwrap();
+        }
+
+        // Re-adding a manga that is already in the library must not reset
+        // its explicitly assigned status.
+        database
+            .add_manga_to_library(MangaId::from_strings(
+                "source".to_string(),
+                "read".to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "read").await, Some(3));
+
+        // Removing a manga from the library clears its status, so re-adding
+        // it later starts fresh at Unread.
+        database
+            .remove_manga_from_library(MangaId::from_strings(
+                "source".to_string(),
+                "never".to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "never").await, None);
+        database
+            .add_manga_to_library(MangaId::from_strings(
+                "source".to_string(),
+                "never".to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "never").await, Some(1));
+
+        // Setting a status from search results on a manga that was never
+        // added leaves a status row for a manga that is not in the library.
+        // It must not surface in the library listing.
+        let outsider = MangaId::from_strings("source".to_string(), "outsider".to_string());
+        database
+            .upsert_cached_manga_information(&[manga_information(outsider, "outsider")])
+            .await
+            .unwrap();
+        database
+            .set_manga_status("source", "outsider", 2)
+            .await
+            .unwrap();
+
+        for mode in SORTING_MODES {
+            let sql = Database::status_listing_sql(&[2, 3], &mode);
+            let rows = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(
+                sql.as_str(),
+            ))
+            .bind(2_i64)
+            .bind(3_i64)
+            .fetch_all(&*database.pool.read().await)
+            .await
+            .unwrap_or_else(|error| panic!("status listing failed for {mode:?}: {error:#}"));
+
+            // `never` is Unread and `outsider` is not in the library, so
+            // neither matches the filter; the two reassigned library mangas
+            // come back grouped by status id. An explicit reading-status
+            // order stands on its own instead, so `ReadingStatusDesc`
+            // genuinely reverses the pair.
+            let ids = rows
+                .iter()
+                .map(|row| row.manga_id.as_str())
+                .collect::<Vec<_>>();
+            // This listing prepends `ml.status_id ASC` for every non-status mode, and
+            // `ml.status_id` is `mrs.status_id` row-wise, so `ReadingStatusAsc` cannot be
+            // told apart from that default grouping here. Only the descending arm can.
+            let expected = if mode == LibrarySortingMode::ReadingStatusDesc {
+                vec!["read", "partial"]
+            } else {
+                vec!["partial", "read"]
+            };
+            assert_eq!(ids, expected, "status listing for {mode:?}");
+        }
+    }
+
+    /// The plain library listing ordered by reading status returns rows in
+    /// ascending `status_id` order for `ReadingStatusAsc` and the exact
+    /// reverse for `ReadingStatusDesc`, with `mi.title` breaking ties
+    /// inside equal statuses.
+    ///
+    /// The statuses are set up so that title order contradicts status order, which is
+    /// what lets these assertions prove the status key is the one driving the result: a
+    /// title-ordered implementation would return each `TitleAsc`/`TitleDesc` vector
+    /// below and fail the reading-status ones.
+    #[tokio::test]
+    async fn library_listing_orders_by_reading_status() {
+        let (_directory, database, _playlist_id) = database_with_mixed_read_state().await;
+
+        // The fixture's read activity already advanced the statuses: `read`
+        // is On Hold (3), `partial` is Reading (2), `never` stays Unread
+        // (1). Force a tie on Reading so the title tiebreaker is
+        // observable: "partial" sorts before "read" alphabetically.
+        database
+            .set_manga_status("source", "read", 2)
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "read").await, Some(2));
+
+        // Fixture titles equal the manga ids, so alphabetically the three are
+        // `never` < `partial` < `read`. Dropping `never` to the terminal status inverts
+        // it against that order, so the status key and the title key now disagree.
+        database
+            .set_manga_status("source", "never", 5)
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "never").await, Some(5));
+
+        for (mode, expected) in [
+            (
+                LibrarySortingMode::TitleAsc,
+                vec!["never", "partial", "read"],
+            ),
+            (
+                LibrarySortingMode::TitleDesc,
+                vec!["read", "partial", "never"],
+            ),
+            (
+                LibrarySortingMode::ReadingStatusAsc,
+                vec!["partial", "read", "never"],
+            ),
+            (
+                LibrarySortingMode::ReadingStatusDesc,
+                vec!["never", "read", "partial"],
+            ),
+        ] {
+            let sql = Database::manga_listing_sql(ListingBase::Library, &mode);
+            let rows = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(
+                sql.as_str(),
+            ))
+            .fetch_all(&*database.pool.read().await)
+            .await
+            .unwrap();
+            let ids = rows
+                .iter()
+                .map(|row| row.manga_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, expected, "library listing for {mode:?}");
+        }
+    }
+
+    /// A library manga with no `manga_reading_status` row (a LEFT JOIN miss)
+    /// still appears in the reading-status ordering, sorted as NULL status:
+    /// first ascending, last descending.
+    #[tokio::test]
+    async fn library_listing_sorts_manga_without_status_row_as_null() {
+        let (_directory, database, _playlist_id) = database_with_mixed_read_state().await;
+
+        // `add_manga_to_library` always seeds a status row, so remove
+        // `never`'s row directly. The unchecked `query` form adds no offline
+        // `.sqlx` cache entry.
+        sqlx::query(
+            "DELETE FROM manga_reading_status WHERE source_id = 'source' AND manga_id = 'never'",
+        )
+        .execute(&*database.pool.read().await)
+        .await
+        .unwrap();
+        assert_eq!(status_of(&database, "never").await, None);
+
+        // Remaining statuses: `read` is On Hold (3), `partial` is Reading
+        // (2), `never` has no status row at all.
+        for (mode, expected) in [
+            (
+                LibrarySortingMode::ReadingStatusAsc,
+                vec!["never", "partial", "read"],
+            ),
+            (
+                LibrarySortingMode::ReadingStatusDesc,
+                vec!["read", "partial", "never"],
+            ),
+        ] {
+            let sql = Database::manga_listing_sql(ListingBase::Library, &mode);
+            let rows = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(
+                sql.as_str(),
+            ))
+            .fetch_all(&*database.pool.read().await)
+            .await
+            .unwrap();
+            let ids = rows
+                .iter()
+                .map(|row| row.manga_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, expected, "library listing for {mode:?}");
+        }
+    }
+
+    async fn status_of(database: &Database, manga_id: &str) -> Option<i64> {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT status_id FROM manga_reading_status WHERE source_id = 'source' AND manga_id = ?",
+        )
+        .bind(manga_id)
+        .fetch_optional(&*database.pool.read().await)
+        .await
+        .unwrap()
+    }
+
+    async fn add_fixture_manga(
+        database: &Database,
+        id: &MangaId,
+        name: &str,
+        publishing_status: Option<i64>,
+    ) {
+        database.add_manga_to_library(id.clone()).await.unwrap();
+        if let Some(status) = publishing_status {
+            sqlx::query!(
+                r#"
+                INSERT INTO manga_details (source_id, id, status, nsfw, viewer)
+                VALUES (?1, ?2, ?3, 0, 0)
+                "#,
+                "source",
+                name,
+                status
+            )
+            .execute(&*database.pool.read().await)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// A `None` number still creates the chapter, just unnumbered.
+    async fn manga_with_progress_fixture(
+        database: &Database,
+        name: &str,
+        chapter_numbers: &[Option<f32>],
+        publishing_status: Option<i64>,
+    ) -> MangaId {
+        let id = MangaId::from_strings("source".to_string(), name.to_string());
+        let chapters = chapter_numbers
+            .iter()
+            .enumerate()
+            .map(|(index, number)| {
+                let mut chapter = chapter_information(&id, &format!("chapter{index}"), "en");
+                chapter.chapter_number = *number;
+                chapter
+            })
+            .collect::<Vec<_>>();
+        database
+            .upsert_cached_chapter_informations(&id, &chapters)
+            .await
+            .unwrap();
+        database
+            .upsert_cached_manga_information(&[manga_information(id.clone(), name)])
+            .await
+            .unwrap();
+        add_fixture_manga(database, &id, name, publishing_status).await;
+        id
+    }
+
+    /// Several rows may share one chapter number, the way aggregated
+    /// scanlators do.
+    async fn manga_with_scanlator_fixture(
+        database: &Database,
+        name: &str,
+        chapters: &[(&str, f32, &str)],
+        publishing_status: Option<i64>,
+        preferred_scanlator: Option<&str>,
+    ) -> MangaId {
+        let id = MangaId::from_strings("source".to_string(), name.to_string());
+        let informations = chapters
+            .iter()
+            .map(|(chapter_id, number, scanlator)| {
+                let mut chapter = chapter_information(&id, chapter_id, "en");
+                chapter.chapter_number = Some(*number);
+                chapter.scanlator = Some((*scanlator).to_string());
+                chapter
+            })
+            .collect::<Vec<_>>();
+        database
+            .upsert_cached_chapter_informations(&id, &informations)
+            .await
+            .unwrap();
+        database
+            .upsert_cached_manga_information(&[manga_information(id.clone(), name)])
+            .await
+            .unwrap();
+        add_fixture_manga(database, &id, name, publishing_status).await;
+        if let Some(scanlator) = preferred_scanlator {
+            database
+                .upsert_manga_state(
+                    &id,
+                    MangaState {
+                        preferred_scanlator: Some(scanlator.to_string()),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        id
+    }
+
+    /// A manga with no read activity stays Unread: automation only moves a
+    /// status on a read/unread event, never on its own.
+    #[tokio::test]
+    async fn unread_manga_stays_unread_without_read_activity() {
+        let (_directory, database) = test_database().await;
+        manga_with_progress_fixture(&database, "manga", &[Some(1.0), Some(2.0)], None).await;
+
+        assert_eq!(status_of(&database, "manga").await, Some(1));
+    }
+
+    /// Full progression on genuinely read chapters: opening the first
+    /// chapter leaves the manga Unread (merely opening records `last_read`
+    /// without `read`, so a previewed series is not claimed as read),
+    /// marking it moves Unread to Reading, and marking the last one parks
+    /// a still-publishing manga On Hold.
+    #[tokio::test]
+    async fn full_progression_reaches_terminal_status_on_read_chapters() {
+        let (_directory, database) = test_database().await;
+        let id =
+            manga_with_progress_fixture(&database, "manga", &[Some(1.0), Some(2.0)], Some(1)).await;
+        assert_eq!(status_of(&database, "manga").await, Some(1));
+
+        database
+            .update_last_read_chapter(&ChapterId::new(id.clone(), "chapter0".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(1));
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter0".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(2));
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter1".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(3));
+    }
+
+    /// Rows sharing a chapter number across scanlators count once: with no
+    /// preferred scanlator, reading one row of a duplicated number is a
+    /// partial read, and one read row per distinct number finishes the
+    /// manga even when a duplicate row was never opened.
+    #[tokio::test]
+    async fn duplicated_chapter_numbers_count_once() {
+        let (_directory, database) = test_database().await;
+        let id = manga_with_scanlator_fixture(
+            &database,
+            "manga",
+            &[
+                ("scan-a-1", 1.0, "a"),
+                ("scan-b-1", 1.0, "b"),
+                ("scan-a-2", 2.0, "a"),
+            ],
+            None,
+            None,
+        )
+        .await;
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "scan-a-1".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(2));
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "scan-a-2".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(3));
+    }
+
+    /// With a preferred scanlator set, only its rows count: reading another
+    /// scanlator's row leaves the manga Unread, and the terminal status
+    /// needs one read row per distinct number within the preferred rows.
+    #[tokio::test]
+    async fn preferred_scanlator_rows_decide_progress() {
+        let (_directory, database) = test_database().await;
+        let id = manga_with_scanlator_fixture(
+            &database,
+            "manga",
+            &[
+                ("scan-a-1", 1.0, "a"),
+                ("scan-b-1", 1.0, "b"),
+                ("scan-b-2", 2.0, "b"),
+            ],
+            None,
+            Some("b"),
+        )
+        .await;
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "scan-a-1".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(1));
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "scan-b-1".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(2));
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "scan-b-2".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(3));
+    }
+
+    /// Automation never touches manga outside the library: reading a
+    /// chapter there creates no status row, and adding the manga
+    /// afterwards still defaults it to Unread.
+    #[tokio::test]
+    async fn automation_ignores_manga_outside_library() {
+        let (_directory, database) = test_database().await;
+        let id = MangaId::from_strings("source".to_string(), "outsider".to_string());
+        let chapters = [Some(1.0), Some(2.0)]
+            .iter()
+            .enumerate()
+            .map(|(index, number)| {
+                let mut chapter = chapter_information(&id, &format!("chapter{index}"), "en");
+                chapter.chapter_number = *number;
+                chapter
+            })
+            .collect::<Vec<_>>();
+        database
+            .upsert_cached_chapter_informations(&id, &chapters)
+            .await
+            .unwrap();
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter0".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        database
+            .sync_reading_status_with_progress("source", "outsider")
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "outsider").await, None);
+
+        database.add_manga_to_library(id.clone()).await.unwrap();
+        assert_eq!(status_of(&database, "outsider").await, Some(1));
+    }
+
+    /// A manual Completed is not lowered by later automation: with only
+    /// one of two chapters read the target stays below, so the stored
+    /// status is left alone.
+    #[tokio::test]
+    async fn manual_completed_status_survives_automation() {
+        let (_directory, database) = test_database().await;
+        let id =
+            manga_with_progress_fixture(&database, "manga", &[Some(1.0), Some(2.0)], Some(2)).await;
+        database
+            .set_manga_status("source", "manga", 4)
+            .await
+            .unwrap();
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter0".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(4));
+    }
+
+    /// The guarded write is a no-op, not an error, when the stored status
+    /// is already ahead: writing a lower id over Dropped succeeds and
+    /// leaves Dropped in place, while a forward move still goes through.
+    #[tokio::test]
+    async fn guarded_upsert_ignores_lower_status_without_error() {
+        let (_directory, database) = test_database().await;
+        manga_with_progress_fixture(&database, "manga", &[Some(1.0), Some(2.0)], None).await;
+
+        database
+            .set_manga_status("source", "manga", 5)
+            .await
+            .unwrap();
+        database
+            .upsert_status_forward_only("source", "manga", 2)
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(5));
+
+        database
+            .set_manga_status("source", "manga", 2)
+            .await
+            .unwrap();
+        database
+            .upsert_status_forward_only("source", "manga", 3)
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(3));
+    }
+
+    /// A fully read manga whose publishing status is Completed (2) or
+    /// Cancelled (3) is Completed: nothing more will ever appear.
+    #[tokio::test]
+    async fn fully_read_finished_manga_moves_to_completed() {
+        let (_directory, database) = test_database().await;
+        let completed = manga_with_progress_fixture(&database, "done", &[Some(1.0)], Some(2)).await;
+        let cancelled = manga_with_progress_fixture(&database, "axed", &[Some(1.0)], Some(3)).await;
+
+        for (name, id) in [("done", completed), ("axed", cancelled)] {
+            database
+                .mark_chapter_as_read(
+                    &ChapterId::new(id.clone(), "chapter0".to_string()),
+                    Some(true),
+                )
+                .await
+                .unwrap();
+            assert_eq!(status_of(&database, name).await, Some(4));
+        }
+    }
+
+    /// Without a terminal publishing status a fully read manga goes On
+    /// Hold: Ongoing (1) may still gain chapters, Unknown (0) and a
+    /// missing `manga_details` row read the same way.
+    #[tokio::test]
+    async fn fully_read_manga_without_terminal_status_moves_to_on_hold() {
+        let (_directory, database) = test_database().await;
+        let ongoing =
+            manga_with_progress_fixture(&database, "ongoing", &[Some(1.0)], Some(1)).await;
+        let unknown =
+            manga_with_progress_fixture(&database, "unknown", &[Some(1.0)], Some(0)).await;
+        let no_details =
+            manga_with_progress_fixture(&database, "no-details", &[Some(1.0)], None).await;
+
+        for (name, id) in [
+            ("ongoing", ongoing),
+            ("unknown", unknown),
+            ("no-details", no_details),
+        ] {
+            database
+                .mark_chapter_as_read(
+                    &ChapterId::new(id.clone(), "chapter0".to_string()),
+                    Some(true),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                status_of(&database, name).await,
+                Some(3),
+                "{name} should move to On Hold"
+            );
+        }
+    }
+
+    /// Dropped sits at the top of the id order, so no read activity can
+    /// ever move it again: dropping is a deliberate manual action.
+    #[tokio::test]
+    async fn dropped_manga_is_never_changed_by_read_activity() {
+        let (_directory, database) = test_database().await;
+        let id =
+            manga_with_progress_fixture(&database, "manga", &[Some(1.0), Some(2.0)], Some(1)).await;
+        database
+            .set_manga_status("source", "manga", 5)
+            .await
+            .unwrap();
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter0".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        database
+            .update_last_read_chapter(&ChapterId::new(id.clone(), "chapter1".to_string()))
+            .await
+            .unwrap();
+        let chapters = ["chapter0", "chapter1"]
+            .map(|chapter| ChapterId::new(id.clone(), chapter.to_string()))
+            .to_vec();
+        database
+            .set_chapters_read_state(&id, &chapters, true)
+            .await
+            .unwrap();
+
+        assert_eq!(status_of(&database, "manga").await, Some(5));
+    }
+
+    /// A new chapter on a Completed manga must not demote it: reading that
+    /// chapter recomputes the same Completed target, and the monotonic
+    /// guard keeps the stored row untouched.
+    #[tokio::test]
+    async fn completed_manga_is_not_demoted_by_new_chapters() {
+        let (_directory, database) = test_database().await;
+        let id =
+            manga_with_progress_fixture(&database, "manga", &[Some(1.0), Some(2.0)], Some(2)).await;
+
+        for chapter in ["chapter0", "chapter1"] {
+            database
+                .mark_chapter_as_read(&ChapterId::new(id.clone(), chapter.to_string()), Some(true))
+                .await
+                .unwrap();
+        }
+        assert_eq!(status_of(&database, "manga").await, Some(4));
+
+        let chapters = [Some(1.0), Some(2.0), Some(3.0)]
+            .iter()
+            .enumerate()
+            .map(|(index, number)| {
+                let mut chapter = chapter_information(&id, &format!("chapter{index}"), "en");
+                chapter.chapter_number = *number;
+                chapter
+            })
+            .collect::<Vec<_>>();
+        database
+            .upsert_cached_chapter_informations(&id, &chapters)
+            .await
+            .unwrap();
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter2".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(status_of(&database, "manga").await, Some(4));
+    }
+
+    /// Moving a manga manually back to Unread and reading again advances it
+    /// to Reading: the automation has no memory of the manual move, which
+    /// is the accepted behaviour.
+    #[tokio::test]
+    async fn manually_reset_manga_advances_again_on_next_read() {
+        let (_directory, database) = test_database().await;
+        let id = manga_with_progress_fixture(
+            &database,
+            "manga",
+            &[Some(1.0), Some(2.0), Some(3.0)],
+            None,
+        )
+        .await;
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter0".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(2));
+
+        database
+            .set_manga_status("source", "manga", 1)
+            .await
+            .unwrap();
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(id.clone(), "chapter1".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "manga").await, Some(2));
+    }
+
+    /// A bulk mark-read on a series that was never opened jumps straight to
+    /// the terminal status: Unread to On Hold (or Completed) is a forward
+    /// move, so the monotonic guard lets it through.
+    #[tokio::test]
+    async fn bulk_mark_read_reaches_terminal_status_directly() {
+        let (_directory, database) = test_database().await;
+        let ongoing =
+            manga_with_progress_fixture(&database, "ongoing", &[Some(1.0), Some(2.0)], Some(1))
+                .await;
+        let finished =
+            manga_with_progress_fixture(&database, "finished", &[Some(1.0), Some(2.0)], Some(2))
+                .await;
+
+        for (name, id, expected) in [("ongoing", ongoing, 3), ("finished", finished, 4)] {
+            assert_eq!(status_of(&database, name).await, Some(1));
+            let chapters = ["chapter0", "chapter1"]
+                .map(|chapter| ChapterId::new(id.clone(), chapter.to_string()))
+                .to_vec();
+            database
+                .set_chapters_read_state(&id, &chapters, true)
+                .await
+                .unwrap();
+            assert_eq!(status_of(&database, name).await, Some(expected));
+        }
+    }
+
+    /// Chapters without a number never count as known, so reading them can
+    /// only reach Reading, and a manga with no chapters at all cannot leave
+    /// Unread through automation.
+    #[tokio::test]
+    async fn manga_without_numbered_chapters_is_never_finished() {
+        let (_directory, database) = test_database().await;
+        let unnumbered =
+            manga_with_progress_fixture(&database, "unnumbered", &[None, None], Some(2)).await;
+        let empty = manga_with_progress_fixture(&database, "empty", &[], Some(2)).await;
+
+        let chapters = ["chapter0", "chapter1"]
+            .map(|chapter| ChapterId::new(unnumbered.clone(), chapter.to_string()))
+            .to_vec();
+        database
+            .set_chapters_read_state(&unnumbered, &chapters, true)
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "unnumbered").await, Some(2));
+
+        database
+            .mark_chapter_as_read(
+                &ChapterId::new(empty.clone(), "chapter0".to_string()),
+                Some(true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_of(&database, "empty").await, Some(1));
+    }
+
+    /// The seed order IS the progression order: `get_reading_statuses`
+    /// must return Unread, Reading, On Hold, Completed, Dropped for ids
+    /// 1, 2, 3, 4, 5. Automation compares `status_id` numerically, so
+    /// this order must never be renumbered.
+    #[tokio::test]
+    async fn reading_status_seed_order_matches_progression_order() {
+        let (_directory, database) = test_database().await;
+
+        let order = database
+            .get_reading_statuses()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|status| (status.id, status.name))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            [
+                (1, "Unread".to_string()),
+                (2, "Reading".to_string()),
+                (3, "On Hold".to_string()),
+                (4, "Completed".to_string()),
+                (5, "Dropped".to_string()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_cached_chapter_informations_chunks_at_sqlite_bind_limit() {
+        let (_directory, database) = test_database().await;
         let manga_id = MangaId::from_strings("source".to_string(), "manga".to_string());
         let chapters = (0..(BIND_LIMIT / 12 + 1))
             .map(|index| chapter_information(&manga_id, &index.to_string(), "en"))
@@ -3613,10 +3786,7 @@ mod tests {
 
     #[tokio::test]
     async fn upsert_cached_chapter_informations_refreshes_language() {
-        let directory = tempdir().unwrap();
-        let database = Database::new(&directory.path().join("database.sqlite"))
-            .await
-            .unwrap();
+        let (_directory, database) = test_database().await;
         let manga_id = MangaId::from_strings("source".to_string(), "manga".to_string());
 
         database
@@ -3662,5 +3832,161 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(lang, None);
+    }
+
+    /// Measurement fixture: 300 mangas x 200
+    /// chapters, 500 poster files. Run manually:
+    /// `cargo test -p shared --lib -- --ignored --nocapture optimization_fixture`
+    #[tokio::test]
+    #[ignore = "fixture measurement; run with --ignored --nocapture"]
+    async fn optimization_fixture_measure() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        use std::time::Instant;
+
+        let directory = tempdir().unwrap();
+        let db_path = directory.path().join("database.sqlite");
+        let database = Database::new(&db_path).await.unwrap();
+
+        let started = Instant::now();
+        let manga_ids: Vec<MangaId> = (0..300)
+            .map(|i| MangaId::from_strings("source".to_string(), format!("manga{i:03}")))
+            .collect();
+        let informations: Vec<MangaInformation> = manga_ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| MangaInformation {
+                id: id.clone(),
+                title: Some(format!("Manga {i:03}")),
+                author: None,
+                artist: None,
+                cover_url: None,
+                viewer: MangaViewer::default(),
+            })
+            .collect();
+        database
+            .upsert_cached_manga_information(&informations)
+            .await
+            .unwrap();
+        for id in &manga_ids {
+            let chapters: Vec<ChapterInformation> = (0..200)
+                .map(|number| {
+                    let mut chapter = chapter_information(id, &format!("ch{number:03}"), "en");
+                    chapter.chapter_number = Some(number as f32);
+                    chapter
+                })
+                .collect();
+            database
+                .upsert_cached_chapter_informations(id, &chapters)
+                .await
+                .unwrap();
+            database.add_manga_to_library(id.clone()).await.unwrap();
+        }
+        // First 100 chapters of each manga are read.
+        sqlx::query(
+            "INSERT INTO chapter_state (source_id, manga_id, chapter_id, read, last_read)
+             SELECT source_id, manga_id, chapter_id, 1, 1700000000
+             FROM chapter_informations
+             WHERE CAST(substr(chapter_id, 3) AS INTEGER) < 100",
+        )
+        .execute(&*database.pool.read().await)
+        .await
+        .unwrap();
+        println!(
+            "fixture setup: 300 mangas x 200 chapters in {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+
+        for (label, sql, bind_status) in [
+            (
+                "library TitleAsc",
+                Database::manga_listing_sql(ListingBase::Library, &LibrarySortingMode::TitleAsc),
+                false,
+            ),
+            (
+                "status Unread TitleAsc",
+                Database::status_listing_sql(&[1], &LibrarySortingMode::TitleAsc),
+                true,
+            ),
+        ] {
+            let started = Instant::now();
+            let mut query = sqlx::query_as::<_, MangaLibraryRowWithReadCount>(sqlx::AssertSqlSafe(
+                sql.as_str(),
+            ));
+            if bind_status {
+                query = query.bind(1i64);
+            }
+            let rows = query.fetch_all(&*database.pool.read().await).await.unwrap();
+            println!(
+                "{label}: {} rows in {:.1} ms",
+                rows.len(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            use sqlx::Row;
+            let plan = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+                .fetch_all(&*database.pool.read().await)
+                .await
+                .unwrap();
+            for row in plan {
+                let detail: String = row.try_get(3).unwrap_or_default();
+                println!("  PLAN {}", detail);
+            }
+        }
+
+        let started = Instant::now();
+        let counts = database
+            .fetch_unread_chapter_counts_minimal(&manga_ids)
+            .await
+            .unwrap();
+        println!(
+            "unread counts: {} entries in {:.1} ms",
+            counts.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+
+        let downloads = directory.path().join("downloads");
+        let posters = downloads.join(".posters");
+        std::fs::create_dir_all(&posters).unwrap();
+        for (i, id) in manga_ids.iter().enumerate() {
+            let mut hasher = sha2::Sha256::new();
+            sha2::Digest::update(&mut hasher, id.source_id().value().as_bytes());
+            sha2::Digest::update(&mut hasher, id.value().as_bytes());
+            let name = format!(
+                "{}.jpg",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(sha2::Digest::finalize(hasher))
+            );
+            std::fs::write(posters.join(name), b"poster").unwrap();
+            if i < 200 {
+                std::fs::write(posters.join(format!("extra{i}.jpg")), b"poster").unwrap();
+            }
+        }
+        let storage = crate::chapter_storage::ChapterStorage::new(
+            downloads,
+            size::Size::from_mebibytes(100.0),
+            false,
+        )
+        .unwrap();
+        let started = Instant::now();
+        let index = storage.poster_index().await;
+        let mut found = 0;
+        for id in &manga_ids {
+            if index.path_for(id).is_some() {
+                found += 1;
+            }
+        }
+        println!(
+            "poster index: {found}/300 resolved in {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        let rss = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("VmRSS:"))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "VmRSS unavailable".to_string());
+        println!("process {rss}");
     }
 }
