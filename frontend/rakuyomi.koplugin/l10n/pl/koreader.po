@@ -381,22 +381,6 @@ msgstr "Nieprawidłowa liczba rozdziałów!"
 msgid "No unread chapters found for"
 msgstr "Nie znaleziono nieprzeczytanych rozdziałów dla:"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Pobieranie wszystkich rozdziałów zajmie trochę czasu…"
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Oczekiwanie na anulowanie pobierania…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Pobieranie wszystkich rozdziałów zajmie trochę czasu… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Kliknij poza tą wiadomością, aby anulować."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Synchronizacja plików cookie"
@@ -565,10 +549,6 @@ msgstr "Pobieranie zakończone!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Wystąpił błąd podczas pobierania rozdziałów"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Pobieranie anulowane!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "Wklej token odświeżania Shikimori"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Wklej token odświeżania Bangumi"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Wklej token odświeżania MangaBaka"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

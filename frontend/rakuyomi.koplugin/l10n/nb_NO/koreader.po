@@ -381,22 +381,6 @@ msgstr "Ugyldig antall kapitler!"
 msgid "No unread chapters found for"
 msgstr "Finner ingen uleste kapitler for"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Laster ned alle kapitler, dette vil ta en stund..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Venter på at nedlastingen skal avbrytes …"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Når du laster ned alle kapitler, vil dette ta litt tid... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Trykk utenfor denne meldingen for å avbryte."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Cookie Sync"
@@ -565,10 +549,6 @@ msgstr "Nedlasting fullført!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Det oppsto en feil under nedlasting av kapitler"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Nedlasting avbrutt!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "Lim inn Shikimori-oppdateringstoken"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Lim inn Bangumi-oppdateringstoken"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Lim inn MangaBaka-oppdateringstoken"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

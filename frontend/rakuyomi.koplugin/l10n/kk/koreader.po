@@ -384,22 +384,6 @@ msgstr "Тараулардың саны жарамсыз!"
 msgid "No unread chapters found for"
 msgstr "үшін оқылмаған тараулар табылмады"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Барлық тараулар жүктелуде, бұл біраз уақыт алады…"
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Жүктеп алудан бас тарту күтілуде…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Барлық тарауларды жүктеп алу, бұл біраз уақыт алады… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Бас тарту үшін осы хабардың сыртын түртіңіз."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr ""
@@ -570,10 +554,6 @@ msgstr "Жүктеп алу аяқталды!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Тарауларды жүктеп алу кезінде қате орын алды"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Жүктеп алу тоқтатылды!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1670,10 +1650,6 @@ msgstr ""
 
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
-msgstr ""
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
 msgstr ""
 
 #: ../TrackingSettings.lua:129

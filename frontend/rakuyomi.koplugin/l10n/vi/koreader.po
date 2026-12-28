@@ -386,22 +386,6 @@ msgstr "Số lượng chương không hợp lệ!"
 msgid "No unread chapters found for"
 msgstr "Không tìm thấy chương chưa đọc cho"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Đang tải tất cả chương, quá trình này sẽ mất một lúc…"
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Đang chờ tải xuống bị hủy…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Đang tải tất cả chương, quá trình này sẽ mất một lúc… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Nhấn bên ngoài thông báo này để hủy."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Đồng bộ hóa cookie"
@@ -570,10 +554,6 @@ msgstr "Tải xuống hoàn tất!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Đã xảy ra lỗi khi tải chương"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Đã hủy tải xuống!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1653,10 +1633,6 @@ msgstr "Dán mã thông báo làm mới Shikimori"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Dán mã thông báo làm mới Bangumi"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Dán mã thông báo làm mới MangaBaka"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

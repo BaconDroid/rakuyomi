@@ -381,22 +381,6 @@ msgstr "Невалиден брой глави!"
 msgid "No unread chapters found for"
 msgstr "Няма намерени непрочетени глави за"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Изтегляне на всички глави, това ще отнеме известно време..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Изчаква се анулиране на изтеглянето..."
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Изтегляне на всички глави, това ще отнеме известно време... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Докоснете извън това съобщение, за да отмените."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Синхронизиране на бисквитки"
@@ -565,10 +549,6 @@ msgstr "Изтеглянето е завършено!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Възникна грешка при изтеглянето на глави"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Изтеглянето е отменено!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "Поставете токена за опресняване на Shikimo
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Поставете токена за опресняване на Bangumi"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Поставете токена за опресняване на MangaBaka"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

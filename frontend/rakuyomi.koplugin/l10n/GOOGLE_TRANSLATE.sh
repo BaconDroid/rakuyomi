@@ -1,6 +1,6 @@
 #!/bin/bash
-# GOOGLE_TRANSLATE.sh - Drop-in replacement for AI_TRANSLATE.sh
-# Translate gettext .po using DeepL first, with LibreTranslate and Google fallback
+# GOOGLE_TRANSLATE.sh - Translate gettext .po files
+# Uses DeepL first, with LibreTranslate and Google fallback
 # Requires: curl, jq
 
 set -euo pipefail
@@ -41,7 +41,7 @@ else
 fi
 
 # ----------------------------------------
-# Google Translate helper
+# Provider configuration
 # ----------------------------------------
 TRANSLATION_DELAY="${TRANSLATION_DELAY:-0}"
 MAX_JOBS="${RAKUYOMI_TRANSLATE_JOBS:-8}"
@@ -50,6 +50,14 @@ TRANSLATION_API_URL="${TRANSLATION_API_URL:-https://translate.argosopentech.com/
 DEEPL_API_URL="${DEEPL_API_URL:-https://api-free.deepl.com/v2/translate}"
 DEEPL_API_KEY="${DEEPL_API_KEY:-}"
 DEEPL_TARGET_LANG="${DEEPL_TARGET_LANG:-${LANG_CODE}}"
+
+emit_translation() {
+    if [[ -z "$1" || "$1" == "null" ]]; then
+        echo ""
+    else
+        echo "$1"
+    fi
+}
 
 gtranslate_deepl() {
     local TEXT="$1"
@@ -73,12 +81,7 @@ gtranslate_deepl() {
 
     local TRANS
     TRANS=$(echo "$JSON" | jq -r '.translations[0].text // empty' 2>/dev/null)
-
-    if [[ -z "$TRANS" || "$TRANS" == "null" ]]; then
-        echo ""
-    else
-        echo "$TRANS"
-    fi
+    emit_translation "$TRANS"
 }
 
 gtranslate_google() {
@@ -92,12 +95,7 @@ gtranslate_google() {
 
     local TRANS
     TRANS=$(echo "$JSON" | jq -r '.[0][0][0]' 2>/dev/null)
-
-    if [[ -z "$TRANS" || "$TRANS" == "null" ]]; then
-        echo ""
-    else
-        echo "$TRANS"
-    fi
+    emit_translation "$TRANS"
 }
 
 gtranslate_libretranslate() {
@@ -114,12 +112,7 @@ gtranslate_libretranslate() {
 
     local TRANS
     TRANS=$(echo "$JSON" | jq -r '.translatedText // empty' 2>/dev/null)
-
-    if [[ -z "$TRANS" || "$TRANS" == "null" ]]; then
-        echo ""
-    else
-        echo "$TRANS"
-    fi
+    emit_translation "$TRANS"
 }
 
 gtranslate() {
@@ -141,16 +134,7 @@ gtranslate() {
                 TRANS=$(gtranslate_google "$TEXT")
             fi
             ;;
-        deepl)
-            TRANS=$(gtranslate_deepl "$TEXT")
-            if [[ -z "$TRANS" ]]; then
-                TRANS=$(gtranslate_libretranslate "$TEXT")
-            fi
-            if [[ -z "$TRANS" ]]; then
-                TRANS=$(gtranslate_google "$TEXT")
-            fi
-            ;;
-        *)
+        deepl|*)
             TRANS=$(gtranslate_deepl "$TEXT")
             if [[ -z "$TRANS" ]]; then
                 TRANS=$(gtranslate_libretranslate "$TEXT")

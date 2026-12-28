@@ -381,22 +381,6 @@ msgstr "챕터 수가 잘못되었습니다!"
 msgid "No unread chapters found for"
 msgstr "에 대해 읽지 않은 장이 없습니다."
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "모든 챕터를 다운로드하는 데 시간이 좀 걸립니다..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "다운로드가 취소되기를 기다리는 중…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "모든 챕터를 다운로드하는 데 시간이 좀 걸립니다… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "취소하려면 이 메시지 바깥쪽을 탭하세요."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "쿠키 동기화"
@@ -565,10 +549,6 @@ msgstr "다운로드가 완료되었습니다!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "챕터를 다운로드하는 중 오류가 발생했습니다."
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "다운로드가 취소되었습니다!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "시키모리 리프레시 토큰 붙여넣기"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "반구미 리프레시 토큰 붙여넣기"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "MangaBaka 새로고침 토큰 붙여넣기"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

@@ -380,22 +380,6 @@ msgstr "จำนวนบทไม่ถูกต้อง!"
 msgid "No unread chapters found for"
 msgstr "ไม่พบบทที่ยังไม่ได้อ่านสำหรับ"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "กำลังดาวน์โหลดบททั้งหมด จะใช้เวลาสักครู่..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "กำลังรอให้การดาวน์โหลดถูกยกเลิก..."
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "กำลังดาวน์โหลดทุกบท ซึ่งจะใช้เวลาสักครู่… ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "แตะด้านนอกข้อความนี้เพื่อยกเลิก"
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "การซิงค์คุกกี้"
@@ -564,10 +548,6 @@ msgstr "ดาวน์โหลดเสร็จสมบูรณ์!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "เกิดข้อผิดพลาดขณะดาวน์โหลดบท"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "ยกเลิกการดาวน์โหลดแล้ว!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1646,10 +1626,6 @@ msgstr "วางโทเค็นการรีเฟรชชิกิโม
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "วางโทเค็นการรีเฟรช Bangumi"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "วางโทเค็นการรีเฟรช MangaBaka"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

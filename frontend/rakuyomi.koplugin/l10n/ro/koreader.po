@@ -381,22 +381,6 @@ msgstr "Număr nevalid de capitole!"
 msgid "No unread chapters found for"
 msgstr "Nu s-au găsit capitole necitite pentru"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Descărcarea tuturor capitolelor, va dura ceva timp..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "Se așteaptă anularea descărcării..."
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Descărcarea tuturor capitolelor, va dura ceva timp... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Atingeți în afara acestui mesaj pentru a anula."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "Sincronizare cookie"
@@ -565,10 +549,6 @@ msgstr "Descărcare finalizată!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "A apărut o eroare la descărcarea capitolelor"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Descărcarea anulată!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "Lipiți simbolul de reîmprospătare Shikimori"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "Lipiți jetonul de reîmprospătare Bangumi"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "Lipiți simbolul de reîmprospătare MangaBaka"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"

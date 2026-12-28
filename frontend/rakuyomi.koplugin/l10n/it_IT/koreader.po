@@ -385,22 +385,6 @@ msgstr "Quantità di capitoli non valida!"
 msgid "No unread chapters found for"
 msgstr "Nessun capitolo non letto trovato per"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "Scaricando tutti i capitoli, l'operazione richiederà un po' di tempo..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "In attesa dell'annullamento del download…"
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "Scaricando tutti i capitoli, l'operazione richiederà un po' di tempo... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "Tocca fuori da questo messaggio per annullare."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr ""
@@ -571,10 +555,6 @@ msgstr "Download completo!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "Si è verificato un errore durante il download dei capitoli"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "Download annullato!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1671,10 +1651,6 @@ msgstr ""
 
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
-msgstr ""
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
 msgstr ""
 
 #: ../TrackingSettings.lua:129

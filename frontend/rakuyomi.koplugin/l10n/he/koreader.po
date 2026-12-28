@@ -381,22 +381,6 @@ msgstr "כמות פרקים לא חוקית!"
 msgid "No unread chapters found for"
 msgstr "לא נמצאו פרקים שלא נקראו עבור"
 
-#: ../ChapterListing.lua:1402 ../ChapterListing.lua:1477
-msgid "Downloading all chapters, this will take a while…"
-msgstr "מוריד את כל הפרקים, זה ייקח זמן מה..."
-
-#: ../ChapterListing.lua:1487
-msgid "Waiting for download to be cancelled…"
-msgstr "ממתין לביטול ההורדה..."
-
-#: ../ChapterListing.lua:1489
-msgid "Downloading all chapters, this will take a while… ("
-msgstr "מוריד את כל הפרקים, זה ייקח זמן... ("
-
-#: ../ChapterListing.lua:1492
-msgid "Tap outside this message to cancel."
-msgstr "הקש מחוץ להודעה זו כדי לבטל."
-
 #: ../CookieSyncView.lua:58 ../LibraryView.lua:1025
 msgid "Cookie Sync"
 msgstr "סנכרון עוגיות"
@@ -565,10 +549,6 @@ msgstr "ההורדה הושלמה!"
 #: ../DownloadUnreadChaptersJobDialog.lua:8
 msgid "An error occurred while downloading chapters"
 msgstr "אירעה שגיאה בעת הורדת פרקים"
-
-#: ../DownloadUnreadChaptersJobDialog.lua:23
-msgid "Download cancelled!"
-msgstr "ההורדה בוטלה!"
 
 #: ../ErrorDialog.lua:15
 msgid "Retry"
@@ -1647,10 +1627,6 @@ msgstr "הדבק אסימון רענון של שיקימורי"
 #: ../TrackingSettings.lua:121
 msgid "Paste Bangumi refresh token"
 msgstr "הדבק אסימון רענון בנגומי"
-
-#: ../TrackingSettings.lua:128
-msgid "Paste MangaBaka refresh token"
-msgstr "הדבק אסימון רענון של MangaBaka"
 
 #: ../TrackingSettings.lua:129
 msgid "Paste MangaBaka API Key (mb-...)"
