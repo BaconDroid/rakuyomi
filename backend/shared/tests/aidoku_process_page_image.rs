@@ -20,11 +20,9 @@ use std::{
     sync::Arc,
 };
 
-use shared::{
-    settings::Settings,
-    source::{Source, SourceBackend},
-    source_manager::SourceManager,
-};
+mod common;
+
+use shared::{settings::Settings, source::Source, source_manager::SourceManager};
 use tempfile::TempDir;
 use url::Url;
 
@@ -45,11 +43,10 @@ fn write_aix(dir: &Path, id: &str, wat: &str) -> PathBuf {
     let path = dir.join(format!("{id}.aix"));
     let file = std::fs::File::create(&path).unwrap();
     let mut zip = zip::ZipWriter::new(file);
-    // `FileOptions::default()` cannot infer its `FileOptionExtension`
-    // parameter here (`start_file` is generic over it too), so pin it to the
-    // unit type, the default key-value-less extension.
-    let opts: zip::write::FileOptions<'_, ()> =
-        zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    // `FileOptions` is generic over both the extension and the file name
+    // buffer lifetime, so use the `SimpleFileOptions` alias to pin them.
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file("Payload/source.json", opts).unwrap();
     zip.write_all(
         br#"{"info": {"id": "test.process_unit", "lang": "en", "name": "Test Process Unit", "version": "1.0.0"}}"#,
@@ -102,15 +99,13 @@ async fn process_page_image_flag_mirrors_wasm_exports_after_lazy_boot() {
     // Boot the engine and run the export detection.
     boot(&source).await;
 
-    let inner = match &source.backend {
-        SourceBackend::Aidoku(backend) => backend.lock().unwrap_or_else(|e| e.into_inner()),
-        _ => panic!("expected an aidoku backend"),
-    };
-    assert!(
-        inner.features.process_page_image(),
-        "inner BlockingSource must detect the process_page_image export after boot"
-    );
-    drop(inner);
+    {
+        let inner = common::aidoku_backend(&source);
+        assert!(
+            inner.features.process_page_image(),
+            "inner BlockingSource must detect the process_page_image export after boot"
+        );
+    }
     assert!(
         source.features.process_page_image(),
         "outer Source::features must mirror the inner detection after lazy boot \
@@ -122,14 +117,12 @@ async fn process_page_image_flag_mirrors_wasm_exports_after_lazy_boot() {
     let (source, _dir) = setup(WAT_WITHOUT_PROCESS_PAGE_IMAGE, "without-export");
     boot(&source).await;
 
-    let inner = match &source.backend {
-        SourceBackend::Aidoku(backend) => backend.lock().unwrap_or_else(|e| e.into_inner()),
-        _ => panic!("expected an aidoku backend"),
-    };
-    assert!(
-        !inner.features.process_page_image(),
-        "module without the export must keep the flag false"
-    );
-    drop(inner);
+    {
+        let inner = common::aidoku_backend(&source);
+        assert!(
+            !inner.features.process_page_image(),
+            "module without the export must keep the flag false"
+        );
+    }
     assert!(!source.features.process_page_image());
 }

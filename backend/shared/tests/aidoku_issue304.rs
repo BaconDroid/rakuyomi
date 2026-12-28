@@ -16,57 +16,12 @@
 //! cargo test -p shared --test aidoku_issue304 -- --ignored --nocapture
 //! ```
 
-use std::{path::PathBuf, sync::Arc};
+mod common;
 
-use shared::{
-    model::SourceId, settings::Settings, source::SourceBackend, source_manager::SourceManager, tls,
-};
+use shared::{settings::Settings, source_manager::SourceManager};
 use tokio_util::sync::CancellationToken;
 
 const INDEXES: [&str; 1] = ["https://aidoku-community.github.io/sources/index.min.json"];
-
-fn http() -> reqwest::Client {
-    tls::client_builder().build().unwrap()
-}
-
-async fn download(index_entry_id: &str, dir: &PathBuf) -> (String, PathBuf) {
-    let client = http();
-    for index_url in INDEXES {
-        let bytes = client
-            .get(index_url)
-            .send()
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap();
-        let index: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        let sources = index["sources"].as_array().unwrap();
-        let Some(entry) = sources
-            .iter()
-            .find(|s| s["id"].as_str() == Some(index_entry_id))
-        else {
-            continue;
-        };
-        let base = index_url
-            .rsplit_once('/')
-            .map(|(base, _)| base)
-            .unwrap_or(index_url);
-        let download_url = format!("{base}/{}", entry["downloadURL"].as_str().unwrap());
-        let bytes = client
-            .get(download_url)
-            .send()
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap();
-        let file = dir.join(format!("{index_entry_id}.aix"));
-        std::fs::write(&file, bytes).unwrap();
-        return (index_entry_id.to_string(), file);
-    }
-    panic!("source {index_entry_id} not found in any index");
-}
 
 async fn search_smoke(id: &str) {
     let dir = std::env::temp_dir().join(format!("rakuyomi-issue304-{id}"));
@@ -76,28 +31,13 @@ async fn search_smoke(id: &str) {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(&dir).unwrap();
-    let (id, file) = download(id, &dir).await;
+    let file = common::download_aidoku_aix(INDEXES[0], id, &dir).await;
     let mut manager = SourceManager::from_folder(dir, Settings::default()).unwrap();
-    manager
-        .install_source(
-            &SourceId::new(id.clone()),
-            std::fs::read(&file).unwrap(),
-            "aidoku-issue304".into(),
-            &Arc::new(tokio::sync::Mutex::new(manager.clone())),
-        )
-        .unwrap();
+    let source = common::install_aidoku_source(&mut manager, id, &file, "aidoku-issue304");
 
-    let source = manager
-        .sources_by_id
-        .get(&SourceId::new(id.clone()))
-        .unwrap()
-        .clone();
     let token = CancellationToken::new();
     let result = tokio::task::spawn_blocking(move || {
-        let mut backend = match &source.backend {
-            SourceBackend::Aidoku(s) => s.lock().unwrap(),
-            _ => panic!("not an aidoku source"),
-        };
+        let mut backend = common::aidoku_backend(&source);
         let result = backend.search_mangas(token, "one piece".to_string(), 1);
         // The module boots on the first call; an SDK-next module must have
         // been driven with the next-SDK host paths (issue #304).
