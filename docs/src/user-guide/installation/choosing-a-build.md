@@ -1,8 +1,8 @@
 # Choosing a Build
 
-In order to install rakuyomi, you'll first need to choose the correct build for your e-reader device. Read the section according to your device, and then download the appropriate build of the [latest release](https://github.com/yuuki-kagura/rakuyomi/releases/latest). With the correct build in hand, proceed to [install it to your device](./user-guide/installation/installing-to-your-device).
+In order to install rakuyomi, you'll first need to choose the correct build for your e-reader device. Read the section according to your device, and then download the appropriate build of the [latest release](https://github.com/BaconDroid/rakuyomi/releases/latest). With the correct build in hand, proceed to [install it to your device](./installing-to-your-device.md).
 
-If your device is unsupported or does not work with the given builds, feel free to open an issue on the [issue tracker](https://github.com/yuuki-kagura/rakuyomi/issues)!
+If your device is unsupported or does not work with the given builds, feel free to open an issue on the [issue tracker](https://github.com/BaconDroid/rakuyomi/issues)!
 
 ## Kindle
 
@@ -47,33 +47,15 @@ Users of the **reMarkable Paper Pro** should use the **AArch64** build. Other re
 
 Use the **Kindle** build.
 
-## BOOX and other Android-based e-readers
+## Desktop Linux
 
-Android e-readers are now supported (Android 4.3+ / API 18+). Android builds require two components:
+Use the **desktop** build.
 
-| Component | Description |
-|---|---|
-| `rakuyomi.koplugin` | Standard plugin package for KOReader |
-| `RakuyomiBridge.apk` / `RakuyomiBridgeHeadless.apk` | Companion app that runs the rakuyomi server |
+## Android-based e-readers
 
-The companion app (`RakuyomiBridge.apk` / `RakuyomiBridgeHeadless.apk`) runs the rakuyomi HTTP server on `http://127.0.0.1:8787`. The KOReader plugin connects to it automatically.
+See [Android Devices](./installing-to-your-device.md#android-devices).
 
-### Installation steps
+## Desktop macOS
 
-1. Install the normal plugin: follow the [installing guide](./user-guide/installation/installing-to-your-device) — place the `rakuyomi.koplugin` folder into KOReader's plugin directory.
-2. Sideload `RakuyomiBridge.apk` / `RakuyomiBridgeHeadless.apk` from the [releases page](https://github.com/yuuki-kagura/rakuyomi_bridge/releases/latest). (`RakuyomiBridge.exe` Abdroid 5+)
-3. Open the **Rakuyomi Bridge** app on your device.
-4. Grant the **"All files access"** permission when prompted (required for Android 11+).
-5. Tap **"Start Server"** in the app, or enable **"Start on boot"**.
-6. Open KOReader and launch rakuyomi as usual. The plugin will connect automatically.
+Not supported: macOS builds are disabled because GitHub's macOS runners crash/fail frequently; CI does not build the target.
 
-> **Note**: Both KOReader and the companion app share the same data directory (`/storage/emulated/0/koreader/rakuyomi/`), so sources, downloads, and databases are stored in a single location.
-
----
-
-### ⚠️ Important Note for Xiaomi Devices (MIUI / HyperOS)
-
-To ensure **Rakuyomi Bridge** maintains a stable background connection and is not aggressively terminated by the system, you must adjust the following settings in the **App Info** page of the Rakuyomi Bridge app:
-
-*   **Disable App Hibernation:** Turn off the **"Pause app activity if unused"** option.
-*   **Adjust Battery Settings:** Change the Battery Saver profile to **"No restrictions"**.
