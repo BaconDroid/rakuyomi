@@ -62,9 +62,4 @@ function DownloadChapter:start()
   return response
 end
 
---- @return SuccessfulResponse<DownloadChapterJobCompleted>|ErrorResponse
-function DownloadChapter:runUntilCompletion(onProgress)
-  return Job.runUntilCompletion(self, onProgress)
-end
-
 return DownloadChapter
