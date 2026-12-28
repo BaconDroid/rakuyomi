@@ -13,7 +13,7 @@ local findAdjacentChapter = require('chapters/findAdjacentChapter')
 --- the chapter list is ordered newest first.
 --- @return Chapter|nil chapter The next chapter, if found, or nil.
 local function findNextChapter(chapters, current_chapter, is_desc)
-  return findAdjacentChapter(chapters, current_chapter, is_desc, true, true)
+  return findAdjacentChapter(chapters, current_chapter, is_desc, true)
 end
 
 return findNextChapter

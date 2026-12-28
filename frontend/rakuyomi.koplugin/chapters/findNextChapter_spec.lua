@@ -151,6 +151,14 @@ describe('findNextChapter', function()
     assert.equal(chapters[2], findNextChapter(chapters, chapters[1]))
   end)
 
+  it('returns nil when the current chapter is not in the list', function()
+    local chapters = { makeChapter({ chapter_num = 1 }) }
+    local missing = makeChapter({ volume_num = 9, chapter_num = 9 })
+    missing.chapter_num = nil
+
+    assert.is_nil(findNextChapter(chapters, missing))
+  end)
+
   it('should pick the closest chapter published after the current one when numbers are unknown', function()
     --- @type Chapter[]
     local chapters = {

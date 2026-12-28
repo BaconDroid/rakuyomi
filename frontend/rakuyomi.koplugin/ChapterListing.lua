@@ -17,6 +17,7 @@ local md5 = require("ffi/sha2").md5
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
 local NetworkMgr = require("ui/network/manager")
+local lfs = require("libs/libkoreader-lfs")
 
 local Backend = require("Backend")
 local DownloadChapter = require("jobs/DownloadChapter")
@@ -106,17 +107,20 @@ function ChapterListing:readSettings()
 end
 
 --- Fetches the cached chapter list from the backend and updates the menu items.
-function ChapterListing:updateChapterList()
+--- @param force boolean|nil fetch again even when chapters are loaded
+function ChapterListing:updateChapterList(force)
   self._chapters_loaded = true
 
-  if #self.raw_chapters < 1 then
+  if force or #self.raw_chapters < 1 then
     local response = Backend.listCachedChapters(self.manga.source.id, self.manga.id)
 
     if response.type == 'ERROR' then
       ErrorDialog:show(response.message)
-      self:updateItems()
+      if #self.raw_chapters < 1 then
+        self:updateItems()
 
-      return
+        return
+      end
     else
       self.raw_chapters = response.body
       self._refresh_langs_selected = true
@@ -165,6 +169,10 @@ function ChapterListing:updateChapterList()
 
   self._item_table_cache = nil
   self:updateItems()
+end
+
+function ChapterListing:visibleChapters()
+  return self._ordered_chapters or self.chapters
 end
 
 --- @private
@@ -575,11 +583,7 @@ function ChapterListing:onPrimaryMenuChoice(item)
   ---@type Chapter
   local chapter = item.chapter
 
-  if chapter.locked then
-    UIManager:show(InfoMessage:new { text = _("Chapter is locked") })
-  else
-    self:openChapterOnReader(chapter)
-  end
+  self:openChapterOnReader(chapter)
 end
 
 --- @private
@@ -653,6 +657,7 @@ function ChapterListing:revokeChapter(chapter, hide_notify)
 
     if revoke_chapter_response then
       chapter.downloaded = false
+      chapter.file = nil
       self:updateChapterItem(chapter)
     end
 
@@ -724,8 +729,7 @@ function ChapterListing:refreshChapters()
 
     if ErrorDialog:showIfError(refresh_chapters_response) then return end
 
-    self.raw_chapters = {}
-    self:updateChapterList()
+    self:updateChapterList(true)
   end)
 end
 
@@ -825,7 +829,10 @@ end
 function ChapterListing:downloadChapter(chapter, download_job, callback, retried)
   Trapper:wrap(function()
     if chapter.file ~= nil then
-      return callback(chapter.file)
+      if lfs.attributes(chapter.file, "mode") == "file" then
+        return callback(chapter.file)
+      end
+      chapter.file = nil
     end
     -- If the download job we have is already invalid (internet problems, for example),
     -- spawn a new job before proceeding.
@@ -971,7 +978,7 @@ end
 function ChapterListing:preloadChapters(chapter)
   local current_chapter_id = chapter.id
   for _ = 1, self.preload_count do
-    local preloadChapter = findNextChapter(self.chapters, chapter)
+    local preloadChapter = findNextChapter(self:visibleChapters(), chapter)
     if preloadChapter == nil then
       logger.info("No more chapters to preload.")
       break
@@ -1037,6 +1044,10 @@ end
 --- @param download_job DownloadChapter|nil
 --- @param on_opened nil|fun(on_return_callback)
 function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
+  if chapter.locked then
+    UIManager:show(InfoMessage:new { text = _("Chapter is locked") })
+    return
+  end
   self:downloadChapter(chapter, download_job, function(manga_path)
     local onReturnCallback = function()
       self:updateChapterItem(chapter)
@@ -1081,7 +1092,7 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
       end
       self:prunePreloadJobs()
 
-      local nextChapter = findNextChapter(self.chapters, chapter)
+      local nextChapter = findNextChapter(self:visibleChapters(), chapter)
       local nextChapterDownloadJob = nextChapter and self.preload_jobs[nextChapter.id] or nil
 
       if nextChapter ~= nil then
@@ -1095,7 +1106,7 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
     end
 
     local onBeginningOfBookCallback = function()
-      local prevChapter = findPreviousChapter(self.chapters, chapter)
+      local prevChapter = findPreviousChapter(self:visibleChapters(), chapter)
 
       if prevChapter ~= nil then
         logger.info("opening previous chapter", prevChapter)
@@ -1121,7 +1132,7 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
       on_end_of_book_callback = onEndOfBookCallback,
       on_beginning_of_book_callback = onBeginningOfBookCallback,
       chapter = chapter,
-      chapters = self.chapters,
+      chapters = self:visibleChapters(),
       viewer = self.manga.viewer,
       state_viewer = self.manga.state_viewer,
       on_rtl_changed = function(viewer)
@@ -1198,7 +1209,7 @@ function ChapterListing:openMenu()
         text = Icons.CHECK_ALL .. " " .. _("Mark read"),
         callback = function() return closeThen(dialog, function()
           ChapterListing:openMarkDialog(self.manga, true, function()
-            self:refreshChapters()
+            self:updateChapterList(true)
           end)
         end) end
       },
@@ -1206,7 +1217,7 @@ function ChapterListing:openMenu()
         text = Icons.CHECK_ALL .. " " .. _("Mark unread"),
         callback = function() return closeThen(dialog, function()
           ChapterListing:openMarkDialog(self.manga, false, function()
-            self:refreshChapters()
+            self:updateChapterList(true)
           end)
         end) end
       }
@@ -1216,8 +1227,7 @@ function ChapterListing:openMenu()
         text = Icons.SYNC .. " " .. _("Sync read chapters"),
         callback = function() return closeThen(dialog, function()
           ChapterListing:syncReadState(self.manga, function()
-            self.raw_chapters = {}
-            self:updateChapterList()
+            self:updateChapterList(true)
           end)
         end) end
       }
@@ -1277,7 +1287,7 @@ end
 
 function ChapterListing:openTrackingMenu()
   TrackingMenu.openTrackingMenu(self.manga, function()
-    self:updateChapterList()
+    self:updateChapterList(true)
   end)
 end
 
@@ -1304,8 +1314,9 @@ end
 function ChapterListing:readContinue(nextChapter)
   local chapter_to_open = findLastRead(self.chapters)
 
-  if nextChapter and chapter_to_open ~= nil then
-    chapter_to_open = findNextChapter(self.chapters, chapter_to_open)
+  if nextChapter and chapter_to_open ~= nil
+      and (chapter_to_open.read or chapter_to_open.last_read ~= nil) then
+    chapter_to_open = findNextChapter(self:visibleChapters(), chapter_to_open)
   end
   if not chapter_to_open then
     UIManager:show(InfoMessage:new { text = _("Sadly, no next chapter available! :c") })
@@ -1447,8 +1458,7 @@ function ChapterListing:_showDownloadJobDialog(job, fallback_message)
     show_parent = self,
     job = job,
     dismiss_callback = function()
-      self.raw_chapters = {}
-      self:updateChapterList()
+      self:updateChapterList(true)
     end
   })
 
