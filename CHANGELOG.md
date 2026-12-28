@@ -1,3 +1,10 @@
+# [1.48.0](https://github.com/BaconDroid/rakuyomi/compare/v1.47.1...v1.48.0) (2026-12-28)
+
+
+### Features
+
+* fit details, ship without source lists and share the start flow ([#102](https://github.com/BaconDroid/rakuyomi/issues/102)) ([540538b](https://github.com/BaconDroid/rakuyomi/commit/540538b5aa243ca85c19002c18bf546b39075fd6))
+
 ## [1.47.1](https://github.com/BaconDroid/rakuyomi/compare/v1.47.0...v1.47.1) (2026-12-28)
 
 
