@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     net::SocketAddr,
     path::Path,
+    sync::LazyLock,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -463,11 +464,12 @@ pub fn into_html(text: &str) -> String {
     // Regex: match HTML marker at beginning of document
     // (?i)  : case-insensitive
     // ^\s*  : allow leading whitespace
-    let html_marker = regex::Regex::new(r"(?i)^\s*<!--\s*html\s*-->").unwrap();
+    static HTML_MARKER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)^\s*<!--\s*html\s*-->").unwrap());
 
-    if html_marker.is_match(text) {
+    if HTML_MARKER.is_match(text) {
         // Remove the marker and return raw HTML
-        html_marker.replace(text, "").to_string()
+        HTML_MARKER.replace(text, "").to_string()
     } else {
         markdown::to_html(text)
     }

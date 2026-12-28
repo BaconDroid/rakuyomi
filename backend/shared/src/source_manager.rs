@@ -432,27 +432,7 @@ impl SourceManager {
             self.file_sources.remove(id.value());
         }
 
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string());
-        let is_keiyoushi = name
-            .as_deref()
-            .is_some_and(|name| name.ends_with(crate::source::keiyoushi::KEIYOUSHI_FILE_SUFFIX));
-        let is_lnreader = name
-            .as_deref()
-            .is_some_and(|name| name.ends_with(crate::source::lnreader::LNREADER_FILE_SUFFIX));
-        let is_mangayomi = name.as_deref().is_some_and(|name| {
-            name.ends_with(crate::source::mangayomi::MANGA_YOMI_FILE_SUFFIX)
-                || name.ends_with(crate::source::mangayomi::MANGA_YOMI_JS_FILE_SUFFIX)
-        });
-
-        let sources = if is_keiyoushi {
-            Source::from_keiyoushi_file(path, self, manager)?
-        } else if is_lnreader {
-            vec![Source::from_lnreader_file(path, self, manager)?]
-        } else if is_mangayomi {
-            vec![Source::from_mangayomi_file(path, self, manager)?]
-        } else {
-            vec![Source::from_aix_file(path, self, manager)?]
-        };
+        let sources = self.load_source_file(path, manager)?;
 
         for source in sources {
             let id = source.manifest().info.id.clone();
@@ -473,11 +453,7 @@ impl SourceManager {
     ) -> Result<()> {
         let mut settings = self.settings.clone();
         settings.source_settings.insert(source_id, snapshot);
-
-        self.settings = settings;
-        self.sources_by_id = self.load_all_sources(arc_manager)?;
-
-        Ok(())
+        self.update_settings(settings, arc_manager)
     }
 
     /// Loads every source file in the sources folder.
@@ -750,6 +726,44 @@ mod tests {
             stored,
             Some(SourceSettingValue::Bool(true)),
             "reloaded source must read the updated stored setting"
+        );
+    }
+
+    #[test]
+    fn update_source_setting_replaces_the_live_aidoku_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = SourceId::new("en.test".to_string());
+        write_minimal_aix(&directory.path().join("en.test.aix"));
+
+        let arc = std::sync::Arc::new(Mutex::new(
+            SourceManager::from_folder(directory.path().to_path_buf(), Settings::default())
+                .unwrap(),
+        ));
+        let mut manager =
+            SourceManager::from_folder(directory.path().to_path_buf(), Settings::default())
+                .unwrap();
+        manager.sources_by_id = manager.load_all_sources(&arc).unwrap();
+
+        let before = match &manager.sources_by_id[&id].backend {
+            SourceBackend::Aidoku(source) => source.clone(),
+            _ => panic!("expected an aidoku source"),
+        };
+
+        manager
+            .update_source_setting(
+                "en.test".to_string(),
+                HashMap::from([("hideWatermark".to_string(), SourceSettingValue::Bool(true))]),
+                &arc,
+            )
+            .unwrap();
+
+        let after = match &manager.sources_by_id[&id].backend {
+            SourceBackend::Aidoku(source) => source.clone(),
+            _ => panic!("expected an aidoku source"),
+        };
+        assert!(
+            !std::sync::Arc::ptr_eq(&before, &after),
+            "update_source_setting must replace the live source so it re-reads its settings"
         );
     }
 

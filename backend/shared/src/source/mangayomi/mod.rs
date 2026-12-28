@@ -671,29 +671,21 @@ impl MangayomiSource {
     ) -> Result<Request> {
         self.ensure_probed()?;
         let headers = self.headers();
-        let mut builder = crate::tls::client_builder()
-            .build()
-            .context("failed to build HTTP client")?
-            .request(Method::GET, url.clone());
-        let mut header_map = HeaderMap::new();
+        let mut request = Request::new(Method::GET, url.clone());
         for (key, value) in &headers {
             if let (Ok(name), Ok(v)) = (
                 reqwest::header::HeaderName::from_bytes(key.as_bytes()),
                 reqwest::header::HeaderValue::from_str(value),
             ) {
-                header_map.insert(name, v);
+                request.headers_mut().insert(name, v);
             }
         }
-        if !header_map.contains_key(reqwest::header::USER_AGENT) {
-            header_map.insert(
+        if !request.headers().contains_key(reqwest::header::USER_AGENT) {
+            request.headers_mut().insert(
                 reqwest::header::USER_AGENT,
                 reqwest::header::HeaderValue::from_static(DEFAULT_USER_AGENT),
             );
         }
-        builder = builder.headers(header_map);
-        let mut request = builder
-            .build()
-            .with_context(|| format!("failed to build image request for {}", url))?;
 
         // Apply the same per-domain user-agent / cookie overrides as the
         // extension runtime, so cookie-synced sessions reach image hosts too

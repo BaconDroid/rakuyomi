@@ -136,12 +136,7 @@ impl Tracker for SuwayomiTracker {
         }
 
         #[derive(Deserialize)]
-        #[allow(dead_code)]
-        #[allow(non_snake_case)]
-        struct ChapterNode {
-            id: i64,
-            isRead: bool,
-        }
+        struct ChapterNode {}
 
         let base_url = require_url(settings)?;
         let api_key = require_api_key(settings)?;

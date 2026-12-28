@@ -1,0 +1,59 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT\n                mrs.status_id AS \"status_id: i64\",\n                progress.known AS \"known!: i64\",\n                progress.started AS \"started!: i64\",\n                progress.read_known AS \"read_known!: i64\",\n                md.status AS \"publishing_status: i64\"\n            FROM manga_library lib\n            LEFT JOIN manga_reading_status mrs\n                ON mrs.source_id = lib.source_id\n                AND mrs.manga_id = lib.manga_id\n            LEFT JOIN (\n                SELECT\n                    COUNT(DISTINCT CASE WHEN ci.chapter_number IS NOT NULL\n                        THEN ci.chapter_number END) AS known,\n                    COUNT(CASE WHEN cs.read = 1 THEN 1 END) AS started,\n                    COUNT(DISTINCT CASE WHEN cs.read = 1\n                        THEN ci.chapter_number END) AS read_known\n                FROM chapter_informations ci\n                LEFT JOIN chapter_state cs\n                    ON cs.source_id = ci.source_id\n                    AND cs.manga_id = ci.manga_id\n                    AND cs.chapter_id = ci.chapter_id\n                LEFT JOIN manga_state ms\n                    ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id\n                WHERE ci.source_id = ?1\n                AND ci.manga_id = ?2\n                AND (ms.preferred_scanlator IS NULL\n                    OR ci.scanlator = ms.preferred_scanlator\n                    OR ci.scanlator IS NULL)\n            ) progress ON 1\n            LEFT JOIN manga_details md\n                ON md.source_id = lib.source_id AND md.id = lib.manga_id\n            WHERE lib.source_id = ?1 AND lib.manga_id = ?2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "status_id: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "manga_reading_status",
+            "name": "status_id"
+          }
+        }
+      },
+      {
+        "name": "known!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "started!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "read_known!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "publishing_status: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "manga_details",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "6de67f9d5dd601970fbbbc2203ed947f1d3ac4646b65aa667241b698682dcce9"
+}

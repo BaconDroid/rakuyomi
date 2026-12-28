@@ -855,12 +855,9 @@ impl KeiyoushiSource {
         url: Url,
         _ctx: Option<aidoku::PageContext>,
     ) -> Result<Request> {
-        let mut builder = crate::tls::client_builder()
-            .build()
-            .context("failed to build HTTP client")?
-            .request(Method::GET, url.clone());
-        let mut header_map = HeaderMap::new();
-        header_map.insert(
+        let mut request = Request::new(Method::GET, url.clone());
+        let headers = request.headers_mut();
+        headers.insert(
             reqwest::header::USER_AGENT,
             reqwest::header::HeaderValue::from_static(DEFAULT_USER_AGENT),
         );
@@ -868,7 +865,7 @@ impl KeiyoushiSource {
             if matches!(base_url.scheme(), "http" | "https") {
                 let origin = format!("{}/", base_url.origin().ascii_serialization());
                 if let Ok(referer) = reqwest::header::HeaderValue::from_str(&origin) {
-                    header_map.insert(reqwest::header::REFERER, referer);
+                    headers.insert(reqwest::header::REFERER, referer);
                 }
             }
         }
@@ -877,14 +874,10 @@ impl KeiyoushiSource {
                 crate::cookie_store::get_user_agent_and_cookie_header_for_url(&url);
             if let Some(cookies) = cookie_value {
                 if let Ok(header) = reqwest::header::HeaderValue::from_str(&cookies) {
-                    header_map.insert(reqwest::header::COOKIE, header);
+                    headers.insert(reqwest::header::COOKIE, header);
                 }
             }
         }
-        builder = builder.headers(header_map);
-        let request = builder
-            .build()
-            .with_context(|| format!("failed to build image request for {}", url))?;
         Ok(request)
     }
 

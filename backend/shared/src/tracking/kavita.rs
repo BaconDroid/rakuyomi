@@ -23,12 +23,9 @@ impl Tracker for KavitaTracker {
         }
 
         #[derive(Deserialize)]
-        #[allow(dead_code)]
         struct SeriesNode {
             id: i64,
             name: String,
-            pages_read: i64,
-            total_pages: i64,
         }
 
         let base_url = require_url(settings)?;
@@ -63,10 +60,7 @@ impl Tracker for KavitaTracker {
         media_id: i64,
     ) -> Result<TrackingProgressSnapshot> {
         #[derive(Deserialize)]
-        #[allow(dead_code)]
         struct SeriesDetail {
-            pages_read: i64,
-            total_pages: i64,
             user_review: Option<UserReview>,
         }
 

@@ -199,15 +199,11 @@ fn set_rate_limit_period(mut caller: Caller<'_, WasmStore>, rate_limit_period: i
     Ok(())
 }
 
-#[aidoku_wasm_function]
-pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> Result<()> {
-    let request_descriptor_i32: usize = request_descriptor_i32
-        .try_into()
-        .context("invalid descriptor")?;
-    let wasm_store = caller.data_mut();
-    wasm_store.rate_limit_acquire();
-
-    let cancellation_token = wasm_store.context.cancellation_token.clone();
+pub(crate) fn execute_request(
+    cancellation_token: &tokio_util::sync::CancellationToken,
+    wasm_store: &mut WasmStore,
+    request_descriptor: usize,
+) -> Result<ResponseData> {
     // Clone cookie sync settings before mutable borrow via request_builder
     #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
     let cookie_sync_server_url = wasm_store.settings.cookie_sync_server_url.clone();
@@ -219,7 +215,134 @@ pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
     let cookie_sync_api_token = wasm_store.settings.cookie_sync_api_token.clone();
     #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
     let client = wasm_store.http_client().clone();
-    let request_builder = get_building_request(wasm_store, request_descriptor_i32)?;
+    let request_builder = get_building_request(wasm_store, request_descriptor)?;
+
+    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
+    let response_data = {
+        let mut request =
+            reqwest::Request::try_from(&*request_builder).context("failed to build request")?;
+
+        let request_url = request.url().clone();
+        let _ = crate::cookie_store::apply_request_overrides(&request_url, request.headers_mut());
+
+        let warn_cancellation = || {
+            warn!(
+                "request to {:?} was cancelled mid-flight!",
+                request_builder.url.as_ref().map(|u| u.to_string())
+            );
+        };
+
+        let mut response = match executor::block_on(
+            cancellation_token.run_until_cancelled(client.execute(request)),
+        ) {
+            Some(response) => response
+                .map_err(|err| {
+                    println!("request failed: {err}");
+                    err
+                })
+                .context("failed to execute request")?,
+            _ => {
+                warn_cancellation();
+                anyhow::bail!("request was cancelled mid-flight");
+            }
+        };
+
+        // Auto-retry on 403: refresh cookies from the Telegram bot
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            let has_all_cookie_settings = cookie_sync_server_url.is_some()
+                && cookie_sync_device_name.is_some()
+                && cookie_sync_chat_id.is_some();
+            if has_all_cookie_settings {
+                let server_url = cookie_sync_server_url.as_deref().unwrap();
+                let chat_id = cookie_sync_chat_id.unwrap();
+                let device_name = cookie_sync_device_name.as_deref().unwrap();
+                if let Some(Ok(data)) = executor::block_on(cancellation_token.run_until_cancelled(
+                    crate::cookie_store::sync_all_cookies(
+                        server_url,
+                        chat_id,
+                        device_name,
+                        cookie_sync_api_token.as_deref(),
+                    ),
+                )) {
+                    crate::cookie_store::apply_synced_cookies(&data);
+                    // Rebuild and retry the request with fresh cookies
+                    let retry_client = client.clone();
+                    let mut retry_request = reqwest::Request::try_from(&*request_builder)
+                        .context("failed to build retry request")?;
+                    let retry_url = retry_request.url().to_string();
+                    let retry_request_url = retry_request.url().clone();
+                    let _ = crate::cookie_store::apply_request_overrides(
+                        &retry_request_url,
+                        retry_request.headers_mut(),
+                    );
+                    if let Some(Some(retry_resp)) = executor::block_on(
+                        cancellation_token.run_until_cancelled(retry_client.execute(retry_request)),
+                    )
+                    .map(|r| r.ok())
+                    {
+                        if retry_resp.status() == reqwest::StatusCode::FORBIDDEN {
+                            info!("[cookie] retry still 403 for {}, notifying", retry_url);
+                            let _ = executor::block_on(cancellation_token.run_until_cancelled(
+                                crate::cookie_store::notify_cookie_needs_update(
+                                    server_url,
+                                    chat_id,
+                                    device_name,
+                                    &retry_url,
+                                    cookie_sync_api_token.as_deref(),
+                                ),
+                            ));
+                        }
+                        response = retry_resp;
+                    }
+                }
+            }
+        }
+
+        // `Set-Cookie` headers land in the shared RakuYomi store (the
+        // single cookie source, like reqwest's cookie jar), so sessions
+        // established by one backend are reused by all of them.
+        crate::cookie_store::record_response_cookies(&response);
+
+        ResponseData {
+            url: response.url().clone(),
+            headers: response.headers().clone(),
+            status_code: response.status(),
+            body: match executor::block_on(cancellation_token.run_until_cancelled(response.bytes()))
+            {
+                Some(bytes) => bytes
+                    .context("failed to read response bytes")
+                    .map(|bytes| bytes.to_vec())
+                    .ok(),
+                _ => {
+                    warn_cancellation();
+                    anyhow::bail!("request was cancelled mid-flight while reading body");
+                }
+            },
+            bytes_read: 0,
+        }
+    };
+
+    #[cfg(any(feature = "ffi", not(feature = "all")))]
+    let response_data =
+        (NET_SEND.get().context("Please set NET_SEND")?)(cancellation_token, request_builder)
+            .map_err(|err| {
+                println!("request failed: {err}");
+                err
+            })
+            .context("failed to execute request")?;
+
+    Ok(response_data)
+}
+
+#[aidoku_wasm_function]
+pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> Result<()> {
+    let request_descriptor_i32: usize = request_descriptor_i32
+        .try_into()
+        .context("invalid descriptor")?;
+    let wasm_store = caller.data_mut();
+    wasm_store.rate_limit_acquire();
+
+    let cancellation_token = wasm_store.context.cancellation_token.clone();
 
     // HACK Before everything, we want to fail fast if no internet connection is available.
     // In theory, it would be easier to just let things fail naturally and move on
@@ -233,125 +356,7 @@ pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
         anyhow::bail!("no internet connection available");
     }
 
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    let mut request =
-        reqwest::Request::try_from(&*request_builder).context("failed to build request")?;
-
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    {
-        let request_url = request.url().clone();
-        let _ = crate::cookie_store::apply_request_overrides(&request_url, request.headers_mut());
-    }
-
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    let warn_cancellation = || {
-        warn!(
-            "request to {:?} was cancelled mid-flight!",
-            request_builder.url.as_ref().map(|u| u.to_string())
-        );
-    };
-
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    let mut response =
-        match executor::block_on(cancellation_token.run_until_cancelled(client.execute(request))) {
-            Some(response) => response
-                .map_err(|err| {
-                    println!("request failed: {err}");
-                    err
-                })
-                .context("failed to execute request")?,
-            _ => {
-                warn_cancellation();
-                anyhow::bail!("request was cancelled mid-flight");
-            }
-        };
-
-    // Auto-retry on 403: refresh cookies from the Telegram bot
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    if response.status() == reqwest::StatusCode::FORBIDDEN {
-        let has_all_cookie_settings = cookie_sync_server_url.is_some()
-            && cookie_sync_device_name.is_some()
-            && cookie_sync_chat_id.is_some();
-        if has_all_cookie_settings {
-            let server_url = cookie_sync_server_url.as_deref().unwrap();
-            let chat_id = cookie_sync_chat_id.unwrap();
-            let device_name = cookie_sync_device_name.as_deref().unwrap();
-            if let Some(Ok(data)) = executor::block_on(cancellation_token.run_until_cancelled(
-                crate::cookie_store::sync_all_cookies(
-                    server_url,
-                    chat_id,
-                    device_name,
-                    cookie_sync_api_token.as_deref(),
-                ),
-            )) {
-                crate::cookie_store::apply_synced_cookies(&data);
-                // Rebuild and retry the request with fresh cookies
-                let retry_client = client.clone();
-                let mut retry_request = reqwest::Request::try_from(&*request_builder)
-                    .context("failed to build retry request")?;
-                let retry_url = retry_request.url().to_string();
-                let retry_request_url = retry_request.url().clone();
-                let _ = crate::cookie_store::apply_request_overrides(
-                    &retry_request_url,
-                    retry_request.headers_mut(),
-                );
-                if let Some(Some(retry_resp)) = executor::block_on(
-                    cancellation_token.run_until_cancelled(retry_client.execute(retry_request)),
-                )
-                .map(|r| r.ok())
-                {
-                    if retry_resp.status() == reqwest::StatusCode::FORBIDDEN {
-                        info!("[cookie] retry still 403 for {}, notifying", retry_url);
-                        let _ = executor::block_on(cancellation_token.run_until_cancelled(
-                            crate::cookie_store::notify_cookie_needs_update(
-                                server_url,
-                                chat_id,
-                                device_name,
-                                &retry_url,
-                                cookie_sync_api_token.as_deref(),
-                            ),
-                        ));
-                    }
-                    response = retry_resp;
-                }
-            }
-        }
-    }
-
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    {
-        // `Set-Cookie` headers land in the shared RakuYomi store (the
-        // single cookie source, like reqwest's cookie jar), so sessions
-        // established by one backend are reused by all of them.
-        crate::cookie_store::record_response_cookies(&response);
-    }
-
-    #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
-    let response_data = ResponseData {
-        url: response.url().clone(),
-        headers: response.headers().clone(),
-        status_code: response.status(),
-        body: match executor::block_on(cancellation_token.run_until_cancelled(response.bytes())) {
-            Some(bytes) => bytes
-                .context("failed to read response bytes")
-                .map(|bytes| bytes.to_vec())
-                .ok(),
-            _ => {
-                warn_cancellation();
-                anyhow::bail!("request was cancelled mid-flight while reading body");
-            }
-        },
-        bytes_read: 0,
-    };
-
-    #[cfg(any(feature = "ffi", not(feature = "all")))]
-    let response_data =
-        (NET_SEND.get().context("Please set NET_SEND")?)(&cancellation_token, &request_builder)
-            .map_err(|err| {
-                println!("request failed: {err}");
-                err
-            })
-            .context("failed to execute request")?;
+    let response_data = execute_request(&cancellation_token, wasm_store, request_descriptor_i32)?;
 
     *wasm_store
         .get_mut_request(request_descriptor_i32)

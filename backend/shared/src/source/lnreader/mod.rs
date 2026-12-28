@@ -602,30 +602,21 @@ impl LnReaderSource {
             .and_then(|init| init.method.as_deref())
             .and_then(|m| Method::from_bytes(m.as_bytes()).ok())
             .unwrap_or(Method::GET);
-        let mut builder = crate::tls::client_builder()
-            .build()
-            .context("failed to build HTTP client")?
-            .request(method, url.clone());
+        let mut request = Request::new(method, url.clone());
 
         if let Some(init) = init {
-            let mut headers = HeaderMap::new();
             for (key, value) in &init.headers {
                 if let (Ok(name), Ok(v)) = (
                     reqwest::header::HeaderName::from_bytes(key.as_bytes()),
                     reqwest::header::HeaderValue::from_str(value),
                 ) {
-                    headers.insert(name, v);
+                    request.headers_mut().insert(name, v);
                 }
             }
-            builder = builder.headers(headers);
             if let Some(body) = &init.body {
-                builder = builder.body(body.clone());
+                *request.body_mut() = Some(body.clone().into());
             }
         }
-
-        let mut request = builder
-            .build()
-            .with_context(|| format!("failed to build image request for {}", url))?;
 
         // Apply the same per-domain user-agent / cookie overrides as the
         // plugin runtime, so cookie-synced sessions reach image hosts too

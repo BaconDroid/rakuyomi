@@ -677,21 +677,11 @@ impl BlockingSource {
         let (manifest, aidoku_sdk_next_from_meta): (SourceManifest, Option<bool>) = {
             let mut manifest: SourceManifest = serde_json::from_reader(manifest_file)?;
 
-            let meta_file = Self::meta_source_path(path)?;
-
             let mut is_next_sdk = None;
-            if fs::exists(&meta_file).unwrap_or(false) {
-                let meta: Option<SourceMeta> = serde_json::from_str(
-                    &fs::read_to_string(&meta_file)
-                        .with_context(|| format!("failed to read file: {:?}", path))?,
-                )
-                .map(Some)
-                .unwrap_or(None);
-
-                if let Some(meta) = meta {
-                    manifest.source_of_source = meta.source_of_source;
-                    is_next_sdk = meta.is_next_sdk;
-                }
+            // Malformed or unreadable sidecar meta must not reject the archive.
+            if let Some(meta) = probe_cache::read_meta(path).ok().flatten() {
+                manifest.source_of_source = meta.source_of_source;
+                is_next_sdk = meta.is_next_sdk;
             }
 
             (manifest, is_next_sdk)

@@ -2191,85 +2191,58 @@ impl Database {
         source_id: &str,
         manga_id: &str,
     ) -> Result<()> {
-        let current = sqlx::query!(
+        let Some(row) = sqlx::query!(
             r#"
-            SELECT mrs.status_id AS "status_id: i64"
+            SELECT
+                mrs.status_id AS "status_id: i64",
+                progress.known AS "known!: i64",
+                progress.started AS "started!: i64",
+                progress.read_known AS "read_known!: i64",
+                md.status AS "publishing_status: i64"
             FROM manga_library lib
             LEFT JOIN manga_reading_status mrs
                 ON mrs.source_id = lib.source_id
                 AND mrs.manga_id = lib.manga_id
+            LEFT JOIN (
+                SELECT
+                    COUNT(DISTINCT CASE WHEN ci.chapter_number IS NOT NULL
+                        THEN ci.chapter_number END) AS known,
+                    COUNT(CASE WHEN cs.read = 1 THEN 1 END) AS started,
+                    COUNT(DISTINCT CASE WHEN cs.read = 1
+                        THEN ci.chapter_number END) AS read_known
+                FROM chapter_informations ci
+                LEFT JOIN chapter_state cs
+                    ON cs.source_id = ci.source_id
+                    AND cs.manga_id = ci.manga_id
+                    AND cs.chapter_id = ci.chapter_id
+                LEFT JOIN manga_state ms
+                    ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
+                WHERE ci.source_id = ?1
+                AND ci.manga_id = ?2
+                AND (ms.preferred_scanlator IS NULL
+                    OR ci.scanlator = ms.preferred_scanlator
+                    OR ci.scanlator IS NULL)
+            ) progress ON 1
+            LEFT JOIN manga_details md
+                ON md.source_id = lib.source_id AND md.id = lib.manga_id
             WHERE lib.source_id = ?1 AND lib.manga_id = ?2
             "#,
             source_id,
             manga_id
         )
         .fetch_optional(&*self.pool.read().await)
-        .await?;
-        let Some(current) = current else {
+        .await?
+        else {
             return Ok(());
         };
-        let current = current.status_id.unwrap_or(0);
+        let current = row.status_id.unwrap_or(0);
 
-        let known = sqlx::query!(
-            r#"
-            SELECT COUNT(DISTINCT ci.chapter_number) AS "known!: i64"
-            FROM chapter_informations ci
-            LEFT JOIN manga_state ms
-                ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-            WHERE ci.source_id = ?1 AND ci.manga_id = ?2
-            AND ci.chapter_number IS NOT NULL
-            AND (ms.preferred_scanlator IS NULL
-                OR ci.scanlator = ms.preferred_scanlator
-                OR ci.scanlator IS NULL)
-            "#,
-            source_id,
-            manga_id
-        )
-        .fetch_one(&*self.pool.read().await)
-        .await?
-        .known;
-
-        let progress = sqlx::query!(
-            r#"
-            SELECT
-                COUNT(*) AS "started!: i64",
-                COUNT(DISTINCT ci.chapter_number) AS "read_known!: i64"
-            FROM chapter_informations ci
-            INNER JOIN chapter_state cs
-                ON cs.source_id = ci.source_id
-                AND cs.manga_id = ci.manga_id
-                AND cs.chapter_id = ci.chapter_id
-            LEFT JOIN manga_state ms
-                ON ms.source_id = ci.source_id AND ms.manga_id = ci.manga_id
-            WHERE ci.source_id = ?1
-            AND ci.manga_id = ?2
-            AND cs.read = 1
-            AND (ms.preferred_scanlator IS NULL
-                OR ci.scanlator = ms.preferred_scanlator
-                OR ci.scanlator IS NULL)
-            "#,
-            source_id,
-            manga_id
-        )
-        .fetch_one(&*self.pool.read().await)
-        .await?;
-
-        let target_id = if progress.started == 0 {
+        let target_id = if row.started == 0 {
             1
-        } else if known == 0 || progress.read_known < known {
+        } else if row.known == 0 || row.read_known < row.known {
             2
         } else {
-            let publishing = sqlx::query!(
-                r#"
-                SELECT status FROM manga_details
-                WHERE source_id = ?1 AND id = ?2
-                "#,
-                source_id,
-                manga_id
-            )
-            .fetch_optional(&*self.pool.read().await)
-            .await?;
-            match publishing.map(|row| row.status) {
+            match row.publishing_status {
                 Some(2) | Some(3) => 4,
                 _ => 3,
             }
