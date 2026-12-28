@@ -17,14 +17,10 @@ let
     buildInputs = with pkgs; [
       openssl
       pkg-config
-    ] ++ lib.optionals stdenv.isDarwin [
-      darwin.apple_sdk.frameworks.Security
     ];
   };
 
-  koreaderFrontendPath = if pkgs.stdenv.isDarwin
-    then "${koreader}/Applications/KOReader.app/Contents/koreader/frontend"
-    else "${koreader}/lib/koreader/frontend";
+  koreaderFrontendPath = "${koreader}/lib/koreader/frontend";
 
   luarcConfig = ''
     {
@@ -67,12 +63,7 @@ in {
     freetype
     freetype-sys
     fontconfig
-  ] ++ lib.optionals (!stdenv.isDarwin) [
-    mold-wrapped
-  ] ++ lib.optionals stdenv.isDarwin [
-    libiconv
-    darwin.apple_sdk.frameworks.SystemConfiguration
-  ]);
+  ] ++ [ mold-wrapped ]);
 
   # Add generated files
   files = {
@@ -80,9 +71,6 @@ in {
       [target.x86_64-unknown-linux-gnu]
       linker = "${pkgs.clang}/bin/clang"
       rustflags = ["-C", "link-arg=--ld-path=${pkgs.mold-wrapped}/bin/mold"]
-
-      [target.aarch64-apple-darwin]
-      linker = "${pkgs.clang}/bin/clang"
     '';
 
     ".luarc.json".text = luarcConfig;
@@ -121,7 +109,7 @@ in {
     remote-ssh.exec = ''
       sshpass -p "" ssh \
       -p "$REMOTE_KOREADER_SSH_PORT" \
-      -o StrictHostKeyChecking=no \
+      -o StrictHostKeyChecking=accept-new \
       "root@$REMOTE_KOREADER_HOST" "$@"
     '';
     test-frontend.exec = "cd $DEVENV_ROOT && busted -C frontend/rakuyomi.koplugin .";
