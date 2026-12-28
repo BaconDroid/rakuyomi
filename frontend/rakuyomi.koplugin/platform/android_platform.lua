@@ -1,7 +1,6 @@
 local logger = require("logger")
 local ltn12 = require("ltn12")
 local socket_http = require("socket.http")
-local ffiutil = require("ffi/util")
 
 local PORT = 8787
 local HOST = "127.0.0.1"
@@ -67,12 +66,8 @@ end
 
 --- @class AndroidPlatform: Platform
 local AndroidPlatform = {}
-local function launch_android_service()
-  local android = require("android")
-  android.openLink("rakuyomi_bridge://start")
-
-  return true
-end
+local BRIDGE_START_GRACE_SECONDS = 30
+local bridge_started_at = nil
 
 local function is_server_running(server, timeout)
   local success, resp = pcall(server.request, server, {
@@ -83,39 +78,34 @@ local function is_server_running(server, timeout)
   return success and resp and resp.type == "RESPONSE"
 end
 
+--- @return AndroidServer|nil server
+--- @return "starting"|"unreachable"|nil problem
 function AndroidPlatform:startServer()
-  local temp_server = AndroidServer:new({ "Checking server status…" })
+  local server = AndroidServer:new()
 
-  local is_running = is_server_running(temp_server, 2)
+  if is_server_running(server, 2) then
+    bridge_started_at = nil
+    logger.info("Successfully connected to Rakuyomi Bridge server at", BASE_URL)
 
-  if not is_running then
-    logger.info("Rakuyomi Bridge server not responding. Attempting to wake up service...")
-
-    if launch_android_service() then
-      ffiutil.sleep(1)
-
-      is_running = is_server_running(temp_server, 3)
-    end
+    return server
   end
 
-  if not is_running then
-    local error_lines = {
-      "Could not connect to Rakuyomi Bridge server.",
-      "Expected at " .. BASE_URL,
-      "",
-      "Please make sure the companion app is running:",
-      "1. Open Rakuyomi Bridge app.",
-      "2. Tap 'Start Server' manually.",
-      "3. Disallow Battery Optimization for the app (Xiaomi/Huawei).",
-      "",
-      "Download Link:",
-      "https://github.com/BaconDroid/rakuyomi/releases",
-    }
-    return AndroidServer:new(error_lines)
+  if bridge_started_at ~= nil and os.time() - bridge_started_at >= BRIDGE_START_GRACE_SECONDS then
+    bridge_started_at = nil
+    logger.warn("Rakuyomi Bridge does not answer", BRIDGE_START_GRACE_SECONDS,
+      "s after it was started")
+
+    return nil, "unreachable"
   end
 
-  logger.info("Successfully connected to Rakuyomi Bridge server at", BASE_URL)
-  return AndroidServer:new()
+  if bridge_started_at == nil then
+    logger.info("Rakuyomi Bridge does not answer at", BASE_URL, "- starting it")
+    local android = require("android")
+    android.openLink("rakuyomi_bridge://start")
+    bridge_started_at = os.time()
+  end
+
+  return nil, "starting"
 end
 
 return AndroidPlatform

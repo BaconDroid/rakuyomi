@@ -6,7 +6,7 @@ Here's a quick guide to rakuyomi's core functionality. After installing, tap on 
     <img src="./images/open-rakuyomi.png" alt="open rakuyomi" style="max-height: 70vh"/>
 </div>
 
-You'll see rakuyomi's **Library**, which should be empty at first. Let's install some sources to get started. Tap the <i class="fa fa-bars"></i> button on the top-left to bring up the menu, and select **Manage sources**:
+You'll see rakuyomi's **Library**, which should be empty at first. Rakuyomi starts without source lists, so first tap the <i class="fa fa-bars"></i> button on the top-left, open **Source lists**, and add the index URL and kind of the lists you want (Aidoku, LNReader, MangaYomi or Keiyoushi). Then open the menu again and select **Manage sources**:
 
 <div style="text-align: center">
     <img src="./images/library-view-menu.png" alt="library view menu" style="max-height: 70vh"/>
