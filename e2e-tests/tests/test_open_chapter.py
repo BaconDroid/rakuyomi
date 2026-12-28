@@ -3,8 +3,7 @@ from typing import Optional, Literal, Annotated
 from pydantic import BaseModel, TypeAdapter, Field
 
 from . import queries
-from .actions import click_button, click_manga, go_to_listing_page, open_library_menu, open_search
-from .queries.locate_button import LocateButtonResponse
+from .actions import click_button, click_manga, go_to_listing_page, open_library_menu, open_search, query_and_click
 from .koreader_driver import KOReaderDriver
 
 class Chapter(BaseModel):
@@ -37,8 +36,7 @@ async def test_open_chapter(koreader_driver: KOReaderDriver):
     await koreader_driver.wait_for_event('installed_sources_listing_shown')
 
     # Click on the add button
-    add_button = await koreader_driver.query("Locate the 'plus' button, in the top left corner", LocateButtonResponse)
-    koreader_driver.click_element(add_button)
+    await query_and_click(koreader_driver, "Locate the 'plus' button, in the top left corner")
     await koreader_driver.wait_for_event('available_sources_listing_shown')
 
     await go_to_listing_page(koreader_driver, 8)
@@ -51,11 +49,10 @@ async def test_open_chapter(koreader_driver: KOReaderDriver):
     )
     assert mangapill_source is not None, "Couldn't find the MangaPill source"
 
-    install_source = await koreader_driver.query(
+    await query_and_click(
+        koreader_driver,
         f"Find the menu item with the text '{mangapill_source.name} (version {mangapill_source.version})'",
-        LocateButtonResponse
     )
-    koreader_driver.click_element(install_source)
     await koreader_driver.wait_for_event('source_installed')
 
     # Go back to the Library View
@@ -76,12 +73,11 @@ async def test_open_chapter(koreader_driver: KOReaderDriver):
     assert len(chapter_response.chapters) > 0, "No chapters found for manga"
     
     # Click on first chapter
-    location = await koreader_driver.query(
+    await query_and_click(
+        koreader_driver,
         f"Find the menu item for chapter {chapter_response.chapters[0].chapter_number} "
         "and return its bounding box: x and y are the item's top-left corner, plus width and height.",
-        LocateButtonResponse
     )
-    koreader_driver.click_element(location)
     await koreader_driver.wait_for_event('manga_reader_shown', timeout=60)
 
     # After the reader is shown, KOReader inhibits input handling for a while.

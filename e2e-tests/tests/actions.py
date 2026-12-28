@@ -6,31 +6,35 @@ from .queries.list_mangas import Manga
 from .queries.locate_button import LocateButtonResponse
 
 
+async def query_and_click(
+    driver: KOReaderDriver, prompt: str, hold: float = 0.0
+) -> None:
+    location = await driver.query(prompt, LocateButtonResponse)
+    driver.click_element(location, hold=hold)
+
+
 async def open_library_menu(driver: KOReaderDriver) -> None:
-    menu_button = await driver.query(
+    await query_and_click(
+        driver,
         "Find the appbar.settings icon button in the top-left corner of the Library title bar "
         "(the leftmost 46x46 icon button; do not pick the filter or notification glyph buttons). "
         "Return its bounding box.",
-        LocateButtonResponse,
     )
-    driver.click_element(menu_button)
     await driver.wait_for_event('library_view_menu_opened')
 
 
 async def open_search(driver: KOReaderDriver, query: str) -> None:
-    search_button = await driver.query(
+    await query_and_click(
+        driver,
         "Find the appbar.search icon button in the Library title bar "
         "(the magnifying glass icon to the right of the settings icon). Return its bounding box.",
-        LocateButtonResponse,
     )
-    driver.click_element(search_button)
     await asyncio.sleep(0.5)
 
-    input_field = await driver.query(
+    await query_and_click(
+        driver,
         "Find the editable text input field in the Manga search dialog. Return its bounding box.",
-        LocateButtonResponse,
     )
-    driver.click_element(input_field)
     await asyncio.sleep(0.2)
     driver.type(query)
     await asyncio.sleep(0.2)
@@ -49,11 +53,10 @@ async def go_to_listing_page(driver: KOReaderDriver, page: int) -> None:
         contents = await driver.request_ui_contents()
         if 'keyboard =' in contents:
             break
-    input_field = await driver.query(
+    await query_and_click(
+        driver,
         "Find the editable text input field in the Enter page number dialog. Return its bounding box.",
-        LocateButtonResponse,
     )
-    driver.click_element(input_field)
     await asyncio.sleep(0.2)
     driver.type(str(page))
     await asyncio.sleep(0.2)
@@ -67,17 +70,16 @@ async def click_button(driver: KOReaderDriver, label: str) -> None:
 
 
 async def click_manga(driver: KOReaderDriver, manga: Manga, hold: float = 0.0) -> None:
-    location = await driver.query(
+    await query_and_click(
+        driver,
         f"Find the menu item with the text '{manga.name} ({manga.source})'",
-        LocateButtonResponse
+        hold=hold,
     )
-    driver.click_element(location, hold=hold)
 
 
 async def toggle_search_view_mode(driver: KOReaderDriver) -> None:
-    toggle = await driver.query(
+    await query_and_click(
+        driver,
         "Locate the view mode toggle icon button in the top left corner of the title bar",
-        LocateButtonResponse,
     )
-    driver.click_element(toggle)
     await driver.wait_for_event('search_view_mode_changed')
