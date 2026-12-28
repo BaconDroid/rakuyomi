@@ -123,24 +123,14 @@ build_target() {
   echo ""
   echo "+ Building server for $target"
 
+  local target_info
   case "$target" in
-    aarch64-linux-android)
-      PLATFORM=21
-      ANDROID_ARCH_DIR="aarch64-linux-android"
-      ;;
-    armv7-linux-androideabi)
-      PLATFORM=18
-      ANDROID_ARCH_DIR="arm-linux-androideabi"
-      ;;
-    x86_64-linux-android)
-      PLATFORM=21
-      ANDROID_ARCH_DIR="x86_64-linux-android"
-      ;;
-    *)
-      PLATFORM=21
-      ANDROID_ARCH_DIR="aarch64-linux-android"
-      ;;
+    aarch64-linux-android) target_info="21 aarch64-linux-android arm64-v8a" ;;
+    armv7-linux-androideabi) target_info="18 arm-linux-androideabi armeabi-v7a" ;;
+    x86_64-linux-android) target_info="21 x86_64-linux-android x86_64" ;;
+    *) target_info="21 aarch64-linux-android" ;;
   esac
+  read -r PLATFORM ANDROID_ARCH_DIR ABI_DIR <<< "$target_info"
 
   if [[ -n "${NDK_SYSROOT:-}" ]]; then
     export BINDGEN_EXTRA_CLANG_ARGS="-isystem $NDK_SYSROOT/$ANDROID_ARCH_DIR -isystem $NDK_SYSROOT"
@@ -185,17 +175,9 @@ build_target() {
     exit 1
   fi
 
-  case "$target" in
-    aarch64-linux-android)
-      cp "$LIB_PATH" "$JNILIBS_BASE/arm64-v8a/librakuyomi_server.so"
-      ;;
-    armv7-linux-androideabi)
-      cp "$LIB_PATH" "$JNILIBS_BASE/armeabi-v7a/librakuyomi_server.so"
-      ;;
-    x86_64-linux-android)
-      cp "$LIB_PATH" "$JNILIBS_BASE/x86_64/librakuyomi_server.so"
-      ;;
-  esac
+  if [[ -n "$ABI_DIR" ]]; then
+    cp "$LIB_PATH" "$JNILIBS_BASE/$ABI_DIR/librakuyomi_server.so"
+  fi
 }
 
 if [[ -n "$PARALLEL" ]]; then
