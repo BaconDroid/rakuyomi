@@ -3,11 +3,18 @@ local spec_helper = require("spec_helper")
 
 local stubs = {
   ['gettext+'] = function(text) return text end,
+  logger = { info = function() end, err = function() end },
+  ['ui/widget/confirmbox'] = { new = function(_, o) return o end },
 }
 
 describe('BackendStart', function()
   local function load(backend, shown)
     stubs.Backend = backend
+    stubs['ui/uimanager'] = {
+      show = function(_, widget) shown.widget = widget end,
+      close = function() end,
+      scheduleIn = function(_, _, callback) shown.scheduled = callback end,
+    }
     stubs.ErrorDialog = {
       show = function(_, text, callback)
         shown.text = text
@@ -34,6 +41,7 @@ describe('BackendStart', function()
     local BackendStart = load({
       getBackend = function() end,
       getInitialized = function() return false end,
+      getStartProblem = function() return nil end,
       getLogs = function() return 'logs' end,
       cleanup = function() end,
     }, shown)
@@ -41,5 +49,17 @@ describe('BackendStart', function()
     BackendStart.whenReady(function() ready = true end)
     assert.is_false(ready)
     assert.truthy(shown.text:find('logs', 1, true))
+  end)
+
+  it('waits with a cancelable dialog while sources are loading', function()
+    local shown = {}
+    local BackendStart = load({
+      getBackend = function() end,
+      getInitialized = function() return false end,
+      getStartProblem = function() return 'starting' end,
+    }, shown)
+    BackendStart.whenReady(function() end)
+    assert.is_truthy(shown.widget)
+    assert.is_truthy(shown.scheduled)
   end)
 end)
