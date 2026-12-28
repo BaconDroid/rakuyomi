@@ -1,90 +1,89 @@
 local spec_helper = require("spec_helper")
 
-local function load_chapter_listing()
-  local state = {
-    errors = {},
-    shown = {},
-    lfs_attributes = function() return nil end,
-    last_read = function() return nil end,
-    next_chapter = function() return nil end,
-  }
-  local stubs = {
-    ["ui/bidi"] = {},
-    ["ui/widget/buttondialog"] = {},
-    ["ui/widget/infomessage"] = {
-      new = function(_, opts) return opts end,
-    },
-    ["ui/widget/inputdialog"] = {},
-    ["ui/uimanager"] = {
-      show = function(_, widget) state.shown[#state.shown + 1] = widget end,
-      close = function() end,
-      setDirty = function() end,
-    },
-    ["ui/widget/confirmbox"] = {},
-    ["ui/trapper"] = {
-      wrap = function(_, fn) return fn() end,
-    },
-    device = {
-      screen = { scaleBySize = function(_, value) return value end },
-    },
-    logger = {
-      info = function() end,
-      dbg = function() end,
-      warn = function() end,
-    },
-    LoadingDialog = {},
-    ["ffi/util"] = {},
-    ["gettext+"] = function(text) return text end,
-    ["ui/widget/iconbutton"] = {},
-    ["ui/widget/horizontalgroup"] = {},
-    ["ui/widget/button"] = {},
-    ["ffi/sha2"] = { md5 = function(text) return text end },
-    datastorage = {},
-    luasettings = {},
-    ["ui/network/manager"] = {},
-    ["libs/libkoreader-lfs"] = {
-      attributes = function(path, attr) return state.lfs_attributes(path, attr) end,
-    },
-    Backend = {
-      listCachedChapters = function() return { type = "ERROR", message = "offline" } end,
-    },
-    ["jobs/DownloadChapter"] = {
-      new = function() return nil end,
-    },
-    ["jobs/DownloadUnreadChapters"] = {},
-    ["jobs/DownloadSpecificChapters"] = {},
-    DownloadUnreadChaptersJobDialog = {},
-    Icons = {},
-    ["widgets/Menu"] = { extend = spec_helper.stub_extend },
-    ["widgets/Listing"] = { extend = spec_helper.stub_extend },
-    ErrorDialog = {
-      show = function(_, message) state.errors[#state.errors + 1] = message end,
-      showIfError = function() return false end,
-    },
-    MangaReader = {},
-    MangaInfoWidget = {},
-    CheckboxDialog = {},
-    ["widgets/TitleBarButtonHeight"] = {},
-    testing = { emitEvent = function() end },
-    ["utils/calcLastReadText"] = function() return "" end,
-    ["utils/filterChaptersByLang"] = function(_, chapters) return chapters end,
-    ["utils/findLastRead"] = function(chapters) return state.last_read(chapters) end,
-    ["utils/getChapterDisplayName"] = function() return "chapter" end,
-    ["utils/formatErrors"] = function() return "" end,
-    ["utils/closeThen"] = function(_, fn) return fn() end,
-    ["chapters/orderedChapters"] = {
-      order = function(_, chapters) return chapters end,
-    },
-    TrackingMenu = {},
-    ["chapters/findNextChapter"] = function(chapters, chapter)
-      return state.next_chapter(chapters, chapter)
-    end,
-    ["chapters/findPreviousChapter"] = function() return nil end,
-    ["ui/font"] = {
-      getFace = function() return {} end,
-    },
-  }
+local state = {}
+local stubs = {
+  ["ui/bidi"] = {},
+  ["ui/widget/buttondialog"] = {},
+  ["ui/widget/infomessage"] = {
+    new = function(_, opts) return opts end,
+  },
+  ["ui/widget/inputdialog"] = {},
+  ["ui/uimanager"] = {
+    show = function(_, widget) state.shown[#state.shown + 1] = widget end,
+    close = function() end,
+    setDirty = function() end,
+  },
+  ["ui/widget/confirmbox"] = {},
+  ["ui/trapper"] = {
+    wrap = function(_, fn) return fn() end,
+  },
+  device = {
+    screen = { scaleBySize = function(_, value) return value end },
+  },
+  logger = {
+    info = function() end,
+    dbg = function() end,
+    warn = function() end,
+  },
+  LoadingDialog = {},
+  ["ffi/util"] = {},
+  ["gettext+"] = function(text) return text end,
+  ["ui/widget/iconbutton"] = {},
+  ["ui/widget/horizontalgroup"] = {},
+  ["ui/widget/button"] = {},
+  ["ffi/sha2"] = { md5 = function(text) return text end },
+  datastorage = {},
+  luasettings = {},
+  ["ui/network/manager"] = {},
+  ["libs/libkoreader-lfs"] = {
+    attributes = function(path, attr) return state.lfs_attributes(path, attr) end,
+  },
+  Backend = {
+    listCachedChapters = function() return { type = "ERROR", message = "offline" } end,
+  },
+  ["jobs/DownloadChapter"] = {
+    new = function() return nil end,
+  },
+  ["jobs/DownloadUnreadChapters"] = {},
+  ["jobs/DownloadSpecificChapters"] = {},
+  DownloadUnreadChaptersJobDialog = {},
+  Icons = {},
+  ["widgets/Menu"] = { extend = spec_helper.stub_extend },
+  ["widgets/Listing"] = { extend = spec_helper.stub_extend },
+  ErrorDialog = {
+    show = function(_, message) state.errors[#state.errors + 1] = message end,
+    showIfError = function() return false end,
+  },
+  MangaReader = {},
+  MangaInfoWidget = {},
+  CheckboxDialog = {},
+  ["widgets/TitleBarButtonHeight"] = {},
+  testing = { emitEvent = function() end },
+  ["utils/calcLastReadText"] = function() return "" end,
+  ["utils/filterChaptersByLang"] = function(_, chapters) return chapters end,
+  ["utils/findLastRead"] = function(chapters) return state.last_read(chapters) end,
+  ["utils/getChapterDisplayName"] = function() return "chapter" end,
+  ["utils/formatErrors"] = function() return "" end,
+  ["utils/closeThen"] = function(_, fn) return fn() end,
+  ["chapters/orderedChapters"] = {
+    order = function(_, chapters) return chapters end,
+  },
+  TrackingMenu = {},
+  ["chapters/findNextChapter"] = function(chapters, chapter)
+    return state.next_chapter(chapters, chapter)
+  end,
+  ["chapters/findPreviousChapter"] = function() return nil end,
+  ["ui/font"] = {
+    getFace = function() return {} end,
+  },
+}
 
+local function load_chapter_listing()
+  state.errors = {}
+  state.shown = {}
+  state.lfs_attributes = function() return nil end
+  state.last_read = function() return nil end
+  state.next_chapter = function() return nil end
   local old_defaults = rawget(_G, "G_defaults")
   _G.G_defaults = { readSetting = function() return 1 end }
   local ChapterListing = spec_helper.load_module("ChapterListing", stubs)
