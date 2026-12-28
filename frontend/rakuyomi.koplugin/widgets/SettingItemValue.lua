@@ -189,11 +189,7 @@ function SettingItemValue:createValueWidget()
               end
             )
 
-            if response.type == 'ERROR' then
-              ErrorDialog:show(response.message)
-
-              return
-            end
+            if ErrorDialog:showIfError(response) then return end
 
             UIManager:show(InfoMessage:new { text = _("Done") })
           end)
@@ -220,10 +216,7 @@ function SettingItemValue:createValueWidget()
             text = table.concat(text_parts, "\n\n"),
             ok_text = _("Ok"),
             cancel_text = _("Cancel"),
-            ok_callback = function()
-              UIManager:close(confirm_dialog)
-              executeAction()
-            end,
+            ok_callback = function() UIManager:close(confirm_dialog) executeAction() end,
           }
 
           UIManager:show(confirm_dialog)
@@ -248,6 +241,38 @@ local function split(str, sep)
   end
 
   return result
+end
+
+local function showInputDialog(self, input, cancel_text, save_text, on_save)
+  local dialog
+  dialog = InputDialog:new {
+    title = self.value_definition.title,
+    input = input,
+    input_hint = self.value_definition.placeholder,
+    buttons = {
+      {
+        {
+          text = cancel_text,
+          id = "close",
+          callback = function() UIManager:close(dialog) end,
+        },
+        {
+          text = save_text,
+          is_enter_default = true,
+          callback = function() UIManager:close(dialog) on_save(dialog:getInputText()) end,
+        },
+      }
+    }
+  }
+
+  -- Prevent the tap that opened this dialog from reaching InputDialog:onTap,
+  -- which would close it immediately (dialog_frame.dimen is nil before first paint).
+  dialog.deny_keyboard_hiding = true
+  UIManager:show(dialog)
+  UIManager:nextTick(function()
+    dialog.deny_keyboard_hiding = nil
+    dialog:onShowKeyboard()
+  end)
 end
 
 --- @private
@@ -307,79 +332,17 @@ function SettingItemValue:onTap()
 
     UIManager:show(dialog)
   elseif self.value_definition.type == "string" then
-    local dialog
     local current_value = self:getCurrentValue()
-    dialog = InputDialog:new {
-      title = self.value_definition.title,
-      input = type(current_value) == "string" and current_value or "",
-      input_hint = self.value_definition.placeholder,
-      buttons = {
-        {
-          {
-            text = _("Cancel"),
-            id = "close",
-            callback = function()
-              UIManager:close(dialog)
-            end,
-          },
-          {
-            text = _("Save"),
-            is_enter_default = true,
-            callback = function()
-              UIManager:close(dialog)
-
-              self:updateCurrentValue(dialog:getInputText())
-            end,
-          },
-        }
-      }
-    }
-
-    -- Prevent the tap that opened this dialog from reaching InputDialog:onTap,
-    -- which would close it immediately (dialog_frame.dimen is nil before first paint,
-    -- so notIntersectWith(nil) returns true, triggering onCloseDialog).
-    dialog.deny_keyboard_hiding = true
-    UIManager:show(dialog)
-    UIManager:nextTick(function()
-      dialog.deny_keyboard_hiding = nil
-      dialog:onShowKeyboard()
-    end)
+    showInputDialog(self, type(current_value) == "string" and current_value or "",
+      _("Cancel"), _("Save"), function(text)
+        self:updateCurrentValue(text)
+      end)
   elseif self.value_definition.type == "list" then
-    local dialog
     local current_value = self:getCurrentValue()
-    dialog = InputDialog:new {
-      title = self.value_definition.title,
-      input = table.concat(type(current_value) == "table" and current_value or {}, "\n"),
-      input_hint = self.value_definition.placeholder,
-      buttons = {
-        {
-          {
-            text = "Cancel",
-            id = "close",
-            callback = function()
-              UIManager:close(dialog)
-            end,
-          },
-          {
-            text = "Save",
-            is_enter_default = true,
-            callback = function()
-              UIManager:close(dialog)
-
-              self:updateCurrentValue(split(dialog:getInputText(), "\n"))
-            end,
-          },
-        }
-      }
-    }
-
-    -- Same fix as "string" type: block the originating tap from closing the dialog.
-    dialog.deny_keyboard_hiding = true
-    UIManager:show(dialog)
-    UIManager:nextTick(function()
-      dialog.deny_keyboard_hiding = nil
-      dialog:onShowKeyboard()
-    end)
+    showInputDialog(self, table.concat(type(current_value) == "table" and current_value or {}, "\n"),
+      _("Cancel"), _("Save"), function(text)
+        self:updateCurrentValue(split(text, "\n"))
+      end)
   elseif self.value_definition.type == "path" then
     local path_chooser
     local current_path = self:getCurrentValue()

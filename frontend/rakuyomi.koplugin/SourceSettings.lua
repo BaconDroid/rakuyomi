@@ -5,7 +5,6 @@ local HorizontalSpan = require("ui/widget/horizontalspan")
 local Geom = require("ui/geometry")
 local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
-local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
 local Screen = require("device").screen
 local Size = require("ui/size")
@@ -29,7 +28,7 @@ local function mapSettingDefinitionToValueDefinition(setting_definition)
     return {
       type = 'boolean'
     }
-  elseif setting_definition.type == 'select' then
+  elseif setting_definition.type == 'select' or setting_definition.type == 'multi-select' then
     local options = {}
 
     for index, value in ipairs(setting_definition.values) do
@@ -43,25 +42,7 @@ local function mapSettingDefinitionToValueDefinition(setting_definition)
     end
 
     return {
-      type = 'enum',
-      title = setting_definition.title,
-      options = options,
-    }
-  elseif setting_definition.type == 'multi-select' then
-    local options = {}
-
-    for index, value in ipairs(setting_definition.values) do
-      local title = value
-
-      if setting_definition.titles ~= nil then
-        title = setting_definition.titles[index]
-      end
-
-      table.insert(options, { label = title, value = value })
-    end
-
-    return {
-      type = 'multi-enum',
+      type = setting_definition.type == 'select' and 'enum' or 'multi-enum',
       title = setting_definition.title,
       options = options,
     }
@@ -178,11 +159,6 @@ function SourceSettings:init()
         })
       end
 
-      table.insert(current_group, LineWidget:new {
-        background = Blitbuffer.COLOR_LIGHT_GRAY,
-        dimen = Geom:new { w = self.item_width, h = Size.line.thick },
-        style = "solid",
-      })
       return
     end
 
@@ -190,7 +166,10 @@ function SourceSettings:init()
     -- values of the wrong type (e.g. a boolean leftover from when the
     -- setting used to be a switch) would crash the value widget.
     local stored_value = self.stored_settings[def.key]
-    local value = stored_value_matches(def, stored_value) and stored_value or def.default
+    local value = stored_value
+    if not stored_value_matches(def, stored_value) then
+      value = def.default
+    end
 
     local setting_item = SettingItem:new {
       show_parent = self,
@@ -220,8 +199,6 @@ function SourceSettings:init()
     fullscreen = true,
     width = self.dimen.w,
     with_bottom_line = true,
-    bottom_line_color = Blitbuffer.COLOR_DARK_GRAY,
-    bottom_line_h_padding = padding,
     left_icon = "chevron.left",
     left_icon_tap_callback = function()
       self:onReturn()
@@ -285,16 +262,10 @@ end
 --- @private
 function SourceSettings:fetchAndShow(source_id, on_return_callback)
   local setting_definitions_response = Backend.getSourceSettingDefinitions(source_id)
-  if setting_definitions_response.type == 'ERROR' then
-    ErrorDialog:show(setting_definitions_response.message)
-    return
-  end
+  if ErrorDialog:showIfError(setting_definitions_response) then return end
 
   local stored_settings_response = Backend.getSourceStoredSettings(source_id)
-  if stored_settings_response.type == 'ERROR' then
-    ErrorDialog:show(stored_settings_response.message)
-    return
-  end
+  if ErrorDialog:showIfError(stored_settings_response) then return end
 
   local setting_definitions = setting_definitions_response.body
   local stored_settings = stored_settings_response.body
@@ -305,7 +276,6 @@ function SourceSettings:fetchAndShow(source_id, on_return_callback)
     stored_settings = stored_settings,
     on_return_callback = on_return_callback,
   }
-  ui.on_return_callback = on_return_callback
   UIManager:show(ui)
 end
 

@@ -26,9 +26,6 @@ function SettingItem:init()
   self.show_parent = self.show_parent or self
   self.width = self.width or Screen:getWidth()
   self.label_widget = TextBoxWidget:new {
-    -- REFACT `text` setting definitions usually have the `placeholder` field as a replacement for
-    -- `title`, however this is a implementation detail of Aidoku's extensions and it shouldn't
-    -- leak here
     text = self.label,
     face = Font:getFace("cfont", SETTING_ITEM_FONT_SIZE),
     width = self.width / 2,

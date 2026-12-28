@@ -23,6 +23,7 @@ local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local SettingItem = require('widgets/SettingItem')
 local formatBytes = require("utils/formatBytes")
+local PageOverlap = require("utils/pageOverlap")
 
 local ffi = require("ffi")
 
@@ -48,7 +49,7 @@ ffi.cdef [[
 
 local function get_ram_via_ffi()
   local info = ffi.new("struct sysinfo")
-  local ok, result = pcall(function() return ffi.C.sysinfo(info) end)  --not available on macOS
+  local ok, result = pcall(function() return ffi.C.sysinfo(info) end)
   if ok and result == 0 then
     local mem_unit = info.mem_unit > 0 and info.mem_unit or 1
     local total_bytes = tonumber(info.totalram) * mem_unit
@@ -114,6 +115,8 @@ Settings.setting_value_definitions = {
         { label = _("Last read (newest)"),  value = 'last_read_desc' },
         { label = _("Source (A-Z)"),        value = 'source_asc' },
         { label = _("Source (Z-A)"),        value = 'source_desc' },
+        { label = _("Status (Unread first)"), value = 'reading_status_asc' },
+        { label = _("Status (Dropped first)"), value = 'reading_status_desc' },
       }
     }
   },
@@ -297,6 +300,17 @@ Settings.setting_value_definitions = {
         { label = _("Scroll"),   value = 'Scroll' },
       },
       default = '',
+      is_local = true,
+    }
+  },
+  {
+    'rakuyomi_page_overlap',
+    {
+      type = 'integer',
+      title = _('Page overlap in continuous mode (%)'),
+      min_value = 0,
+      max_value = PageOverlap.MAX_PERCENT,
+      default = 0,
       is_local = true,
     }
   },
@@ -500,7 +514,6 @@ Settings.setting_value_definitions = {
     {
       type = 'boolean',
       title = _("Enabled cron check for manga updates"),
-      -- default = true,
     }
   },
   {
@@ -655,8 +668,6 @@ function Settings:init()
     fullscreen = true,
     width = self.dimen.w,
     with_bottom_line = true,
-    bottom_line_color = Blitbuffer.COLOR_DARK_GRAY,
-    bottom_line_h_padding = padding,
     left_icon = "chevron.left",
     left_icon_tap_callback = function()
       self:onReturn()
@@ -765,10 +776,7 @@ function Settings:updateSetting(key, value)
   self.settings[key] = value
 
   local response = Backend.setSettings(self.settings)
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   if key == "enabled_cron_check_mangas_update" or key == "source_skip_cron" then
     UIManager:show(InfoMessage:new {
@@ -779,16 +787,12 @@ end
 
 function Settings:fetchAndShow(on_return_callback)
   local response = Backend.getSettings()
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   local ui = Settings:new {
     settings = response.body,
     on_return_callback = on_return_callback
   }
-  ui.on_return_callback = on_return_callback
   UIManager:show(ui)
 end
 

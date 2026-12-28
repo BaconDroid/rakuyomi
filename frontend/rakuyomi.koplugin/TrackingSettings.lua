@@ -178,34 +178,35 @@ local function build_service_sign_in(self, service_id)
   }
 end
 
+local function validate_callback(self, service_id)
+  return function()
+    Trapper:wrap(function()
+      local response = LoadingDialog:showAndRun(
+        _("Validating..."),
+        function()
+          return Backend.validateTrackingSettings(service_id)
+        end
+      )
+
+      if ErrorDialog:showIfError(response) then return end
+
+      local username = self:fetchAndShowUsername(service_id)
+      if username then
+        UIManager:show(InfoMessage:new { text = _("Credentials are valid.") .. " (" .. username .. ")" })
+      else
+        UIManager:show(InfoMessage:new { text = _("Credentials are valid.") })
+      end
+    end)
+  end
+end
+
 local function build_validate_button(self, service_id)
   local sign_in = build_service_sign_in(self, service_id)
   return {
     type = 'button_pair',
     left = {
       title = _("Validate ") .. TrackingServices.getLabel(service_id),
-      callback = function()
-        Trapper:wrap(function()
-          local response = LoadingDialog:showAndRun(
-            _("Validating..."),
-            function()
-              return Backend.validateTrackingSettings(service_id)
-            end
-          )
-
-          if response.type == 'ERROR' then
-            ErrorDialog:show(response.message)
-            return
-          end
-
-          local username = self:fetchAndShowUsername(service_id)
-          if username then
-            UIManager:show(InfoMessage:new { text = _("Credentials are valid.") .. " (" .. username .. ")" })
-          else
-            UIManager:show(InfoMessage:new { text = _("Credentials are valid.") })
-          end
-        end)
-      end
+      callback = validate_callback(self, service_id),
     },
     right = sign_in,
   }
@@ -215,28 +216,7 @@ local function build_validate_button_plain(self, service_id)
   return {
     type = 'button',
     title = _("Validate ") .. TrackingServices.getLabel(service_id),
-    callback = function()
-      Trapper:wrap(function()
-        local response = LoadingDialog:showAndRun(
-          _("Validating..."),
-          function()
-            return Backend.validateTrackingSettings(service_id)
-          end
-        )
-
-        if response.type == 'ERROR' then
-          ErrorDialog:show(response.message)
-          return
-        end
-
-        local username = self:fetchAndShowUsername(service_id)
-        if username then
-          UIManager:show(InfoMessage:new { text = _("Credentials are valid.") .. " (" .. username .. ")" })
-        else
-          UIManager:show(InfoMessage:new { text = _("Credentials are valid.") })
-        end
-      end)
-    end
+    callback = validate_callback(self, service_id),
   }
 end
 
@@ -428,8 +408,6 @@ function TrackingSettings:init()
     fullscreen = true,
     width = self.dimen.w,
     with_bottom_line = true,
-    bottom_line_color = Blitbuffer.COLOR_DARK_GRAY,
-    bottom_line_h_padding = padding,
     left_icon = "chevron.left",
     left_icon_tap_callback = function()
       self:onReturn()
@@ -492,10 +470,7 @@ end
 function TrackingSettings:updateSetting(key, value)
   set_nested(self.settings, key, value)
   local response = Backend.setSettings(self.settings)
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 end
 
 --- Update the username label below a service divider.
@@ -533,8 +508,7 @@ function TrackingSettings:fetchAndShowUsername(service)
   end
   self.settings[service] = svc
 
-  -- not need update because getTrackingUser is function get data in database
-  -- Backend.setSettings(self.settings)
+  -- getTrackingUser reads the stored data, so there is nothing to save here.
   self:showUsername(service)
   return username
 end
@@ -556,10 +530,7 @@ end
 
 function TrackingSettings:fetchAndShow(on_return_callback)
   local response = Backend.getSettings()
-  if response.type == 'ERROR' then
-    ErrorDialog:show(response.message)
-    return
-  end
+  if ErrorDialog:showIfError(response) then return end
 
   local ui = TrackingSettings:new {
     settings = response.body,

@@ -10,6 +10,7 @@ local ErrorDialog = require("ErrorDialog")
 local Icons = require("Icons")
 local LoadingDialog = require("LoadingDialog")
 local TrackingServices = require("TrackingServices")
+local closeThen = require("utils/closeThen")
 
 local TrackingMenu = {}
 
@@ -83,10 +84,7 @@ function TrackingMenu.openTrackingMenu(manga, on_pull_completed)
       end
     )
 
-    if bindings_response.type == "ERROR" then
-      ErrorDialog:show(bindings_response.message)
-      return
-    end
+    if ErrorDialog:showIfError(bindings_response) then return end
 
     local bindings = bindings_response.body or {}
 
@@ -111,10 +109,7 @@ function TrackingMenu.openTrackingServicePicker(manga, on_pull_completed)
       {
         text = TrackingServices.getLabel(s),
         enabled = isTrackingServiceEnabled(settings, s),
-        callback = function()
-          UIManager:close(dialog)
-          TrackingMenu.openTrackingServiceActions(manga, s, on_pull_completed)
-        end
+        callback = function() UIManager:close(dialog) TrackingMenu.openTrackingServiceActions(manga, s, on_pull_completed) end
       }
     })
   end
@@ -136,10 +131,7 @@ function TrackingMenu.openTrackingServiceActions(manga, service, on_pull_complet
       end
     )
 
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     local bindings = response.body or {}
     local binding = findTrackingBinding(bindings, service)
@@ -150,10 +142,7 @@ function TrackingMenu.openTrackingServiceActions(manga, service, on_pull_complet
     table.insert(buttons, {
       {
         text = Icons.SYNC .. " " .. (binding and _("Relink") or _("Link")),
-        callback = function()
-          UIManager:close(dialog)
-          TrackingMenu.openTrackingSearch(manga, service, on_pull_completed)
-        end
+        callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingSearch(manga, service, on_pull_completed) end) end
       }
     })
 
@@ -162,17 +151,11 @@ function TrackingMenu.openTrackingServiceActions(manga, service, on_pull_complet
       table.insert(buttons, {
         {
           text = Icons.INFO .. " " .. _("Pull progress"),
-          callback = function()
-            UIManager:close(dialog)
-            TrackingMenu.syncTrackingService(manga, service, "pull", on_pull_completed)
-          end
+          callback = function() return closeThen(dialog, function() TrackingMenu.syncTrackingService(manga, service, "pull", on_pull_completed) end) end
         },
         {
           text = Icons.SYNC .. " " .. _("Push progress"),
-          callback = function()
-            UIManager:close(dialog)
-            TrackingMenu.syncTrackingService(manga, service, "push", on_pull_completed)
-          end
+          callback = function() return closeThen(dialog, function() TrackingMenu.syncTrackingService(manga, service, "push", on_pull_completed) end) end
         }
       })
 
@@ -180,17 +163,11 @@ function TrackingMenu.openTrackingServiceActions(manga, service, on_pull_complet
       table.insert(buttons, {
         {
           text = Icons.INFO .. " " .. _("Start") .. ": " .. (formatDate(binding.started_at) or _("Not set")),
-          callback = function()
-            UIManager:close(dialog)
-            TrackingMenu.openTrackingDateInput(manga, service, binding, "started_at")
-          end
+          callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingDateInput(manga, service, binding, "started_at") end) end
         },
         {
           text = Icons.INFO .. " " .. _("End") .. ": " .. (formatDate(binding.completed_at) or _("Not set")),
-          callback = function()
-            UIManager:close(dialog)
-            TrackingMenu.openTrackingDateInput(manga, service, binding, "completed_at")
-          end
+          callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingDateInput(manga, service, binding, "completed_at") end) end
         }
       })
 
@@ -198,10 +175,7 @@ function TrackingMenu.openTrackingServiceActions(manga, service, on_pull_complet
       table.insert(buttons, {
         {
           text = Icons.FA_TRASH .. " " .. _("Unlink") .. " (" .. binding.remote_title .. ")",
-          callback = function()
-            UIManager:close(dialog)
-            TrackingMenu.unlinkTrackingService(manga, service)
-          end
+          callback = function() return closeThen(dialog, function() TrackingMenu.unlinkTrackingService(manga, service) end) end
         }
       })
     end
@@ -210,10 +184,7 @@ function TrackingMenu.openTrackingServiceActions(manga, service, on_pull_complet
     table.insert(buttons, {
       {
         text = Icons.SYNC .. " " .. _("Other services"),
-        callback = function()
-          UIManager:close(dialog)
-          TrackingMenu.openTrackingServicePicker(manga, on_pull_completed)
-        end
+        callback = function() return closeThen(dialog, function() TrackingMenu.openTrackingServicePicker(manga, on_pull_completed) end) end
       }
     })
 
@@ -238,9 +209,7 @@ function TrackingMenu.openTrackingSearch(manga, service, on_pull_completed)
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(input_dialog)
-          end
+          callback = function() UIManager:close(input_dialog) end
         },
         {
           text = _("Search"),
@@ -257,10 +226,7 @@ function TrackingMenu.openTrackingSearch(manga, service, on_pull_completed)
                 end
               )
 
-              if response.type == 'ERROR' then
-                ErrorDialog:show(response.message)
-                return
-              end
+              if ErrorDialog:showIfError(response) then return end
 
               if #response.body == 0 then
                 UIManager:show(InfoMessage:new { text = _("No tracking results found.") })
@@ -289,7 +255,6 @@ function TrackingMenu.showTrackingCandidates(manga, service, candidates, on_pull
         text = formatTrackingCandidate(candidate),
         callback = function()
           UIManager:close(dialog)
-
           Trapper:wrap(function()
             local response = LoadingDialog:showAndRun(
               _("Linking tracker entry..."),
@@ -298,10 +263,7 @@ function TrackingMenu.showTrackingCandidates(manga, service, candidates, on_pull
               end
             )
 
-            if response.type == 'ERROR' then
-              ErrorDialog:show(response.message)
-              return
-            end
+            if ErrorDialog:showIfError(response) then return end
 
             UIManager:show(InfoMessage:new {
               text = _("Linked with") .. " " .. TrackingServices.getLabel(service) .. ": " .. candidate.title,
@@ -332,10 +294,7 @@ function TrackingMenu.syncTrackingService(manga, service, direction, on_pull_com
       end
     )
 
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     if #response.body == 0 then
       UIManager:show(InfoMessage:new { text = _("No tracking binding found for this service.") })
@@ -373,9 +332,7 @@ function TrackingMenu.openTrackingDateInput(manga, service, binding, field)
         {
           text = _("Cancel"),
           id = "close",
-          callback = function()
-            UIManager:close(input_dialog)
-          end
+          callback = function() UIManager:close(input_dialog) end
         },
         {
           text = _("Save"),
@@ -402,10 +359,7 @@ function TrackingMenu.openTrackingDateInput(manga, service, binding, field)
                 end
               )
 
-              if response.type == "ERROR" then
-                ErrorDialog:show(response.message)
-                return
-              end
+              if ErrorDialog:showIfError(response) then return end
 
               UIManager:show(InfoMessage:new {
                 text = ts and (label .. ": " .. formatDate(ts)) or (label .. ": " .. _("cleared")),
@@ -430,10 +384,7 @@ function TrackingMenu.unlinkTrackingService(manga, service)
       end
     )
 
-    if response.type == 'ERROR' then
-      ErrorDialog:show(response.message)
-      return
-    end
+    if ErrorDialog:showIfError(response) then return end
 
     UIManager:show(InfoMessage:new {
       text = _("Unlinked") .. " " .. TrackingServices.getLabel(service),
