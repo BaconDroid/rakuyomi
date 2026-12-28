@@ -116,7 +116,9 @@ impl SourceManager {
     ) -> Result<()> {
         let target_path = self.lnreader_source_path(id);
         let (_staging, staged_path) = Self::stage_file(&target_path, contents.as_ref())?;
-        Source::from_lnreader_file(&staged_path, self, arc_manager)?;
+        Source::from_lnreader_file(&staged_path, self, arc_manager)?
+            .probe()
+            .with_context(|| format!("failed to probe LNReader plugin {}", id.value()))?;
         fs::rename(&staged_path, &target_path)?;
         Source::write_meta_file(&target_path, source_of_source, None)?;
         let source = Source::from_lnreader_file(&target_path, self, arc_manager)?;
@@ -188,7 +190,9 @@ impl SourceManager {
         let (_staging, staged_path) = Self::stage_file(&target_path, code.as_ref())?;
         let staged_meta = staged_path.with_extension("json");
         fs::write(&staged_meta, metadata.to_string())?;
-        Source::from_mangayomi_file(&staged_path, self, arc_manager)?;
+        Source::from_mangayomi_file(&staged_path, self, arc_manager)?
+            .probe()
+            .with_context(|| format!("failed to probe MangaYomi extension {}", id.value()))?;
         fs::rename(&staged_path, &target_path)?;
         fs::rename(&staged_meta, target_path.with_extension("json"))?;
         Source::write_meta_file(&target_path, source_of_source, None)?;
@@ -765,6 +769,32 @@ mod tests {
                 .unwrap();
 
         let result = manager.install_source(&id, b"not a zip", "list".to_string(), &arc);
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn installing_an_invalid_lnreader_plugin_keeps_the_installed_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = SourceId::new("en.bad".to_string());
+        let path = directory.path().join("en.bad.lnreader.js");
+        std::fs::write(&path, "const original = true;").unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let arc = std::sync::Arc::new(Mutex::new(
+            SourceManager::from_folder(directory.path().to_path_buf(), Settings::default())
+                .unwrap(),
+        ));
+        let mut manager =
+            SourceManager::from_folder(directory.path().to_path_buf(), Settings::default())
+                .unwrap();
+
+        let result = manager.install_lnreader_source(
+            &id,
+            b"this is not javascript {",
+            "list".to_string(),
+            &arc,
+        );
 
         assert!(result.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
