@@ -20,7 +20,7 @@ pub enum SyncResult {
 
 pub async fn sync_database(
     db: &Database,
-    settings: &mut Settings,
+    settings: &Settings,
     accept_migrate_local: bool,
     accept_replace_remote: bool,
 ) -> Result<SyncResult> {
@@ -37,6 +37,7 @@ pub async fn sync_database(
     let client = crate::tls::client_builder().build()?;
     let dav_base = format!("https://{}/{}", host_path, root.trim_matches('/'));
 
+    db.checkpoint_wal().await?;
     let mut t = std::time::Instant::now();
     ensure_webdav_dir(&client, &dav_base, &user, &password).await?;
     println!("WebDAV directory ensured in {:?}", t.elapsed());

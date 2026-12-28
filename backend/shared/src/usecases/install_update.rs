@@ -4,15 +4,30 @@ use log::{error, info, warn};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tempfile::{NamedTempFile, TempDir};
 use walkdir::WalkDir;
 
-pub async fn install_update(version: String, build_name: String) -> anyhow::Result<()> {
-    // Download the asset to a temporary file
-    let update_zip_file = download_update_zip(&version, &build_name).await?;
+/// Prefix of the temporary update downloads, also used when cleaning up
+/// leftovers from an interrupted download.
+const UPDATE_DOWNLOAD_PREFIX: &str = "rakuyomi-update-";
 
+static PLUGIN_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub async fn install_update(version: String, build_name: String) -> anyhow::Result<()> {
     let plugin_dir = resolve_plugin_dir().context("Could not get rakuyomi's plugin directory")?;
+
+    let parent_dir = plugin_dir
+        .parent()
+        .context("Could not get parent directory for plugin")?;
+
+    // Download the asset to a named temporary file created next to the plugin
+    // directory. The system temporary directory is not guaranteed to be
+    // writable there (on Android it can point to a SELinux-restricted location
+    // such as /data/local/tmp), while the plugin directory itself has to be
+    // writable for the update to be installed anyway.
+    let update_zip_file = download_update_zip(&version, &build_name, parent_dir).await?;
 
     // Get the path of the temporary file
     let zip_path = update_zip_file.path().to_path_buf();
@@ -24,7 +39,7 @@ pub async fn install_update(version: String, build_name: String) -> anyhow::Resu
     Ok(())
 }
 
-/// Remove the backup directory left behind after a successful update.
+/// Remove the backup directory and leftover update downloads.
 pub fn cleanup_update_backup() {
     let plugin_dir = match resolve_plugin_dir() {
         Ok(path) => path,
@@ -34,11 +49,29 @@ pub fn cleanup_update_backup() {
         }
     };
 
+    cleanup_update_artifacts(&plugin_dir);
+}
+
+fn cleanup_update_artifacts(plugin_dir: &Path) {
     cleanup_backup(&plugin_dir.with_extension("koplugin.bak"));
+
+    if let Some(parent_dir) = plugin_dir.parent() {
+        cleanup_tmp(parent_dir);
+    }
+}
+
+fn resolve_plugin_dir() -> anyhow::Result<PathBuf> {
+    if let Some(dir) = PLUGIN_DIR.get() {
+        return Ok(dir.clone());
+    }
+
+    let dir = resolve_plugin_dir_uncached()?;
+    let _ = PLUGIN_DIR.set(dir.clone());
+    Ok(dir)
 }
 
 #[cfg(target_os = "android")]
-fn resolve_plugin_dir() -> anyhow::Result<PathBuf> {
+fn resolve_plugin_dir_uncached() -> anyhow::Result<PathBuf> {
     let paths = [
         "/sdcard/koreader/plugins/rakuyomi.koplugin",
         "/storage/emulated/0/koreader/plugins/rakuyomi.koplugin",
@@ -54,65 +87,82 @@ fn resolve_plugin_dir() -> anyhow::Result<PathBuf> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn resolve_plugin_dir() -> anyhow::Result<PathBuf> {
-    // Prefer current_exe(): it always yields an absolute, trustworthy path to
-    // the running binary, so its parent is the plugin directory. argv[0] can be
-    // relative (e.g. "./server"), in which case its parent is "." and we must
-    // refuse to use it — otherwise cleanup_update_backup() would delete the
-    // current working directory.
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(parent) = current_exe.parent() {
-            if !parent.as_os_str().is_empty() {
-                return Ok(Path::to_path_buf(parent));
-            }
-        }
+fn resolve_plugin_dir_uncached() -> anyhow::Result<PathBuf> {
+    // nosemgrep
+    if let Some(parent) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .filter(|parent| is_plugin_directory(parent))
+    {
+        return Ok(parent);
     }
 
-    // Fallback: argv[0] parent, but refuse a canonical "." path.
-    if let Some(arg_path) = std::env::args().next().map(PathBuf::from) {
-        if let Some(parent) = arg_path.parent() {
-            if parent.as_os_str().is_empty() {
-                // No parent (e.g. just "server") — fall through to current_exe below.
-            } else if let Ok(canonical) = parent.canonicalize() {
-                if canonical.file_name().and_then(|n| n.to_str()) != Some(".") {
-                    return Ok(Path::to_path_buf(parent));
-                }
-            } else if parent.file_name().and_then(|n| n.to_str()) != Some(".") {
-                return Ok(Path::to_path_buf(parent));
-            }
-        }
+    // nosemgrep
+    if let Some(parent) = std::env::args()
+        .next()
+        .and_then(|arg| PathBuf::from(arg).parent().map(Path::to_path_buf))
+        .filter(|parent| is_plugin_directory(parent))
+    {
+        return Ok(parent);
     }
 
-    let current_exe = std::env::current_exe().context("Could not get current executable")?;
-    current_exe
-        .parent()
-        .map(Path::to_path_buf)
-        .context("Could not get rakuyomi's plugin directory")
+    Err(anyhow::anyhow!(
+        "Could not locate rakuyomi's plugin directory"
+    ))
 }
 
-fn cleanup_tmp() -> anyhow::Result<()> {
-    let tmp_dir = std::env::temp_dir();
+#[cfg(not(target_os = "android"))]
+fn is_plugin_directory(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".koplugin"))
+        && path.join("main.lua").is_file()
+}
 
-    for entry in std::fs::read_dir(&tmp_dir)? {
-        let path = entry?.path();
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with("rakuyomi") {
-                if path.is_dir() {
-                    let _ = std::fs::remove_dir_all(&path);
-                } else {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
+/// Removes leftover update downloads from an interrupted attempt located in
+/// `tmp_dir`. Only regular files carrying [`UPDATE_DOWNLOAD_PREFIX`] are
+/// removed; directories are left alone because the plugin directory itself
+/// (and its backup) live next to the temporary files.
+fn cleanup_tmp(tmp_dir: &Path) {
+    let entries = match fs::read_dir(tmp_dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            warn!(
+                "Could not list {} to clean up temporary update files: {}",
+                tmp_dir.display(),
+                err
+            );
+            return;
+        }
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_update_download = path.is_file()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(UPDATE_DOWNLOAD_PREFIX));
+
+        if is_update_download {
+            let _ = fs::remove_file(&path);
         }
     }
-    Ok(())
 }
-/// Downloads the update zip file and saves it to a temporary file.
-async fn download_update_zip(version: &str, build_name: &str) -> anyhow::Result<NamedTempFile> {
+
+/// Downloads the update zip file and saves it to a named temporary file inside
+/// `temp_dir`.
+async fn download_update_zip(
+    version: &str,
+    build_name: &str,
+    temp_dir: &Path,
+) -> anyhow::Result<NamedTempFile> {
     let client = crate::tls::client_builder().build()?;
     let asset_name = format!("rakuyomi-{}.zip", build_name);
     let url = format!(
-        "https://github.com/yuuki-kagura/rakuyomi/releases/download/v{}/{}",
+        "https://github.com/BaconDroid/rakuyomi/releases/download/v{}/{}",
         version, asset_name
     );
 
@@ -130,14 +180,19 @@ async fn download_update_zip(version: &str, build_name: &str) -> anyhow::Result<
     let mut stream = response.bytes_stream();
     let mut downloaded_bytes = 0;
 
-    // Retry loop: attempt twice (once + retry after cleanup)
+    // Retry loop: attempt twice (once + retry)
     for attempt in 0..2 {
         // Create a named temp file for the download
         let mut update_zip_file = tempfile::Builder::new()
-            .prefix("rakuyomi-update-")
+            .prefix(UPDATE_DOWNLOAD_PREFIX)
             .suffix(".zip")
-            .tempfile()
-            .context("Could not create named temporary file for download")?;
+            .tempfile_in(temp_dir)
+            .with_context(|| {
+                format!(
+                    "Could not create named temporary file for download in {}",
+                    temp_dir.display()
+                )
+            })?;
 
         // Reset stream on retry
         if attempt == 1 {
@@ -187,11 +242,11 @@ async fn download_update_zip(version: &str, build_name: &str) -> anyhow::Result<
             return Ok(update_zip_file); // SUCCESS
         }
 
-        // If fail → cleanup + retry
+        // If fail > retry. Only this attempt's file is discarded: it is the
+        // NamedTempFile created above, which removes itself on drop, while
+        // other downloads in the directory may belong to a concurrent update.
         if attempt == 0 {
-            info!("Cleaning /tmp before retry…");
-            cleanup_tmp()?;
-            info!("Retrying download…");
+            info!("Retrying download...");
         }
     }
 
@@ -208,19 +263,8 @@ fn extract_update(zip_path: &Path, plugin_dir: &Path) -> anyhow::Result<()> {
     let temp_dir = extract_zip_to_temp(zip_path, parent_dir)?;
 
     // 2. Backup existing plugin directory
-    // Note: We proceed even if backup fails, but log the error.
-    // The rollback logic handles cases where the backup might not exist.
-    let backup_dir = match backup_existing_plugin(plugin_dir) {
-        Ok(dir) => dir,
-        Err(e) => {
-            warn!(
-                "Failed to create backup, proceeding with update anyway: {}",
-                e
-            );
-            // Use the expected backup path for potential rollback/cleanup, even if creation failed
-            plugin_dir.with_extension("koplugin.bak")
-        }
-    };
+    let backup_dir = backup_existing_plugin(plugin_dir)
+        .context("Could not back up the installed plugin; aborting update")?;
 
     // 3. Attempt to install the new files
     let install_result = perform_installation(temp_dir.path(), plugin_dir);
@@ -361,8 +405,14 @@ fn cleanup_backup(backup_dir: &Path) {
 /// Rolls back a failed update attempt.
 fn rollback_update(plugin_dir: &Path, backup_dir: &Path) {
     info!("Attempting to rollback update...");
+    if !backup_dir.exists() {
+        warn!(
+            "Rollback skipped: Backup directory {} not found.",
+            backup_dir.display()
+        );
+        return;
+    }
 
-    // Rollback Step 1: Remove partially installed directory (if it exists)
     if plugin_dir.exists() {
         if let Err(remove_err) = fs::remove_dir_all(plugin_dir) {
             error!(
@@ -370,29 +420,106 @@ fn rollback_update(plugin_dir: &Path, backup_dir: &Path) {
                 plugin_dir.display(),
                 remove_err
             );
-            // Log error but proceed to restore backup if possible
         }
     }
 
-    // Rollback Step 2: Restore backup (if it exists)
-    if backup_dir.exists() {
-        if let Err(restore_err) = fs::rename(backup_dir, plugin_dir) {
-            error!(
-                "Rollback failed: Could not restore backup from {} to {}: {}",
-                backup_dir.display(),
-                plugin_dir.display(),
-                restore_err
-            );
-        } else {
-            info!(
-                "Rollback successful: Restored backup to {}",
-                plugin_dir.display()
-            );
-        }
-    } else {
-        warn!(
-            "Rollback step skipped: Backup directory {} not found.",
-            backup_dir.display()
+    if let Err(restore_err) = fs::rename(backup_dir, plugin_dir) {
+        error!(
+            "Rollback failed: Could not restore backup from {} to {}: {}",
+            backup_dir.display(),
+            plugin_dir.display(),
+            restore_err
         );
+    } else {
+        info!(
+            "Rollback successful: Restored backup to {}",
+            plugin_dir.display()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn plugin_dir_name_must_end_with_koplugin() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let plugin = temp.path().join("rakuyomi.koplugin");
+        fs::create_dir(&plugin).expect("create plugin directory");
+        assert!(
+            !is_plugin_directory(&plugin),
+            "the plugin entry point is required before cleanup may target a directory"
+        );
+
+        fs::write(plugin.join("main.lua"), b"--").expect("write entry point");
+        assert!(is_plugin_directory(&plugin));
+
+        let other_plugin = temp.path().join("other.koplugin");
+        fs::create_dir(&other_plugin).expect("create plugin directory");
+        fs::write(other_plugin.join("main.lua"), b"--").expect("write entry point");
+        assert!(is_plugin_directory(&other_plugin));
+
+        let plain = temp.path().join("rakuyomi");
+        fs::create_dir(&plain).expect("create directory");
+        fs::write(plain.join("main.lua"), b"--").expect("write entry point");
+        assert!(
+            !is_plugin_directory(&plain),
+            "the directory name must end with .koplugin"
+        );
+    }
+
+    #[test]
+    fn cleanup_update_artifacts_removes_backup_and_leftover_downloads() {
+        let temp_dir = tempfile::tempdir().expect("temporary directory");
+        let plugin_dir = temp_dir.path().join("rakuyomi.koplugin");
+        let backup_dir = plugin_dir.with_extension("koplugin.bak");
+        let download = temp_dir
+            .path()
+            .join(format!("{}interrupted.zip", UPDATE_DOWNLOAD_PREFIX));
+        let unrelated = temp_dir.path().join("keep.txt");
+
+        fs::create_dir(&plugin_dir).expect("create plugin directory");
+        fs::create_dir(&backup_dir).expect("create backup directory");
+        fs::write(&download, b"zip").expect("write leftover download");
+        fs::write(&unrelated, b"keep").expect("write unrelated file");
+
+        cleanup_update_artifacts(&plugin_dir);
+
+        assert!(!backup_dir.exists(), "backup directory should be removed");
+        assert!(!download.exists(), "leftover download should be removed");
+        assert!(plugin_dir.exists(), "plugin directory must be kept");
+        assert!(unrelated.exists(), "unrelated files must be kept");
+    }
+
+    #[test]
+    fn cleanup_tmp_removes_only_update_downloads() {
+        let temp_dir = tempfile::tempdir().expect("temporary directory");
+        let download = temp_dir
+            .path()
+            .join(format!("{}123.zip", UPDATE_DOWNLOAD_PREFIX));
+        let prefixed_dir = temp_dir
+            .path()
+            .join(format!("{}extracted", UPDATE_DOWNLOAD_PREFIX));
+        let plugin_dir = temp_dir.path().join("rakuyomi.koplugin");
+        let unrelated = temp_dir.path().join("keep.txt");
+
+        fs::write(&download, b"zip").expect("write download");
+
+        for dir in [&prefixed_dir, &plugin_dir] {
+            fs::create_dir(dir).expect("create directory");
+        }
+        fs::write(&unrelated, b"keep").expect("write unrelated file");
+
+        cleanup_tmp(temp_dir.path());
+
+        assert!(!download.exists(), "leftover download should be removed");
+        assert!(prefixed_dir.exists(), "directories must never be removed");
+        assert!(
+            plugin_dir.exists(),
+            "plugin directory must never be removed"
+        );
+        assert!(unrelated.exists(), "unrelated files must be kept");
     }
 }

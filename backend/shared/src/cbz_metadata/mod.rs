@@ -13,27 +13,20 @@ use crate::source::model::Page;
 
 // ComicInfo.xml schema implementation based on ComicRack standard
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", default)]
 pub struct ComicInfo {
-    #[serde(default)]
     pub title: String,
-    #[serde(default)]
     pub series: String,
-    #[serde(default)]
     pub number: String,
     #[serde(default = "default_negative_one")]
     pub count: i32,
     #[serde(default = "default_negative_float_one")]
     pub volume: f32,
-    #[serde(default)]
     pub alternate_series: String,
-    #[serde(default)]
     pub alternate_number: String,
     #[serde(default = "default_negative_one")]
     pub alternate_count: i32,
-    #[serde(default)]
     pub summary: String,
-    #[serde(default)]
     pub notes: String,
     #[serde(default = "default_negative_one")]
     pub year: i32,
@@ -41,65 +34,39 @@ pub struct ComicInfo {
     pub month: i32,
     #[serde(default = "default_negative_one")]
     pub day: i32,
-    #[serde(default)]
     pub writer: String,
-    #[serde(default)]
     pub penciller: String,
-    #[serde(default)]
     pub inker: String,
-    #[serde(default)]
     pub colorist: String,
-    #[serde(default)]
     pub letterer: String,
-    #[serde(default)]
     pub cover_artist: String,
-    #[serde(default)]
     pub editor: String,
-    #[serde(default)]
     pub translator: String,
-    #[serde(default)]
     pub publisher: String,
-    #[serde(default)]
     pub imprint: String,
-    #[serde(default)]
     pub genre: String,
-    #[serde(default)]
     pub tags: String,
-    #[serde(default)]
     pub web: String,
-    #[serde(default)]
     pub page_count: i32,
-    #[serde(default)]
     pub language_iso: String,
-    #[serde(default)]
     pub format: String,
     #[serde(default = "default_unknown")]
     pub black_and_white: String,
     #[serde(default = "default_unknown")]
     pub manga: String,
-    #[serde(default)]
     pub characters: String,
-    #[serde(default)]
     pub teams: String,
-    #[serde(default)]
     pub locations: String,
-    #[serde(default)]
     pub scan_information: String,
-    #[serde(default)]
     pub story_arc: String,
-    #[serde(default)]
     pub story_arc_number: String,
-    #[serde(default)]
     pub series_group: String,
     #[serde(default = "default_unknown")]
     pub age_rating: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub community_rating: Option<f32>,
-    #[serde(default)]
     pub main_character_or_team: String,
-    #[serde(default)]
     pub review: String,
-    #[serde(default)]
     pub gtin: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<ComicInfoPages>,
@@ -117,7 +84,7 @@ pub struct ComicPageInfo {
     pub image: i32,
     #[serde(rename = "Type", default = "default_page_type")]
     pub page_type: String,
-    #[serde(rename = "DoublePage", default = "default_false")]
+    #[serde(rename = "DoublePage", default)]
     pub double_page: bool,
     #[serde(rename = "ImageSize", default)]
     pub image_size: i64,
@@ -147,8 +114,12 @@ fn default_page_type() -> String {
     "Story".to_string()
 }
 
-fn default_false() -> bool {
-    false
+fn join_title(series: &str, chapter: &str) -> String {
+    [series, chapter]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" - ")
 }
 
 impl ComicInfo {
@@ -164,26 +135,16 @@ impl ComicInfo {
         let mut comic_info = ComicInfo {
             title: match chapter_title_format {
                 ChapterTitleFormat::Title => chapter_info.title.clone().unwrap_or_default(),
-                ChapterTitleFormat::SeriesTitle => {
-                    let ch_title = chapter_info.title.clone().unwrap_or_default();
-                    match (!series_title.is_empty(), !ch_title.is_empty()) {
-                        (true, true) => format!("{} - {}", series_title, ch_title),
-                        (true, false) => series_title.clone(),
-                        (false, true) => ch_title,
-                        (false, false) => String::new(),
-                    }
-                }
+                ChapterTitleFormat::SeriesTitle => join_title(
+                    &series_title,
+                    chapter_info.title.as_deref().unwrap_or_default(),
+                ),
                 ChapterTitleFormat::SeriesChapterNumber => {
                     let chapter_number_str = chapter_info
                         .chapter_number
                         .map(|n| format!("Ch.{}", n))
                         .unwrap_or_default();
-                    match (!series_title.is_empty(), !chapter_number_str.is_empty()) {
-                        (true, true) => format!("{} - {}", series_title, chapter_number_str),
-                        (true, false) => series_title.clone(),
-                        (false, true) => chapter_number_str,
-                        (false, false) => String::new(),
-                    }
+                    join_title(&series_title, &chapter_number_str)
                 }
             },
             series: series_title,

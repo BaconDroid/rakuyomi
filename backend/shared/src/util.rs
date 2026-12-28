@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     net::SocketAddr,
+    path::Path,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -10,6 +11,7 @@ use dom_query::Document;
 #[cfg(feature = "all")]
 use futures::{stream, StreamExt};
 use reqwest::{Client, Request};
+use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -18,6 +20,35 @@ use crate::source::{model::Page, Source};
 
 pub const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+
+pub(crate) fn json_string_array(value: &Value, key: &str) -> Option<Vec<String>> {
+    value.get(key).and_then(Value::as_array).map(|items| {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+pub fn path_to_file_url(path: &Path) -> Option<Url> {
+    match Url::from_file_path(path) {
+        Ok(url) => Some(url),
+        Err(_) => match path.canonicalize() {
+            Ok(canonical_path) => Url::from_file_path(canonical_path).ok(),
+            Err(e) => {
+                log::warn!("Error canonicalizing path: {}", e);
+                None
+            }
+        },
+    }
+}
+
+pub(crate) fn parse_iso8601_timestamp(value: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|date| date.timestamp())
+}
 
 pub async fn has_internet_connection() -> bool {
     try_connecting_to_cloudflare().await.is_ok()
@@ -149,6 +180,68 @@ pub fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// Heuristically detects that a payload is an HTML document instead of an
+/// image.
+///
+/// A leading UTF-8 BOM, ASCII whitespace, and complete HTML comments are
+/// skipped before looking for a document marker (`<!doctype html`, `<html`,
+/// `<head`, `<body`, `<meta`, `<script`) near the start of the payload. The
+/// comparison is ASCII case-insensitive and only applies when the payload
+/// starts with `<`, so binary image data is never treated as HTML.
+pub fn looks_like_html(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    if let Some(stripped) = rest.strip_prefix(b"\xef\xbb\xbf") {
+        rest = stripped;
+    }
+
+    loop {
+        rest = rest.trim_ascii_start();
+        let Some(comment) = rest.strip_prefix(b"<!--") else {
+            break;
+        };
+        let Some(end) = comment.windows(3).position(|window| window == b"-->") else {
+            // A truncated document that begins a comment is still HTML.
+            return true;
+        };
+        rest = &comment[end + 3..];
+    }
+
+    if rest.first() != Some(&b'<') {
+        return false;
+    }
+
+    // How far into the payload a marker may sit, covering XML prologs and
+    // whitespace inside `<!doctype ...>` declarations.
+    const SCAN_LEN: usize = 512;
+    const MARKERS: [&[u8]; 6] = [
+        b"<!doctype html",
+        b"<html",
+        b"<head",
+        b"<body",
+        b"<meta",
+        b"<script",
+    ];
+
+    let window = &rest[..rest.len().min(SCAN_LEN)];
+    MARKERS
+        .iter()
+        .any(|marker| contains_tag_marker(window, marker))
+}
+
+/// Returns whether `window` contains `marker` followed by a tag-terminating
+/// byte, so `<header>` is not mistaken for `<head`.
+fn contains_tag_marker(window: &[u8], marker: &[u8]) -> bool {
+    window
+        .windows(marker.len())
+        .enumerate()
+        .any(|(index, part)| {
+            part.eq_ignore_ascii_case(marker)
+                && window.get(index + marker.len()).is_none_or(|next| {
+                    matches!(next, b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n' | b'\x0c')
+                })
+        })
+}
+
 pub fn generate_error_image(
     status_or_code: &str,
     msg: &str,
@@ -253,39 +346,36 @@ pub async fn prepare_cover(
     client: &reqwest::Client,
     source: &Source,
 ) -> anyhow::Result<Option<Vec<u8>>> {
-    if let Some(url) = cover_url {
-        let req = source.get_image_request(url, None).await?;
-        let resp = client.execute(req).await?.error_for_status()?;
-        let bytes = resp.bytes().await?;
-        let bytes_vec = bytes.to_vec();
+    let Some(url) = cover_url else {
+        return Ok(None);
+    };
+    let req = source.get_image_request(url, None).await?;
+    let resp = client.execute(req).await?.error_for_status()?;
+    let bytes_vec = resp.bytes().await?.to_vec();
 
-        // Ensure we return JPEG bytes. If already JPEG, return as-is.
-        Ok(match image::guess_format(&bytes_vec) {
-            Ok(image::ImageFormat::Jpeg) => Some(bytes_vec),
-            _ => {
-                // Try to decode and re-encode as JPEG (quality 90).
-                if let Ok(img) = image::load_from_memory(&bytes_vec) {
-                    let mut buf = Vec::new();
-                    if img
-                        .write_to(
-                            &mut std::io::Cursor::new(&mut buf),
-                            image::ImageFormat::Jpeg,
-                        )
-                        .is_ok()
-                    {
-                        Some(buf)
-                    } else {
-                        // fallback to original bytes on failure
-                        Some(bytes_vec)
-                    }
-                } else {
-                    // fallback: return original bytes
-                    Some(bytes_vec)
-                }
-            }
-        })
+    // Ensure we return JPEG bytes. If already JPEG, return as-is.
+    if matches!(
+        image::guess_format(&bytes_vec),
+        Ok(image::ImageFormat::Jpeg)
+    ) {
+        return Ok(Some(bytes_vec));
+    }
+    // Try to decode and re-encode as JPEG (quality 90); fall back to the
+    // original bytes on failure.
+    let Some(img) = image::load_from_memory(&bytes_vec).ok() else {
+        return Ok(Some(bytes_vec));
+    };
+    let mut buf = Vec::new();
+    if img
+        .write_to(
+            &mut std::io::Cursor::new(&mut buf),
+            image::ImageFormat::Jpeg,
+        )
+        .is_ok()
+    {
+        Ok(Some(buf))
     } else {
-        Ok(None)
+        Ok(Some(bytes_vec))
     }
 }
 
@@ -598,11 +688,72 @@ mod tests {
     }
 
     #[test]
+    fn test_looks_like_html_doctype() {
+        assert!(looks_like_html(
+            b"<!DOCTYPE html><html><body>blocked</body></html>"
+        ));
+    }
+
+    #[test]
+    fn test_looks_like_html_case_insensitive_and_bom() {
+        assert!(looks_like_html(b"<HTML><HEAD></HEAD></HTML>"));
+        assert!(looks_like_html(b"\xef\xbb\xbf<html>"));
+    }
+
+    #[test]
+    fn test_looks_like_html_skips_whitespace_and_comments() {
+        assert!(looks_like_html(
+            b" \r\n<!-- served by cache --><!-- second --><html lang=\"en\">"
+        ));
+        assert!(looks_like_html(b"<!-- truncated document"));
+    }
+
+    #[test]
+    fn test_looks_like_html_head_body_meta_script_marks() {
+        assert!(looks_like_html(
+            b"<head><title>Just a moment</title></head>"
+        ));
+        assert!(looks_like_html(b"<body class=\"error\">403</body>"));
+        assert!(looks_like_html(b"<meta charset=\"utf-8\"><body>"));
+        assert!(looks_like_html(b"<script>document.cookie=1</script>"));
+    }
+
+    #[test]
+    fn test_looks_like_html_xml_prolog() {
+        assert!(looks_like_html(
+            b"<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\">"
+        ));
+    }
+
+    #[test]
+    fn test_looks_like_html_rejects_images_and_plain_data() {
+        assert!(!looks_like_html(&[
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'
+        ]));
+        assert!(!looks_like_html(&[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A
+        ]));
+        assert!(!looks_like_html(b""));
+        assert!(!looks_like_html(b"just some plain text"));
+        assert!(!looks_like_html(
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+        ));
+    }
+
+    #[test]
+    fn test_looks_like_html_does_not_match_longer_tags() {
+        assert!(!looks_like_html(
+            b"<metadata><header>fragment</header></metadata>"
+        ));
+    }
+
+    #[test]
     fn test_create_xhtml() {
         let result = create_xhtml("Test Title", "<p>Content</p>");
         assert!(result.contains("<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
         assert!(result.contains("<title>Test Title</title>"));
-        assert!(result.contains("<p>Content</p>"));
+        assert!(result.contains("<body><p>Content</p></body>"));
+        assert_eq!(result.matches("<body>").count(), 1);
         assert!(result.contains("xmlns=\"http://www.w3.org/1999/xhtml\""));
     }
 
