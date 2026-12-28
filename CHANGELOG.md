@@ -1,72 +1,313 @@
-## [1.43.12](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.11...v1.43.12) (2026-12-13)
+# [1.48.0](https://github.com/BaconDroid/rakuyomi/compare/v1.47.1...v1.48.0) (2026-12-28)
+
+
+### Features
+
+* fit details, ship without source lists and share the start flow ([#102](https://github.com/BaconDroid/rakuyomi/issues/102)) ([540538b](https://github.com/BaconDroid/rakuyomi/commit/540538b5aa243ca85c19002c18bf546b39075fd6))
+
+## [1.47.1](https://github.com/BaconDroid/rakuyomi/compare/v1.47.0...v1.47.1) (2026-12-28)
 
 
 ### Bug Fixes
 
-* **downloader:** reject HTML bodies in the final CBZ guard ([#24](https://github.com/yuuki-kagura/rakuyomi/issues/24)) ([4a52cc2](https://github.com/yuuki-kagura/rakuyomi/commit/4a52cc270981f6f1abf04acb2193b94e38faa8f2))
+* **backend:** probe staged sources before replacing an install ([377a2bd](https://github.com/BaconDroid/rakuyomi/commit/377a2bd80aa06edba8d8435a46aff61be936259a))
+* **backend:** reject failed downloads and validate sources first ([#98](https://github.com/BaconDroid/rakuyomi/issues/98)) ([47f1705](https://github.com/BaconDroid/rakuyomi/commit/47f1705d04b45dc2ef9cbf7319ca76a82db507af))
+* **chapters:** compare volume then chapter for adjacent chapters ([73cef6a](https://github.com/BaconDroid/rakuyomi/commit/73cef6af49c8c5b1e4b316a9b2547d4146af79d9))
+* **chapters:** keep mixed lists and date candidates safe ([876defa](https://github.com/BaconDroid/rakuyomi/commit/876defa9aaa3b4e1d3085460400c7eb002526c67))
+* **chapters:** refresh offline, use shown order and guard locked ([#95](https://github.com/BaconDroid/rakuyomi/issues/95)) ([6205915](https://github.com/BaconDroid/rakuyomi/commit/6205915f45ede61064ecef6124fcb36ba347b79d))
+* **details:** show descriptions as plain text ([#96](https://github.com/BaconDroid/rakuyomi/issues/96)) ([4461645](https://github.com/BaconDroid/rakuyomi/commit/44616456190c002aa6ec576a1504184a68c9abe7))
+* **frontend:** ignore left and up swipes on manga info ([8304ff1](https://github.com/BaconDroid/rakuyomi/commit/8304ff14912489ea58b31e45b5e474df464bf6d8))
+* **frontend:** keep markdown plain text and cover listing fixes ([53b5579](https://github.com/BaconDroid/rakuyomi/commit/53b557926b132de83050ddc64c1adf6d963c43cc))
+* **shared:** implement FromStr for TrackingService ([#92](https://github.com/BaconDroid/rakuyomi/issues/92)) ([2843538](https://github.com/BaconDroid/rakuyomi/commit/28435387283a492c3c0bdaf1c18d487c53b6c2ab))
+* source URLs, APK names, download logs and dialog texts ([b0d4a82](https://github.com/BaconDroid/rakuyomi/commit/b0d4a8268d433dc87442581870147067da4dbfb3))
+* **storage:** count only chapter files, share the size limit ([#97](https://github.com/BaconDroid/rakuyomi/issues/97)) ([73f59ac](https://github.com/BaconDroid/rakuyomi/commit/73f59acd2ea145811530304cb4395cd8fd27a828))
+* **ui:** notifications, job progress and list memory ([#94](https://github.com/BaconDroid/rakuyomi/issues/94)) ([60e7365](https://github.com/BaconDroid/rakuyomi/commit/60e7365551d44ddd1be25f744f01368880e46ef0)), closes [#52](https://github.com/BaconDroid/rakuyomi/issues/52)
 
-## [1.43.11](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.10...v1.43.11) (2026-12-12)
-
-
-### Bug Fixes
-
-* **net:** return the HTTP status code instead of a store handle ([#23](https://github.com/yuuki-kagura/rakuyomi/issues/23)) ([03896eb](https://github.com/yuuki-kagura/rakuyomi/commit/03896eb3b511de78021ec07e2ddf2614cbb6326d))
-
-## [1.43.10](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.9...v1.43.10) (2026-12-10)
-
-
-### Bug Fixes
-
-* return to the previous folder after leaving the reader ([#17](https://github.com/yuuki-kagura/rakuyomi/issues/17)) ([a6bdfdc](https://github.com/yuuki-kagura/rakuyomi/commit/a6bdfdcc9fc1906228f34ea3079a2e50b210441e))
-
-## [1.43.9](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.8...v1.43.9) (2026-11-24)
+# [1.47.0](https://github.com/BaconDroid/rakuyomi/compare/v1.46.5...v1.47.0) (2026-12-23)
 
 
 ### Bug Fixes
 
-* **update:** point updater and project links at yuuki-kagura/rakuyomi ([#3](https://github.com/yuuki-kagura/rakuyomi/issues/3)) ([8443f38](https://github.com/yuuki-kagura/rakuyomi/commit/8443f3841d1024f12c0d6011fd3d8906c6edd44c))
-
-## [1.43.8](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.7...v1.43.8) (2026-11-22)
+* **e2e:** let the testing plugin load and accept large UI dumps ([#87](https://github.com/BaconDroid/rakuyomi/issues/87)) ([fafc538](https://github.com/BaconDroid/rakuyomi/commit/fafc5388b77bfbe5dbfb0b03880422a227a8593a))
 
 
-### Bug Fixes
+### Features
 
-* **reader:** compare ReadHistory paths with realpath ([#5](https://github.com/yuuki-kagura/rakuyomi/issues/5)) ([b3303ad](https://github.com/yuuki-kagura/rakuyomi/commit/b3303ad994751be59b38ab785ff363352ee99ebf))
-* tolerate broken source lists and source files ([#2](https://github.com/yuuki-kagura/rakuyomi/issues/2)) ([80ee2ad](https://github.com/yuuki-kagura/rakuyomi/commit/80ee2ad7423f15f04cde4231c4b9366e7971072e))
+* release the Phase 1 simplification ([1b29b45](https://github.com/BaconDroid/rakuyomi/commit/1b29b45f2c8655633cf0da4d7036c779468f1940)), closes [88-#90](https://github.com/88-/issues/90)
 
-## [1.43.7](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.6...v1.43.7) (2026-11-16)
+## [1.46.5](https://github.com/BaconDroid/rakuyomi/compare/v1.46.4...v1.46.5) (2026-12-19)
 
 
 ### Bug Fixes
 
-* revert 6c780369280db27d05fb7c10ac565430e694f05d ([eedf8e9](https://github.com/yuuki-kagura/rakuyomi/commit/eedf8e90a74fcbbeb28726e2ec47fe16d99b2aa6))
+* **source:** correct fractional seconds and HTTP date zones ([#84](https://github.com/BaconDroid/rakuyomi/issues/84)) ([d3c8a66](https://github.com/BaconDroid/rakuyomi/commit/d3c8a664cb23ea1fa3f1d9c043dec79d358e64b6))
 
-## [1.43.6](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.5...v1.43.6) (2026-11-15)
-
-
-### Bug Fixes
-
-* make backend socket-error detection actually match ([6c78036](https://github.com/yuuki-kagura/rakuyomi/commit/6c780369280db27d05fb7c10ac565430e694f05d))
-
-## [1.43.5](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.4...v1.43.5) (2026-11-14)
+## [1.46.4](https://github.com/BaconDroid/rakuyomi/compare/v1.46.3...v1.46.4) (2026-12-19)
 
 
 ### Bug Fixes
 
-* recover from a silently dead backend and stop leaking temp files ([8be3a90](https://github.com/yuuki-kagura/rakuyomi/commit/8be3a90fd432ff300a2c608e4e5d41cdd490456a))
+* **storage:** create the poster directory from one path snapshot ([#85](https://github.com/BaconDroid/rakuyomi/issues/85)) ([6b445b7](https://github.com/BaconDroid/rakuyomi/commit/6b445b7721be36dcd1168d40b7bcdd8d85c43990))
 
-## [1.43.4](https://github.com/yuuki-kagura/rakuyomi/compare/v1.43.3...v1.43.4) (2026-11-14)
+## [1.46.3](https://github.com/BaconDroid/rakuyomi/compare/v1.46.2...v1.46.3) (2026-12-19)
 
 
 ### Bug Fixes
 
-* **ci:** use macos-latest for the macOS build job ([85e3b78](https://github.com/yuuki-kagura/rakuyomi/commit/85e3b7815efe2750b157955e1f5689e5ac99cb6e))
-* trigger release ([17c7c96](https://github.com/yuuki-kagura/rakuyomi/commit/17c7c9615b532e46f7847860259b847da22314b0))
+* **source:** honor current and ISO timezones in next parse_date ([#83](https://github.com/BaconDroid/rakuyomi/issues/83)) ([d1958c6](https://github.com/BaconDroid/rakuyomi/commit/d1958c6bd806033b5d9b319dbb65070ded0e2b76))
+
+## [1.46.2](https://github.com/BaconDroid/rakuyomi/compare/v1.46.1...v1.46.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **source:** accept a missing locale in the next parse_date import ([#81](https://github.com/BaconDroid/rakuyomi/issues/81)) ([a8788dc](https://github.com/BaconDroid/rakuyomi/commit/a8788dc038402e64180296d31f1ca2e800ba4b7e))
+
+## [1.46.1](https://github.com/BaconDroid/rakuyomi/compare/v1.46.0...v1.46.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **source:** read the next result length without over-reading ([#82](https://github.com/BaconDroid/rakuyomi/issues/82)) ([6f1cba1](https://github.com/BaconDroid/rakuyomi/commit/6f1cba1c11e191bcd10d85d5749d15135dcb2050))
+
+# [1.46.0](https://github.com/BaconDroid/rakuyomi/compare/v1.45.18...v1.46.0) (2026-12-18)
+
+
+### Features
+
+* **library:** mark the same chapter read across entries with an equal title ([#80](https://github.com/BaconDroid/rakuyomi/issues/80)) ([4b24fe0](https://github.com/BaconDroid/rakuyomi/commit/4b24fe0aa3b42dc528e6c651796e491b252bf9d6))
+
+## [1.45.18](https://github.com/BaconDroid/rakuyomi/compare/v1.45.17...v1.45.18) (2026-12-17)
+
+
+### Bug Fixes
+
+* **chapters:** read the list order instead of assuming newest-first ([#77](https://github.com/BaconDroid/rakuyomi/issues/77)) ([c61bf40](https://github.com/BaconDroid/rakuyomi/commit/c61bf40bb5816fe895fef446ea3237e1662f4d8f))
+
+## [1.45.17](https://github.com/BaconDroid/rakuyomi/compare/v1.45.16...v1.45.17) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ci:** validate the checked path, and unmount the abandoned tmpfs on rollback ([#73](https://github.com/BaconDroid/rakuyomi/issues/73)) ([8fb718d](https://github.com/BaconDroid/rakuyomi/commit/8fb718dd210cc17f4cc005dfc7cf65450fbb3e23))
+* **storage:** unmount the old tmpfs before mounting the new one ([#74](https://github.com/BaconDroid/rakuyomi/issues/74)) ([4cc5f93](https://github.com/BaconDroid/rakuyomi/commit/4cc5f9322b27b207b3c9c8219e0822e3b2c9cc3f))
+
+## [1.45.16](https://github.com/BaconDroid/rakuyomi/compare/v1.45.15...v1.45.16) (2026-12-17)
+
+
+### Bug Fixes
+
+* **settings:** restore the path even when the rollback remount fails ([#71](https://github.com/BaconDroid/rakuyomi/issues/71)) ([0f1c9bf](https://github.com/BaconDroid/rakuyomi/commit/0f1c9bfbab598320e66b33e06dd25016c9947ff0))
+
+## [1.45.15](https://github.com/BaconDroid/rakuyomi/compare/v1.45.14...v1.45.15) (2026-12-17)
+
+
+### Bug Fixes
+
+* **keiyoushi:** lead with the meaning instead of echoing JVM descriptors ([#67](https://github.com/BaconDroid/rakuyomi/issues/67)) ([fea51de](https://github.com/BaconDroid/rakuyomi/commit/fea51debc781f587836030c7cbb8cd9b94688192)), closes [#60](https://github.com/BaconDroid/rakuyomi/issues/60)
+* **search:** ignore a second "Next page" tap while the page is loading ([#62](https://github.com/BaconDroid/rakuyomi/issues/62)) ([7e91bd5](https://github.com/BaconDroid/rakuyomi/commit/7e91bd5f8876e864d88fe17208d48d117dddc06b))
+* **server:** take the storage lock before settings everywhere ([#66](https://github.com/BaconDroid/rakuyomi/issues/66)) ([fc08c61](https://github.com/BaconDroid/rakuyomi/commit/fc08c61231ed0229204faf32e0c6d003958541b4))
+* **storage:** publish the downloads path only after the remount succeeds ([#65](https://github.com/BaconDroid/rakuyomi/issues/65)) ([e07b913](https://github.com/BaconDroid/rakuyomi/commit/e07b9133761aa26dece09f1776d7ee47b80d0f8a))
+
+## [1.45.14](https://github.com/BaconDroid/rakuyomi/compare/v1.45.13...v1.45.14) (2026-12-17)
+
+
+### Bug Fixes
+
+* **storage:** give the non-Linux build a remount arm instead of cfg-ing half an expression ([#64](https://github.com/BaconDroid/rakuyomi/issues/64)) ([9883863](https://github.com/BaconDroid/rakuyomi/commit/9883863a8a0d0fcdb526d61463855e22dd0e0f9d))
+
+## [1.45.13](https://github.com/BaconDroid/rakuyomi/compare/v1.45.12...v1.45.13) (2026-12-17)
+
+
+### Bug Fixes
+
+* **keiyoushi:** explain a resolution failure instead of echoing JVM descriptors ([#60](https://github.com/BaconDroid/rakuyomi/issues/60)) ([29fd750](https://github.com/BaconDroid/rakuyomi/commit/29fd750b993ecce82275bfac1a330bc6a47df6f3))
+
+## [1.45.12](https://github.com/BaconDroid/rakuyomi/compare/v1.45.11...v1.45.12) (2026-12-16)
+
+
+### Bug Fixes
+
+* **settings:** apply the storage path before persisting it ([#59](https://github.com/BaconDroid/rakuyomi/issues/59)) ([daa4b9d](https://github.com/BaconDroid/rakuyomi/commit/daa4b9d5bc56f24d2579e9b84038dd5a3f76be02))
+
+## [1.45.11](https://github.com/BaconDroid/rakuyomi/compare/v1.45.10...v1.45.11) (2026-12-16)
+
+
+### Bug Fixes
+
+* **storage:** share the downloads path so running jobs follow a path change ([#57](https://github.com/BaconDroid/rakuyomi/issues/57)) ([3790f4f](https://github.com/BaconDroid/rakuyomi/commit/3790f4fb3df3020554602f712835613f02e19257))
+
+## [1.45.10](https://github.com/BaconDroid/rakuyomi/compare/v1.45.9...v1.45.10) (2026-12-16)
+
+
+### Bug Fixes
+
+* **frontend:** create the download job in the parent so cancel reaches it ([#55](https://github.com/BaconDroid/rakuyomi/issues/55)) ([f5adcef](https://github.com/BaconDroid/rakuyomi/commit/f5adcefc0939d15d8035b47dc9094c2fcf488145))
+
+## [1.45.9](https://github.com/BaconDroid/rakuyomi/compare/v1.45.8...v1.45.9) (2026-12-16)
+
+
+### Bug Fixes
+
+* **frontend:** keep a stored false setting value on reopen ([#54](https://github.com/BaconDroid/rakuyomi/issues/54)) ([b911d6f](https://github.com/BaconDroid/rakuyomi/commit/b911d6f321f43b689331f7662c980a7b4e620d91))
+
+## [1.45.8](https://github.com/BaconDroid/rakuyomi/compare/v1.45.7...v1.45.8) (2026-12-14)
+
+
+### Bug Fixes
+
+* **net:** return the HTTP status code instead of a store handle ([8cb70d9](https://github.com/BaconDroid/rakuyomi/commit/8cb70d9e7a246505576e54fd4b4971505b4e9ef7))
+
+## [1.45.7](https://github.com/BaconDroid/rakuyomi/compare/v1.45.6...v1.45.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* return to the previous folder after leaving the reader ([yuuki-kagura/rakuyomi#17](https://github.com/yuuki-kagura/rakuyomi/pull/17)) ([425f46c](https://github.com/BaconDroid/rakuyomi/commit/425f46c8a8f3a964e19e69eb4bede947186dd23b))
+
+
+### Chores
+
+* put the most used manga actions first in the long-press menu ([yuuki-kagura/rakuyomi#21](https://github.com/yuuki-kagura/rakuyomi/pull/21)) ([ac08826](https://github.com/BaconDroid/rakuyomi/commit/ac08826842a2486e2f2609e25732c07e507ac28b))
+
+## [1.45.6](https://github.com/BaconDroid/rakuyomi/compare/v1.45.5...v1.45.6) (2026-11-22)
+
+
+### Bug Fixes
+
+* tolerate broken source lists and source files ([e1e33b4](https://github.com/BaconDroid/rakuyomi/commit/e1e33b4b559e55b35a668d04fda969e7d48477d4))
+
+## [1.45.5](https://github.com/BaconDroid/rakuyomi/compare/v1.45.4...v1.45.5) (2026-11-19)
+
+
+### Bug Fixes
+
+* bring back the review fixes from the upstream recovery PR ([13e64c0](https://github.com/BaconDroid/rakuyomi/commit/13e64c0dfe41e1b99690d9bb4c8d800f728d1114)), closes [yuuki-kagura/rakuyomi#9](https://github.com/yuuki-kagura/rakuyomi/issues/9)
+* **downloader:** accept form feed as an HTML tag boundary ([093056d](https://github.com/BaconDroid/rakuyomi/commit/093056d89dd9ee422b121c2190c34e5d859a51b7)), closes [yuuki-kagura/rakuyomi#6](https://github.com/yuuki-kagura/rakuyomi/issues/6)
+* **reader:** guard and short-circuit the ReadHistory path comparison ([dc7354d](https://github.com/BaconDroid/rakuyomi/commit/dc7354d7fac18a58ae480f7402804ce4ddaccaab)), closes [yuuki-kagura/rakuyomi#5](https://github.com/yuuki-kagura/rakuyomi/issues/5)
+
+## [1.45.4](https://github.com/BaconDroid/rakuyomi/compare/v1.45.3...v1.45.4) (2026-11-17)
+
+
+### Bug Fixes
+
+* address review findings on dead-backend recovery ([8d7dd01](https://github.com/BaconDroid/rakuyomi/commit/8d7dd01b02db21a14d16aea4eacbbd3818fed94c))
+* gate cancel confirmation before dismissing and drop false worker recovery ([1d426c5](https://github.com/BaconDroid/rakuyomi/commit/1d426c5d0aaff927185c1bbe03352a38887792c2))
+* harden backend recovery against PID reuse and local errors ([b0a27b4](https://github.com/BaconDroid/rakuyomi/commit/b0a27b4dabee780cafb6bc19ec82eb56f7988c6f))
+* own the storage counter per directory and publish cancel before dismiss ([e48580f](https://github.com/BaconDroid/rakuyomi/commit/e48580f0795be75922f5ff22e57ad7e3e9c21ae4))
+* recover backend state in the parent process ([c3a8384](https://github.com/BaconDroid/rakuyomi/commit/c3a83841ff7d302004253441588bd09b85a25ec8))
+* recover from a silently dead backend and stop leaking temp files ([18e13aa](https://github.com/BaconDroid/rakuyomi/commit/18e13aa0e911b4f8c14e4de3407a8bec7f8b5900))
+* replay only safe methods and drop the client-side socket unlink ([cd457a8](https://github.com/BaconDroid/rakuyomi/commit/cd457a81a41dc59cf967bdfccfe8cbd57ab116e2))
+* require the plugin entry point before destructive cleanup ([78caa11](https://github.com/BaconDroid/rakuyomi/commit/78caa11a9969a8c913037f32404eeb25e9de436a))
+* resolve plugin directory once before update renames it ([bbaebc9](https://github.com/BaconDroid/rakuyomi/commit/bbaebc987d907fdef207a680ea939113a9b3fcac))
+* skip recovery after cancel and treat truncated HTTP as lost ([45c08ee](https://github.com/BaconDroid/rakuyomi/commit/45c08eeb01982ea6e098a4ec459d42d033eb6cde))
+* stop replaying a failed task after backend recovery ([d002177](https://github.com/BaconDroid/rakuyomi/commit/d002177111f49cfb9e7371dccedb83272e310da2))
+
+## [1.45.3](https://github.com/BaconDroid/rakuyomi/compare/v1.45.2...v1.45.3) (2026-11-07)
+
+
+### Bug Fixes
+
+* **security:** address CodeRabbit review findings ([3d860c9](https://github.com/BaconDroid/rakuyomi/commit/3d860c96457335d101df76eca0a9829fc13c6193))
+* **security:** resolve open code scanning alerts ([e80a09c](https://github.com/BaconDroid/rakuyomi/commit/e80a09ca1e25d4e9f0d4d28863fe02656c8abf0d))
+
+## [1.45.2](https://github.com/BaconDroid/rakuyomi/compare/v1.45.1...v1.45.2) (2026-11-07)
+
+
+### Bug Fixes
+
+* **download:** open the EPUB output read-write before patching its ZIP comment ([a27af1d](https://github.com/BaconDroid/rakuyomi/commit/a27af1ddcc69fcf12844fb336ec7f79dccfc1491))
+* **download:** validate the ZIP end record before patching its comment ([2335267](https://github.com/BaconDroid/rakuyomi/commit/233526720f8989c6a0765870061483f6869cb8cb))
+
+## [1.45.1](https://github.com/BaconDroid/rakuyomi/compare/v1.45.0...v1.45.1) (2026-11-06)
+
+
+### Bug Fixes
+
+* **bot:** bump hono and zod to their patched releases ([a39d0ee](https://github.com/BaconDroid/rakuyomi/commit/a39d0ee14b0ba41df1542db5df68ac1670aa079a))
+* **deps:** move zip and pared to patched crates.io releases ([a2442c8](https://github.com/BaconDroid/rakuyomi/commit/a2442c8d94f1882e29a71a3bcf471772e5cc8ce0))
+* **e2e:** raise pillow and pytest to their patched releases ([3ed50ed](https://github.com/BaconDroid/rakuyomi/commit/3ed50edda586d054e8fd9f30dc417942665ae72e))
+* **e2e:** regenerate the lock against the patched versions ([017d353](https://github.com/BaconDroid/rakuyomi/commit/017d3539efa7431af44115223ec898497af8e755))
+
+# [1.45.0](https://github.com/BaconDroid/rakuyomi/compare/v1.44.5...v1.45.0) (2026-11-06)
+
+
+### Features
+
+* **reading-status:** library filter, status picker and API ([979f5ad](https://github.com/BaconDroid/rakuyomi/commit/979f5adb4f0f69107929dddc654acf42ed4dd7e7))
+
+## [1.44.5](https://github.com/BaconDroid/rakuyomi/compare/v1.44.4...v1.44.5) (2026-11-05)
+
+
+### Bug Fixes
+
+* **frontend:** keep the close button when the title bar is rebuilt ([f3524f5](https://github.com/BaconDroid/rakuyomi/commit/f3524f5b7c422a89ad7f7a211acebee6670fdf23))
+
+## [1.44.4](https://github.com/BaconDroid/rakuyomi/compare/v1.44.3...v1.44.4) (2026-11-05)
+
+
+### Bug Fixes
+
+* **build:** replace the deleted epub-builder source with crates.io 0.8.3 ([a485e2a](https://github.com/BaconDroid/rakuyomi/commit/a485e2add33d17cd2f99b4bfc5c54b021d75cf5e))
+* **cookie-bot:** address review findings on the Workers migration ([e75fed3](https://github.com/BaconDroid/rakuyomi/commit/e75fed3b1f6662115b32a3ea492e73c3c8871901))
+* **downloader:** reject HTML bodies in the final CBZ guard and count retries ([366e2a2](https://github.com/BaconDroid/rakuyomi/commit/366e2a2a5673935277bc6a39f7f41cc9a3a649f4))
+* **frontend:** measure the shutdown deadline with the monotonic clock ([bfa3a70](https://github.com/BaconDroid/rakuyomi/commit/bfa3a70708803164e85e6ec70c4ff8961fd4af3f))
+* **library:** report no last_read timestamp for never-read manga ([f428e52](https://github.com/BaconDroid/rakuyomi/commit/f428e52938bd7e2326d80e81a0ca7ca9c6987510))
+* preserve zero default for last_read_time in CTE ([338a8e3](https://github.com/BaconDroid/rakuyomi/commit/338a8e393e4892f5c648cd4fa677a01e001e56c4))
+* remove bottom line from all titlebars ([3994f73](https://github.com/BaconDroid/rakuyomi/commit/3994f739b9b09ca7395c0d83b8eab6d28afb2e1a))
+* remove unused DGENERIC_ICON_SIZE from AvailableSourcesListing ([a02a56a](https://github.com/BaconDroid/rakuyomi/commit/a02a56a5c0935e231b005026a51cd418dc094a91))
+* restore idempotent guard in AvailableSourcesListing patchTitleBar ([5d743eb](https://github.com/BaconDroid/rakuyomi/commit/5d743eb92c712c9a153af04967c4e931ba8219ae))
+* return NULL from CTE, COALESCE in SELECT ([d5447a0](https://github.com/BaconDroid/rakuyomi/commit/d5447a03aa10bd5bbbec258e44c1d724066debb6))
+* **source:** reload an Aidoku source when its settings change ([98d16ad](https://github.com/BaconDroid/rakuyomi/commit/98d16ad64b4f5e183e99d9bf4e55e299a8fc56c1))
+* **source:** replace an incomplete UTF-16 trailing byte with U+FFFD ([e0414ca](https://github.com/BaconDroid/rakuyomi/commit/e0414ca04553ff3e1df1f325e1d7786e34e9e272))
+* **titlebar:** preserve bottom-line group in patched title bars ([0142d33](https://github.com/BaconDroid/rakuyomi/commit/0142d33433ec583902845f9c56080770d6fa801b))
+* **titlebar:** restore close button, align button order and icons ([2c08652](https://github.com/BaconDroid/rakuyomi/commit/2c08652c1b20e65c3f7c7edfeed2080b62b9e51e))
+* **tracking:** keep the post-link push from lowering tracker progress ([1030491](https://github.com/BaconDroid/rakuyomi/commit/10304911361721e2567630f0d8bba74f618affe1))
+* **update:** check and download updates from this fork ([5308e9d](https://github.com/BaconDroid/rakuyomi/commit/5308e9dcc1e8453da5e7d865108edbbb13c33734))
+* **update:** clean leftover downloads at startup and scope the retry cleanup ([ead9111](https://github.com/BaconDroid/rakuyomi/commit/ead911180e3bb743efbbee43172fdc5c72176909))
+
+## [1.44.3](https://github.com/tachibana-shin/rakuyomi/compare/v1.44.2...v1.44.3) (2026-10-24)
+
+
+### Bug Fixes
+
+* mprove UnixServer:stop() with exit wait logic ([d539181](https://github.com/tachibana-shin/rakuyomi/commit/d53918143f9fd3139d98fb14ee034c38f8ebf817)), closes [#394](https://github.com/tachibana-shin/rakuyomi/issues/394)
+
+## [1.44.2](https://github.com/tachibana-shin/rakuyomi/compare/v1.44.1...v1.44.2) (2026-10-23)
+
+
+### Bug Fixes
+
+* **epub:** generate valid XHTML chapter content ([#393](https://github.com/tachibana-shin/rakuyomi/issues/393)) ([a214f47](https://github.com/tachibana-shin/rakuyomi/commit/a214f47c24e7a696caef082d1d57120cc3157814))
+
+## [1.44.1](https://github.com/tachibana-shin/rakuyomi/compare/v1.44.0...v1.44.1) (2026-10-19)
+
+
+### Bug Fixes
+
+* **tracking:** push local progress on link when ahead of tracker ([#381](https://github.com/tachibana-shin/rakuyomi/issues/381)) ([99d501d](https://github.com/tachibana-shin/rakuyomi/commit/99d501db7d164bdb9094dd01a6e44bb3246cc0ad))
+
+# [1.44.0](https://github.com/tachibana-shin/rakuyomi/compare/v1.43.4...v1.44.0) (2026-10-19)
+
+
+### Bug Fixes
+
+* **build:** pin rquickjs to 0.12.2 so bindgen is enabled ([#386](https://github.com/tachibana-shin/rakuyomi/issues/386)) ([942c4ec](https://github.com/tachibana-shin/rakuyomi/commit/942c4ecc2eb53e2d6661b24fa83d381c967cb532))
+* **reader:** only enforce recommended reader settings when opted in ([#388](https://github.com/tachibana-shin/rakuyomi/issues/388)) ([63c3dd9](https://github.com/tachibana-shin/rakuyomi/commit/63c3dd93e2c386f5ed71dd699f0f5b7fe26a3787)), closes [#378](https://github.com/tachibana-shin/rakuyomi/issues/378) [#379](https://github.com/tachibana-shin/rakuyomi/issues/379)
+* **ui:** cap source language lists to keep menu post_text short ([#387](https://github.com/tachibana-shin/rakuyomi/issues/387)) ([0a90969](https://github.com/tachibana-shin/rakuyomi/commit/0a90969c44531dd82e79c77b2f2dccbf5905093e)), closes [#374](https://github.com/tachibana-shin/rakuyomi/issues/374)
+* **update:** create update download temp file next to the plugin directory ([#390](https://github.com/tachibana-shin/rakuyomi/issues/390)) ([4ca2937](https://github.com/tachibana-shin/rakuyomi/commit/4ca29379dfb0eb44b7dab1cfcd24a0d675dae205)), closes [#362](https://github.com/tachibana-shin/rakuyomi/issues/362)
+
+
+### Features
+
+* **reader:** add configurable page overlap in continuous mode ([#389](https://github.com/tachibana-shin/rakuyomi/issues/389)) ([9f30a45](https://github.com/tachibana-shin/rakuyomi/commit/9f30a452d83de5a192b2e4f41d4d10d98bd01854)), closes [#376](https://github.com/tachibana-shin/rakuyomi/issues/376)
+
+## [1.43.4](https://github.com/tachibana-shin/rakuyomi/compare/v1.43.3...v1.43.4) (2026-10-11)
 
 
 ### Performance Improvements
 
-* **cookie-bot:** stop registering bot commands on every cold isolate ([30d8002](https://github.com/yuuki-kagura/rakuyomi/commit/30d80029c0566587edc415dd23a57561d948a720))
+* **cookie-bot:** stop registering bot commands on every cold isolate ([30d8002](https://github.com/tachibana-shin/rakuyomi/commit/30d80029c0566587edc415dd23a57561d948a720))
 
 ## [1.43.3](https://github.com/tachibana-shin/rakuyomi/compare/v1.43.2...v1.43.3) (2026-10-10)
 
