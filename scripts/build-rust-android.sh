@@ -58,7 +58,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BRIDGE_DIR="$PROJECT_DIR/.."
 BACKEND_DIR="$PROJECT_DIR/backend"
 
-JNILIBS_BASE="$BRIDGE_DIR/androidApp/src/main/jniLibs"
+JNILIBS_BASE="${RAKUYOMI_ANDROID_JNILIBS_DIR:-$BRIDGE_DIR/androidApp/src/main/jniLibs}"
 
 mkdir -p "$JNILIBS_BASE/arm64-v8a" "$JNILIBS_BASE/armeabi-v7a" "$JNILIBS_BASE/x86_64"
 
@@ -161,16 +161,24 @@ build_target() {
     unset CARGO_TARGET_DIR
   fi
 
+  if [[ "$MODE" == "dev" ]]; then
+    PROFILE_DIR="debug"
+    PROFILE_FLAG=""
+  else
+    PROFILE_DIR="release"
+    PROFILE_FLAG="--release"
+  fi
+
   cargo ndk \
       --target "$target" \
       --platform "$PLATFORM" \
       build \
-      --release \
+      $PROFILE_FLAG \
       --package server \
       $DEFAULT_FLAG \
       --features "$FEATURES"
 
-  LIB_PATH="$build_dir/$target/release/libserver.so"
+  LIB_PATH="$build_dir/$target/$PROFILE_DIR/libserver.so"
   if [[ ! -f "$LIB_PATH" ]]; then
     echo "❌ Missing library:"
     echo "   $LIB_PATH"

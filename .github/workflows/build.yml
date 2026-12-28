@@ -4,10 +4,9 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+  contents: read
 jobs:
   luacheck:
     uses: ./.github/workflows/luacheck.yml
@@ -17,78 +16,59 @@ jobs:
     # The build matrix is expensive, so only start it after the tests pass:
     # the ci job runs the full test suite once for this workflow.
     needs: [ci]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    # `Get next version` runs `semantic-release --dry-run`, which verifies push
+    # access even in dry-run mode. Grant write to this job only.
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         target: ["aarch64", "desktop", "kindle", "kindlehf", "kindlea9"]
-        os: [ubuntu-latest]
         include:
-          - target: "macos"
-            os: macos-latest
           # Android is split into parallel jobs, one per ABI: armv7 targets
           # API 18, aarch64/x86_64 target API 21.
           - target: "android-armv7"
-            os: ubuntu-latest
             abi: "armv7"
           - target: "android-aarch64"
-            os: ubuntu-latest
             abi: "aarch64"
           - target: "android-x86_64"
-            os: ubuntu-latest
             abi: "x86_64"
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v5
       with:
         persist-credentials: false
     - name: Setup Node.js
-      uses: actions/setup-node@v3
+      uses: actions/setup-node@v5
 
-    - name: Install system deps (Linux)
-      if: runner.os == 'Linux'
+    - name: Install system deps
       run: |
         sudo apt update && sudo apt install -y pkg-config libfontconfig1-dev libfreetype6-dev podman gettext
         echo "CROSS_CONTAINER_ENGINE=podman" >> $GITHUB_ENV
 
-    - name: Install system deps (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        brew install gettext bash
-        echo "$(brew --prefix gettext)/bin" >> $GITHUB_PATH
-        echo "$(brew --prefix bash)/bin" >> $GITHUB_PATH
-
     - name: Cache Cargo
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          backend/target
+        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
  
     - name: Cache Podman images
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: |
           ~/.local/share/containers
         key: ${{ runner.os }}-podman-cross-${{ matrix.target }}
 
     - name: Install Rust stable
-      uses: actions-rs/toolchain@v1
-      with:
-        toolchain: stable
-        profile: minimal
-        components: rustfmt, clippy
-        override: true
-    
-    - name: Install macOS Rust Target
-      if: matrix.target == 'macos'
-      run: rustup target add aarch64-apple-darwin
+      run: |
+        rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        rustup default stable
 
-    - name: Install cross (Linux)
-      if: runner.os == 'Linux'
+    - name: Install cross
       run: cargo install cross
 
     - name: Setup bun
@@ -114,13 +94,11 @@ jobs:
     - name: Build plugin
       run: |
         export SEMANTIC_RELEASE_VERSION="${{ steps.get-next-version.outputs.new-release-git-tag }}"
-        # Using `--impure` here kinda sucks, but it's needed so that we can insert the `semantic-release`
-        # version into the build.
         bash scripts/build-all.sh ${{ matrix.target }}
     - name: Package plugin contents
       run: "cd build && zip -r rakuyomi-${{ matrix.target }}.zip rakuyomi.koplugin"
     - name: Upload plugin as workflow artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: ${{ matrix.target }} build
         path: build/rakuyomi-${{ matrix.target }}.zip
@@ -155,33 +133,41 @@ jobs:
 
     - name: Build plugin for android
       if: ${{ startsWith(matrix.target, 'android') }}
+      env:
+        RAKUYOMI_ANDROID_JNILIBS_DIR: ${{ github.workspace }}/build/android-jni
       run: bash scripts/build-rust-android.sh ${{ matrix.abi }}
+
+    - name: Upload Android JNI libraries
+      if: ${{ startsWith(matrix.target, 'android') }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: ${{ matrix.target }} jni
+        path: build/android-jni
 
   generate-settings-schema:
     needs: [ci]
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
     
     - name: Install system deps
       run: sudo apt update && sudo apt install -y pkg-config libfontconfig1-dev libfreetype6-dev podman gettext && echo "CROSS_CONTAINER_ENGINE=podman" >> $GITHUB_ENV
 
     - name: Cache Cargo
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          backend/target
+        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
  
     - name: Install Rust stable
-      uses: actions-rs/toolchain@v1
-      with:
-        toolchain: stable
-        profile: minimal
-        components: rustfmt, clippy
-        override: true
+      run: |
+        rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        rustup default stable
 
     - name: Setup bun
       uses: oven-sh/setup-bun@v2
@@ -193,57 +179,82 @@ jobs:
       run: bash scripts/generate-settings-schema.sh
 
     - name: Upload plugin as workflow artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: settings.schema.json
         path: build/settings.schema.json
   
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     needs: [build, generate-settings-schema]
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v5
       with:
         persist-credentials: true
+        fetch-depth: 0
+    - name: Decide whether to release
+      id: decide
+      run: |
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        last_tag="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+        if [ -n "$last_tag" ]; then
+          range="$last_tag..HEAD"
+        else
+          range="HEAD"
+        fi
+        if git log "$range" --format=%s | grep -Eq '^feat(\([^)]*\))?!?:'; then
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "run=false" >> "$GITHUB_OUTPUT"
+        fi
     - name: Setup Node.js
-      uses: actions/setup-node@v3
+      uses: actions/setup-node@v5
       with:
-        node-version: "lts/*"
+        node-version: "24"
     - name: Install dependencies
       run: npm install
     - name: Download artifacts
-      uses: actions/download-artifact@v4
+      if: steps.decide.outputs.run == 'true'
+      uses: actions/download-artifact@v7
       with:
         path: build
         merge-multiple: true
     - name: Combine android plugin zips
+      if: steps.decide.outputs.run == 'true'
       run: |
         # The per-ABI android jobs all produce the same plugin zip (the
-        # libserver.so lives in the companion app, not in the plugin), so
-        # merge them back into a single rakuyomi-android.zip for release.
+        # librakuyomi_server.so lives in the companion app, not in the plugin),
+        # so merge them back into a single rakuyomi-android.zip for release.
         if compgen -G "build/rakuyomi-android-*.zip" > /dev/null; then
           cp "$(ls build/rakuyomi-android-*.zip | head -1)" build/rakuyomi-android.zip
         fi
     - name: Download Rakuyomi Bridge APKs
+      if: steps.decide.outputs.run == 'true'
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        BRIDGE_REPO: yuuki-kagura/rakuyomi_bridge
       run: |
-        # Attach the Android companion app to the release, so the plugin and
-        # the app can be downloaded from the same page. The APKs are taken
-        # from the latest Rakuyomi Bridge release instead of being rebuilt
-        # here: the signing keystore lives in that repository, and an APK
-        # signed with another key cannot update an existing install.
-        bridge_tag="$(gh release view --repo "$BRIDGE_REPO" --json tagName --jq .tagName)"
-        gh release download "$bridge_tag" --repo "$BRIDGE_REPO" --dir build/bridge \
-          --pattern 'androidApp-*-signed.apk' \
-          --pattern 'androidHeadless-*-signed.apk'
-        mv build/bridge/androidApp-*-signed.apk build/RakuyomiBridge.apk
-        mv build/bridge/androidHeadless-*-signed.apk build/RakuyomiBridgeHeadless.apk
-        # Shown in the asset labels, see .releaserc.yaml.
+        api="https://api.github.com/repos/yuuki-kagura/rakuyomi_bridge/releases/latest"
+        if ! bridge_json="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$api")"; then
+          bridge_json="$(curl -fsSL "$api")"
+        fi
+        bridge_tag="$(printf '%s' "$bridge_json" | jq -r .tag_name)"
+        app_url="$(printf '%s' "$bridge_json" | jq -r '.assets[] | select(.name | test("^androidApp-.*-signed\\.apk$")) | .browser_download_url' | head -n 1)"
+        headless_url="$(printf '%s' "$bridge_json" | jq -r '.assets[] | select(.name | test("^androidHeadless-.*-signed\\.apk$")) | .browser_download_url' | head -n 1)"
+        test -n "$app_url"
+        test -n "$headless_url"
+        curl -fsSL -o build/RakuyomiBridge.apk "$app_url"
+        curl -fsSL -o build/RakuyomiBridgeHeadless.apk "$headless_url"
         echo "BRIDGE_VERSION=$bridge_tag" >> "$GITHUB_ENV"
     - name: Release
+      if: steps.decide.outputs.run == 'true'
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         HUSKY: 0
