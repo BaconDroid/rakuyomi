@@ -117,39 +117,58 @@ pub async fn bridge_net_send(
         pending_map.insert(id, tx);
     }
 
-    // Proactively call Kotlin
-    if let Some(vm) = JAVA_VM.get() {
-        vm.attach_current_thread(|env| {
-            if let Some(class) = SERVER_CLASS.get() {
-                if let Ok(jstr) = env.new_string(&json) {
-                    let res = env.call_static_method(
-                        class,
-                        jni::jni_str!("onNetworkRequest"),
-                        jni::jni_sig!("(JLjava/lang/String;)V"),
-                        &[
-                            jni::objects::JValue::Long(id as jlong),
-                            jni::objects::JValue::Object(&jstr.into()),
-                        ],
-                    );
-                    if let Err(e) = res {
-                        error!("failed to call onNetworkRequest: {e}");
+    let dispatched = match JAVA_VM.get() {
+        Some(vm) => vm
+            .attach_current_thread(|env| {
+                if let Some(class) = SERVER_CLASS.get() {
+                    if let Ok(jstr) = env.new_string(&json) {
+                        match env.call_static_method(
+                            class,
+                            jni::jni_str!("onNetworkRequest"),
+                            jni::jni_sig!("(JLjava/lang/String;)V"),
+                            &[
+                                jni::objects::JValue::Long(id as jlong),
+                                jni::objects::JValue::Object(&jstr.into()),
+                            ],
+                        ) {
+                            Ok(_) => return Ok(true),
+                            Err(e) => error!("failed to call onNetworkRequest: {e}"),
+                        }
+                    } else {
+                        error!("failed to create JString for request {id}");
                     }
                 } else {
-                    error!("failed to create JString for request {id}");
+                    error!("SERVER_CLASS not initialized, cannot call Kotlin");
                 }
-            } else {
-                error!("SERVER_CLASS not initialized, cannot call Kotlin");
-            }
-            Ok::<(), jni::errors::Error>(())
-        })?;
-    } else {
-        error!("JAVA_VM not initialized, cannot call Kotlin");
+                Ok::<bool, jni::errors::Error>(false)
+            })
+            .unwrap_or(false),
+        None => {
+            error!("JAVA_VM not initialized, cannot call Kotlin");
+            false
+        }
+    };
+
+    if !dispatched {
+        if let Ok(mut pending_map) = net_pending().lock() {
+            pending_map.remove(&id);
+        }
+        return Err(anyhow::anyhow!(
+            "Android network bridge unavailable for request {id}"
+        ));
     }
 
-    let res = rx
-        .await
-        .map_err(|_| anyhow::anyhow!("Bridge dropped"))?
-        .map_err(anyhow::Error::msg)?;
+    let res = match tokio::time::timeout(Duration::from_secs(60), rx).await {
+        Ok(Ok(Ok(res))) => res,
+        Ok(Ok(Err(message))) => return Err(anyhow::anyhow!(message)),
+        Ok(Err(_)) => return Err(anyhow::anyhow!("Bridge dropped")),
+        Err(_) => {
+            if let Ok(mut pending_map) = net_pending().lock() {
+                pending_map.remove(&id);
+            }
+            return Err(anyhow::anyhow!("Bridge request timed out"));
+        }
+    };
 
     let mut header_map = reqwest::header::HeaderMap::new();
     for (k, v) in res.headers {
@@ -304,28 +323,8 @@ pub extern "system" fn Java_git_shin_rakuyomi_1bridge_RakuyomiServer_nativeStart
         match pick_listener().await {
             Ok(listener) => match crate::build_state(home_path_for_task).await {
                 Ok(state) => {
-                    let app = crate::build_router(state);
-                    match listener {
-                        crate::listener::ResolvedListener::Tcp(l) => {
-                            let shutdown = async move {
-                                let _ = rx.await;
-                            };
-                            if let Err(e) =
-                                axum::serve(l, app).with_graceful_shutdown(shutdown).await
-                            {
-                                error!("server error: {e}");
-                            }
-                        }
-                        crate::listener::ResolvedListener::Unix(l, _) => {
-                            let shutdown = async move {
-                                let _ = rx.await;
-                            };
-                            if let Err(e) =
-                                axum::serve(l, app).with_graceful_shutdown(shutdown).await
-                            {
-                                error!("server error: {e}");
-                            }
-                        }
+                    if let Err(e) = crate::serve(listener, state, Some(rx)).await {
+                        error!("server error: {e}");
                     }
                 }
                 Err(e) => error!("failed to build state: {e}"),
