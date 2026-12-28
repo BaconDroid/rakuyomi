@@ -958,7 +958,8 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
     self:refreshChapterItemCache(chapter)
 
     if #response.body[2] > 0 then
-      logger.err("Download job errors: ", response.body[1])
+      logger.err("Download job errors:", #response.body[2], "of the pages failed in chapter",
+        chapter.id, "of", chapter.manga_id, "from", chapter.source_id)
 
       UIManager:show(InfoMessage:new {
         text = formatDownloadErrors(response.body[2])

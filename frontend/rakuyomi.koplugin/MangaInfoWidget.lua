@@ -10,7 +10,6 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local ImageWidget = require("ui/widget/imagewidget")
 local ScrollTextWidget = require("ui/widget/scrolltextwidget")
-local TextViewer = require("ui/widget/textviewer")
 local ProgressWidget = require("ui/widget/progresswidget")
 local Size = require("ui/size")
 local TextBoxWidget = require("ui/widget/textboxwidget")
@@ -426,12 +425,7 @@ function MangaInfoWidget:onSwipe(__, ges_ev)
   if ges_ev.direction == "south" then
     -- Allow easier closing with swipe down
     self:onClose()
-  elseif ges_ev.direction == "west" or ges_ev.direction == "north" then
-    UIManager:show(TextViewer:new {
-      title = _("Description"),
-      text = plainMarkdown(self.manga.description) or "N/A"
-    })
-  elseif ges_ev.direction == "east" then
+  elseif ges_ev.direction == "east" or ges_ev.direction == "west" or ges_ev.direction == "north" then
     return
   else     -- diagonal swipe
     -- trigger full refresh

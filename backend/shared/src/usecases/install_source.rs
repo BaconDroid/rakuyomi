@@ -146,12 +146,12 @@ pub async fn install_source(
             .map_err(|e| anyhow!("MangaYomi install task panicked: {e}"))??;
         }
         crate::settings::SourceListType::Keiyoushi => {
-            // Keiyoushi extension: the index publishes the release APK URL.
             // Anime-only entries (`isNsfw` is irrelevant here) and other
             // non-manga packages are rejected by the extension VM.
-            let apk_url = source_list_item
+            let apk = source_list_item
                 .file
-                .context("Keiyoushi source list item is missing an `apk` URL")?;
+                .context("Keiyoushi source list item is missing an `apk`")?;
+            let apk_url = keiyoushi_apk_url(&source_list.url, &apk)?;
             let apk_content = client
                 .get(apk_url)
                 .send()
@@ -263,6 +263,16 @@ pub async fn install_source(
     Ok(InstallOutcome::Installed)
 }
 
+fn keiyoushi_apk_url(list_url: &url::Url, apk: &str) -> Result<url::Url> {
+    match url::Url::parse(apk) {
+        Ok(url) => Ok(url),
+        Err(url::ParseError::RelativeUrlWithoutBase) => list_url
+            .join(&format!("apk/{apk}"))
+            .with_context(|| format!("invalid APK name '{apk}' in {list_url}")),
+        Err(err) => Err(err).with_context(|| format!("invalid APK address '{apk}'")),
+    }
+}
+
 #[derive(Deserialize)]
 struct SourceListItem {
     /// MangaYomi index entries use numeric ids; both are stringified.
@@ -299,6 +309,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keiyoushi_apk_names_resolve_next_to_the_index() {
+        let list: url::Url = "https://raw.githubusercontent.com/owner/repo/repo/index.min.json"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            keiyoushi_apk_url(&list, "tachiyomi-all.akuma-v1.4.10.apk")
+                .unwrap()
+                .as_str(),
+            "https://raw.githubusercontent.com/owner/repo/repo/apk/tachiyomi-all.akuma-v1.4.10.apk"
+        );
+        let full = "https://github.com/keiyoushi/extensions/releases/download/x/a.apk";
+        assert_eq!(keiyoushi_apk_url(&list, full).unwrap().as_str(), full);
+    }
 
     #[test]
     fn test_source_list_item_parses_aidoku_format() {
