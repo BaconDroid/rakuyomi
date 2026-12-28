@@ -1,0 +1,45 @@
+---@diagnostic disable: undefined-global
+local spec_helper = require("spec_helper")
+
+local stubs = {
+  ['gettext+'] = function(text) return text end,
+}
+
+describe('BackendStart', function()
+  local function load(backend, shown)
+    stubs.Backend = backend
+    stubs.ErrorDialog = {
+      show = function(_, text, callback)
+        shown.text = text
+        shown.callback = callback
+      end,
+    }
+    local ok, loaded = pcall(spec_helper.load_module, 'BackendStart', stubs)
+    assert(ok, loaded)
+    return loaded
+  end
+
+  it('runs on_ready when the backend is initialized', function()
+    local ready = false
+    local BackendStart = load({
+      getBackend = function() end,
+      getInitialized = function() return true end,
+    }, {})
+    BackendStart.whenReady(function() ready = true end)
+    assert.is_true(ready)
+  end)
+
+  it('shows the start error when the backend is not initialized', function()
+    local shown = {}
+    local BackendStart = load({
+      getBackend = function() end,
+      getInitialized = function() return false end,
+      getLogs = function() return 'logs' end,
+      cleanup = function() end,
+    }, shown)
+    local ready = false
+    BackendStart.whenReady(function() ready = true end)
+    assert.is_false(ready)
+    assert.truthy(shown.text:find('logs', 1, true))
+  end)
+end)
