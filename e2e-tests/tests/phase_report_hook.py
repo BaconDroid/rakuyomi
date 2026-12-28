@@ -1,6 +1,5 @@
 import pytest
 from pytest import StashKey, CollectReport, Item
-from _pytest.nodes import Item
 from _pytest.runner import CallInfo
 from typing import Dict, Generator
 

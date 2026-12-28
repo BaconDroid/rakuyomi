@@ -1,16 +1,14 @@
-import curlify
 from datetime import datetime
 import hashlib
-import inspect
+import json
 import logging
 import os
+import re
 from pathlib import Path
-import time
 from typing import Any, overload
 from pydantic import BaseModel, TypeAdapter
 
 import requests
-from requests.auth import AuthBase
 from requests.adapters import Retry, HTTPAdapter
 from requests.models import HTTPError
 
@@ -70,17 +68,11 @@ QUERY_TEMPLATE = '''
 
 class Agent:
     def __init__(self):
-        class OpenAIAuth(AuthBase):
-            def __init__(self, api_key):
-                self.api_key = api_key
-
-            def __call__(self, r):
-                r.headers['Authorization'] = f'Bearer {self.api_key}'
-                return r
-
         self.session = requests.Session()
-        self.session.auth = OpenAIAuth(os.environ['OPENAI_API_KEY'])
-        self.session.headers.update({'Content-Type': 'application/json'})
+        self.session.headers.update({
+            'Authorization': f"Bearer {os.environ['OPENAI_API_KEY']}",
+            'Content-Type': 'application/json',
+        })
         retries = Retry(
             total=5,
             backoff_factor=1,
@@ -105,6 +97,7 @@ class Agent:
         schema = self._json_schema(response_class)
         response = self.session.post(
             f'{self.base_url}/chat/completions',
+            timeout=(10, 120),
             json={
                 'model': self.model,
                 'messages': [
@@ -163,7 +156,23 @@ class Agent:
         response_class: type[BaseModel] | TypeAdapter,
         json_data: str | bytes | bytearray
     ):
+        if isinstance(json_data, (bytes, bytearray)):
+            json_data = bytes(json_data).decode()
+        text = str(json_data)
+        fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+        if fenced:
+            text = fenced.group(1)
+        text = text.strip()
+        decoder = json.JSONDecoder()
+        for index, char in enumerate(text):
+            if char in "{[":
+                try:
+                    _, end = decoder.raw_decode(text, index)
+                    text = text[index:end]
+                    break
+                except json.JSONDecodeError:
+                    continue
         if isinstance(response_class, type) and issubclass(response_class, BaseModel):
-            return response_class.model_validate_json(json_data)
+            return response_class.model_validate_json(text)
 
-        return response_class.validate_json(json_data)
+        return response_class.validate_json(text)
