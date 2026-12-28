@@ -123,7 +123,7 @@ describe('LibraryView remove handlers', function()
 
     view:_handleRemoveFromLibrary({ title = 'Manga', source = { id = 'src' }, id = 'manga' })
 
-    assert.are.equal('Do you want to remove" Manga" from your library?', shown.value.text)
+    assert.are.equal('Do you want to remove "Manga" from your library?', shown.value.text)
     assert.are.equal('Remove', shown.value.ok_text)
 
     shown.value.ok_callback()
@@ -152,7 +152,7 @@ describe('LibraryView remove handlers', function()
 
     view:_handleRemoveFromPlaylist({ title = 'Manga', source = { id = 'src' }, id = 'manga' })
 
-    assert.are.equal('Do you want to remove" Manga" from your playlist?', shown.value.text)
+    assert.are.equal('Do you want to remove "Manga" from your playlist?', shown.value.text)
 
     shown.value.ok_callback()
     assert.are.same({ 'pl', 'src', 'manga' }, calls)
