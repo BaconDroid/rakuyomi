@@ -56,7 +56,7 @@ describe('NotificationView delete notification', function()
     local NotificationView = load_notification_view(backend, dialog)
     local view = setmetatable({ notifications = {} }, { __index = NotificationView })
 
-    assert.is_true(view:onMenuHold({ id = 42 }))
+    assert.is_true(view:onMenuHold({ notify = { id = 42 } }))
     assert.is_function(dialog.options.ok_callback)
     dialog.options.ok_callback()
 

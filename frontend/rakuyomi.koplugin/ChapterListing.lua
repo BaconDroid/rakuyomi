@@ -1180,8 +1180,9 @@ function ChapterListing:openMenu()
                 self:fetchAndShow(self.manga, self.on_return_callback, self.accept_cached_results)
               end)
             end
-            MangaInfoWidget:fetchAndShow(self.manga, onReturnCallback)
-            UIManager:close(self)
+            if MangaInfoWidget:fetchAndShow(self.manga, onReturnCallback) then
+              UIManager:close(self)
+            end
           end)
         end) end
       }

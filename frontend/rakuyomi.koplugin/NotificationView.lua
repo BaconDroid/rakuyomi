@@ -138,7 +138,7 @@ function NotificationView:onMenuHold(item)
     cancel_text = _("Cancel"),
     ok_callback = function()
       UIManager:close(confirm_dialog)
-      local response = Backend.removeNotification(item.id)
+      local response = Backend.removeNotification(item.notify.id)
       if ErrorDialog:showIfError(response) then return end
 
       local response_n = Backend.getNotifications()

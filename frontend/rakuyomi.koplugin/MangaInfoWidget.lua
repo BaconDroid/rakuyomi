@@ -522,7 +522,7 @@ end
 function MangaInfoWidget:fetchAndShow(raw_manga, on_return_callback)
   local response = self:refreshDetails(raw_manga.source.id, raw_manga.id)
   if response == nil then
-    return
+    return false
   end
 
   ---@diagnostic disable-next-line: redundant-parameter
@@ -533,6 +533,7 @@ function MangaInfoWidget:fetchAndShow(raw_manga, on_return_callback)
     on_return_callback = on_return_callback,
   }
   UIManager:show(widget)
+  return true
 end
 
 return MangaInfoWidget

@@ -188,6 +188,10 @@ function CbzDocument:_parseMetadata(json_content)
 end
 
 function CbzDocument:register(registry)
+  if self.registered == registry then
+    return
+  end
+  self.registered = registry
   registry:addProvider("cbz", "application/vnd.comicbook+zip", self, 110)
 end
 
