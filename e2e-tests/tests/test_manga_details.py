@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 
 from . import queries
@@ -5,6 +6,7 @@ from .actions import click_manga, open_search
 from .koreader_driver import KOReaderDriver
 
 
+@pytest.mark.llm
 async def test_manga_details(koreader_driver: KOReaderDriver):
     await koreader_driver.install_source('multi.mangadex')
     await koreader_driver.open_library_view()

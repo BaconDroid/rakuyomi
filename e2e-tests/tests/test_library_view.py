@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 from typing import Optional
 
@@ -10,6 +11,7 @@ from .koreader_driver import KOReaderDriver
 class UnreadChaptersResponse(BaseModel):
     unread_chapters: Optional[int]
 
+@pytest.mark.llm
 async def test_library_view(koreader_driver: KOReaderDriver):
     await koreader_driver.install_source('multi.mangadex')
     await koreader_driver.open_library_view()

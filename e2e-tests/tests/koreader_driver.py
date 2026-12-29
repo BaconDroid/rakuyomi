@@ -22,8 +22,26 @@ T = TypeVar('T', bound=BaseModel)
 
 WindowFrame = namedtuple('WindowFrame', ['left', 'top', 'right', 'bottom'])
 
+
+def pids_for_home(koreader_home: Path) -> list[int]:
+    marker = f"KO_HOME={koreader_home}".encode()
+    pids: list[int] = []
+    proc = Path('/proc')
+    if not proc.is_dir():
+        return pids
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            environ = (entry / 'environ').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if marker in environ:
+            pids.append(int(entry.name))
+    return pids
+
 class KOReaderDriver:
-    def __init__(self, agent: Agent, koreader_home: Path):
+    def __init__(self, agent: Agent | None, koreader_home: Path):
         self.agent = agent
         self.koreader_home = koreader_home
         self.rakuyomi_home = koreader_home / 'rakuyomi'
@@ -128,8 +146,16 @@ class KOReaderDriver:
 
     async def _stop_process(self):
         if hasattr(self, 'process') and self.process:
-            os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
+            try:
+                os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
             await self.process.communicate()
+        for pid in pids_for_home(self.koreader_home):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     async def _handle_ipc_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         """Handles new IPC connections."""
@@ -216,6 +242,9 @@ class KOReaderDriver:
             An instance of response_class containing the query results
         """
         ui_contents = await self.request_ui_contents(timeout=timeout)
+
+        if self.agent is None:
+            self.agent = Agent()
 
         return self.agent.query(
             ui_contents=ui_contents,

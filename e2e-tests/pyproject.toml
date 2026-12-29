@@ -27,3 +27,6 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 log_cli = true
 log_cli_level = "INFO"
+markers = [
+    "llm: uses an LLM to locate UI elements (needs OPENAI_API_KEY, OPENAI_BASE_URL and OPENAI_MODEL)",
+]
