@@ -39,8 +39,21 @@ DISPLAY=:99 poetry run pytest -s
 
 `devenv.nix` wires the same thing up as `test-e2e`.
 
-Some tests use an LLM to drive the UI. They read `OPENAI_API_KEY`,
-`OPENAI_BASE_URL` and `OPENAI_MODEL`, so any OpenAI-compatible endpoint works.
+## Deterministic tests
+
+`tests/test_ui_flows.py` drives the same KOReader instance without an LLM: it
+parses the UI dump (`tests/ui.py`), clicks widgets by their text or icon
+(`tests/ui_actions.py`), and waits on the plugin's testing events. Run only
+these, with no API keys needed:
+
+```sh
+poetry run pytest -m "not llm"
+```
+
+They still need a network connection for source installs and searches. The
+remaining tests are marked `llm`: they use an LLM to locate UI elements and
+read `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL`, so any
+OpenAI-compatible endpoint works.
 `RAKUYOMI_TEST_INITIALIZATION_TIMEOUT` raises the startup budget, because the
 first run builds the server from source. To avoid rebuilding inside the first
 test, set `RAKUYOMI_SERVER_COMMAND_OVERRIDE` and

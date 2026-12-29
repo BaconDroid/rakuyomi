@@ -25,7 +25,7 @@ Architecture: `Backend.lua` (Lua) → HTTP/JSON → `server` (axum, Rust) → SQ
   - `l10n/` — translations (40+ languages)
 - `docs/` - mdBook documentation
 - `scripts/` - build scripts
-- `e2e-tests/` - LLM-driven KOReader end-to-end tests (slow, manual/nightly, not CI)
+- `e2e-tests/` - KOReader end-to-end tests: deterministic UI flows plus optional LLM-driven ones (slow, manual/nightly, not CI)
 
 ## Rust Conventions
 
@@ -91,9 +91,12 @@ behavior changes instead of weakening checks.
 
 ## End-to-end tests
 
-`e2e-tests/` drives real KOReader over IPC/X11 with an OpenAI-compatible LLM;
-slow, not in CI. See `e2e-tests/README.md` for setup (`OPENAI_API_KEY`,
-`OPENAI_BASE_URL`, `OPENAI_MODEL`, Nix plugin, Xvfb/openbox). Failure
+`e2e-tests/` drives real KOReader over IPC/X11. Deterministic UI flows
+(`tests/test_ui_flows.py`) click and assert on the parsed UI dump
+(`tests/ui.py`) and need no LLM keys: run `poetry run pytest -m "not llm"`.
+The LLM-driven tests are marked `llm` and use an OpenAI-compatible endpoint
+(`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`). Slow, not in CI. See
+`e2e-tests/README.md` for setup (Nix plugin, Xvfb/openbox). Failure
 screenshots/UI dumps go to ignored `e2e-tests/screenshots/`. For fast local
 runs, point `RAKUYOMI_SERVER_COMMAND_OVERRIDE` and
 `RAKUYOMI_CBZ_METADATA_READER_COMMAND_OVERRIDE` at prebuilt debug binaries.

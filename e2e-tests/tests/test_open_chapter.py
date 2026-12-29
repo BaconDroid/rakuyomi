@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 from typing import Optional, Literal, Annotated
 from pydantic import BaseModel, TypeAdapter, Field
@@ -25,6 +26,7 @@ class ReaderNotVisibleResponse(BaseModel):
 
 ReaderResponse = TypeAdapter(Annotated[ReaderVisibleResponse | ReaderNotVisibleResponse, Field(discriminator='type')])
 
+@pytest.mark.llm
 async def test_open_chapter(koreader_driver: KOReaderDriver):
     # Open library view
     await koreader_driver.open_library_view()

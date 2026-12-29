@@ -3,17 +3,12 @@ from typing import AsyncGenerator
 import pytest
 from pytest import FixtureRequest
 
-from .agent import Agent
 from .koreader_driver import KOReaderDriver
 from .phase_report_hook import phase_report_key
 
 @pytest.fixture
-def agent() -> Agent:
-    return Agent()
-
-@pytest.fixture
-async def koreader_driver(request: FixtureRequest, agent: Agent, tmp_path: Path) -> AsyncGenerator[KOReaderDriver]:
-    async with KOReaderDriver(agent, tmp_path) as driver:
+async def koreader_driver(request: FixtureRequest, tmp_path: Path) -> AsyncGenerator[KOReaderDriver]:
+    async with KOReaderDriver(None, tmp_path) as driver:
         yield driver
 
         # Screenshot the KOReader window on failure

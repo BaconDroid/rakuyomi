@@ -1,3 +1,4 @@
+import pytest
 from typing import Literal
 
 from pydantic import BaseModel
@@ -21,6 +22,7 @@ async def get_search_view_mode(driver: KOReaderDriver) -> str:
     return response.mode
 
 
+@pytest.mark.llm
 async def test_search_view_modes(koreader_driver: KOReaderDriver):
     await koreader_driver.install_source('multi.mangadex')
     await koreader_driver.open_library_view()
