@@ -69,7 +69,8 @@ manual `workflow_dispatch` of Build on `main` can release a batch of fixes.
 Squash/amend churn and review fixes before pushing/merging, one logical commit
 per PR branch; `--force-with-lease` only on your own branches. Don't rewrite
 `main` after a release/tag; if unavoidable, replay the release commit and move
-the tag/release together.
+the tag/release together. Reply to every review comment and resolve its thread
+once addressed.
 
 ## Validation
 
