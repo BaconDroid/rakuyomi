@@ -432,9 +432,7 @@ fn load_font(mut caller: Caller<'_, WasmStore>, url: Option<String>) -> Result<i
     };
 
     let bytes = match executor::block_on(async {
-        let client = crate::tls::client_builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()?;
+        let client = crate::tls::shared_client(std::time::Duration::from_secs(30), None, None)?;
         let response = client.get(&url).send().await?.error_for_status()?;
         let bytes = response.bytes().await?.to_vec();
         Ok::<Vec<u8>, reqwest::Error>(bytes)

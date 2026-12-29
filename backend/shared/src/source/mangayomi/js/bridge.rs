@@ -342,9 +342,9 @@ mod dom {
     /// Parses `html` into a fresh document and returns its root node id.
     fn parse_root(html: &str) -> (usize, NodeId) {
         let st = state();
-        let doc_id = st.borrow_mut().dom.parse(html);
-        let root = st
-            .borrow()
+        let mut guard = st.borrow_mut();
+        let doc_id = guard.dom.parse(html);
+        let root = guard
             .dom
             .node(doc_id, 0)
             .expect("mangayomi js: missing document root")
@@ -359,25 +359,14 @@ mod dom {
     }
 
     fn node_and_doc(st: &JsBridge, key: u32) -> (Option<NodeRef<'_>>, usize) {
-        let node = node_of(st, key);
-        let doc_id = node
-            .map(|_| {
-                st.elements
-                    .get(&key)
-                    .copied()
-                    .flatten()
-                    .map(|(d, _)| d)
-                    .expect("checked")
-            })
-            .unwrap_or(0);
-        (node, doc_id)
+        let Some((doc_id, handle)) = st.elements.get(&key).copied().flatten() else {
+            return (None, 0);
+        };
+        (st.dom.node(doc_id, handle), doc_id)
     }
 
     fn element_string(st: &JsBridge, key: u32, kind: &str) -> String {
-        let Some((doc_id, handle)) = st.elements.get(&key).copied().flatten() else {
-            return String::new();
-        };
-        let Some(node) = st.dom.node(doc_id, handle) else {
+        let Some(node) = node_of(st, key) else {
             return String::new();
         };
         match kind {

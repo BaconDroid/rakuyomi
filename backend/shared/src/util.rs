@@ -533,9 +533,7 @@ pub async fn download_all_images(
     // Ensure concurrent_requests is at least 1 to prevent deadlock
     let concurrent_requests = concurrent_requests.max(1);
 
-    let client = crate::tls::client_builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
+    let client = crate::tls::shared_client(std::time::Duration::from_secs(30), None, None)?;
 
     let mut seen = HashSet::<String>::with_capacity(pages.len());
     type Task = std::pin::Pin<

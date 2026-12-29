@@ -711,8 +711,7 @@ fn with_document(
     let st = state();
     let st = st.borrow();
     let doc_id = need(map_int(target, "doc"), "document id")? as usize;
-    let root = need(st.dom.root(doc_id), "document root")?;
-    let node = need(st.dom.node(doc_id, root), "root node")?;
+    let node = need(st.dom.node(doc_id, 0), "root node")?;
     f(&st.dom, doc_id, node)
 }
 

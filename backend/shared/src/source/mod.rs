@@ -618,7 +618,6 @@ pub(crate) fn manga_to_aidoku(manga: Manga) -> aidoku::Manga {
     }
 }
 
-#[cfg(not(feature = "all"))]
 pub struct BlockingSource {
     pub id: String,
     /// Lazily booted engine: `None` until the first call. The module is
@@ -627,25 +626,6 @@ pub struct BlockingSource {
     pub instance: Option<Instance>,
     pub manifest: SourceManifest,
     pub setting_definitions: Vec<SettingDefinition>,
-    pub next_sdk: bool,
-    pub features: SourceFeatures,
-    path: PathBuf,
-    pub(crate) source_settings: Option<SourceSettings>,
-    manager_settings: RuntimeSettings,
-    /// The SDK mode recorded in the sidecar meta file after the first boot
-    /// (`None` until then), so the first boot attempt matches the mode the
-    /// module actually instantiated with, without re-detecting.
-    aidoku_sdk_next_from_meta: Option<bool>,
-}
-#[cfg(feature = "all")]
-pub struct BlockingSource {
-    id: String,
-    /// Lazily booted engine: `None` until the first call. The module is
-    /// compiled and instantiated from the `.aix` file on first use.
-    store: Option<Store<WasmStore>>,
-    instance: Option<Instance>,
-    manifest: SourceManifest,
-    setting_definitions: Vec<SettingDefinition>,
     pub next_sdk: bool,
     pub features: SourceFeatures,
     path: PathBuf,
