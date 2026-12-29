@@ -87,7 +87,7 @@ end
 
 stubs['ui/trapper'].wrap = function(f) f() end
 
-describe('LibraryView remove handlers', function()
+describe('LibraryView handlers', function()
   local function load_library_view(backends, shown)
     stubs.Backend = backends
     stubs['ui/uimanager'] = {
@@ -184,5 +184,33 @@ describe('LibraryView remove handlers', function()
     assert.is_not_nil(settings_button)
     settings_button.callback()
     assert.are.same({ 'close:dialog', 'openSettings' }, events)
+  end)
+  it('asks to resume reading with the last read chapter', function()
+    local shown = {}
+    local chapters = {
+      { id = 'c2', chapter_num = 2, title = 'Two', read = true, last_read = 100 },
+      { id = 'c1', chapter_num = 1, title = 'One' },
+    }
+    local backends = {
+      listCachedChapters = function() return { type = 'SUCCESS', body = chapters } end,
+    }
+    stubs.LoadingDialog = {
+      showAndRun = function(_, _, runnable) return runnable() end,
+    }
+    stubs['ui/trapper'] = {
+      wrap = function(_, fn) return fn() end,
+    }
+    stubs['utils/findLastRead'] = function() return chapters[1] end
+    stubs['utils/getChapterDisplayName'] = function() return 'Ch. 2' end
+
+    local previous_reader_settings = rawget(_G, 'G_reader_settings')
+    _G.G_reader_settings = { isTrue = function() return false end }
+    local LibraryView = load_library_view(backends, shown)
+    local view = stub_extend(LibraryView, { page = 1 })
+    view:_handleContinueReading({ source = { id = 'src' }, id = 'manga' })
+    _G.G_reader_settings = previous_reader_settings
+
+    assert.are.equal('Resume reading with:\nCh. 2?', shown.value.text)
+    assert.are.equal('Read', shown.value.ok_text)
   end)
 end)
