@@ -11,6 +11,7 @@ local KNOWN_ERRORS = {
   },
   {
     needle = "No space left on device",
+    alt = "database or disk is full",
     can_retry = true,
     message = function()
       return _("Your device is out of storage space.") .. "\n\n" ..
@@ -43,7 +44,8 @@ local StartupErrors = {}
 --- @return boolean can_retry
 function StartupErrors.explain(logs)
   for __, known in ipairs(KNOWN_ERRORS) do
-    if logs:find(known.needle, 1, true) then
+    if logs:find(known.needle, 1, true)
+        or (known.alt and logs:find(known.alt, 1, true)) then
       return known.message(), known.can_retry
     end
   end

@@ -14,10 +14,13 @@ describe('StartupErrors', function()
 
   it('recognises storage and lock failures as retryable', function()
     local storage_message, storage_retry = StartupErrors.explain('No space left on device')
+    local sqlite_full_message, sqlite_full_retry = StartupErrors.explain('database or disk is full')
     local lock_message, lock_retry = StartupErrors.explain('database is locked')
 
     assert.truthy(storage_message:find('out of storage space', 1, true))
     assert.is_true(storage_retry)
+    assert.truthy(sqlite_full_message:find('out of storage space', 1, true))
+    assert.is_true(sqlite_full_retry)
     assert.truthy(lock_message:find('still using your library', 1, true))
     assert.is_true(lock_retry)
   end)
