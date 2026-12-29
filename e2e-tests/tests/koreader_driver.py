@@ -42,6 +42,7 @@ def pids_for_home(koreader_home: Path) -> list[int]:
 
 class KOReaderDriver:
     def __init__(self, agent: Agent | None, koreader_home: Path):
+        """Store the optional LLM agent and the per-test KOReader home."""
         self.agent = agent
         self.koreader_home = koreader_home
         self.rakuyomi_home = koreader_home / 'rakuyomi'
@@ -185,7 +186,7 @@ class KOReaderDriver:
 
         await self.wait_for_event('library_view_shown')
 
-    async def request_ui_contents(self, timeout=15) -> str:
+    async def request_ui_contents(self, timeout: float = 15) -> str:
         """Requests and returns the current UI contents."""
         start = datetime.now()
         await self._send_ipc_command("dump_ui")

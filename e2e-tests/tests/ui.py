@@ -47,123 +47,133 @@ def _decode_string(text: str) -> str:
     return "".join(out)
 
 
+def _tokenize_string(text: str, i: int) -> tuple[_Token, int]:
+    quote = text[i]
+    j = i + 1
+    buf = []
+    while j < len(text) and text[j] != quote:
+        if text[j] == "\\":
+            buf.append(text[j])
+            j += 1
+        buf.append(text[j])
+        j += 1
+    return _Token("string", _decode_string("".join(buf))), j + 1
+
+
+def _tokenize_number(text: str, i: int) -> tuple[_Token, int]:
+    j = i + 1
+    while j < len(text) and (text[j].isdigit() or text[j] in ".eE+-"):
+        if text[j] in "+-" and text[j - 1] not in "eE":
+            break
+        j += 1
+    raw = text[i:j]
+    value = float(raw) if any(c in raw for c in ".eE") else int(raw)
+    return _Token("number", value), j
+
+
+def _tokenize_ident(text: str, i: int) -> tuple[_Token, int]:
+    j = i + 1
+    while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+        j += 1
+    ident = text[i:j]
+    if ident != "function":
+        return _Token("ident", ident), j
+    end = text.find("end", j)
+    return _Token("function"), end + 3 if end != -1 else len(text)
+
+
+def _starts_number(text: str, i: int) -> bool:
+    ch = text[i]
+    if ch.isdigit():
+        return True
+    return ch == "-" and i + 1 < len(text) and (text[i + 1].isdigit() or text[i + 1] == ".")
+
+
 def _tokenize(text: str) -> list[_Token]:
     tokens: list[_Token] = []
     i = 0
-    n = len(text)
-    while i < n:
+    while i < len(text):
         ch = text[i]
         if ch.isspace():
             i += 1
-            continue
-        if text.startswith("--[[", i):
+        elif text.startswith("--[[", i):
             end = text.find("]]", i)
-            i = end + 2 if end != -1 else n
-            continue
-        if ch in "{}[]=,;":
+            i = end + 2 if end != -1 else len(text)
+        elif ch in "{}[]=,;":
             tokens.append(_Token(ch))
             i += 1
-            continue
-        if ch in "\"'":
-            quote = ch
-            j = i + 1
-            buf = []
-            while j < n and text[j] != quote:
-                if text[j] == "\\":
-                    buf.append(text[j])
-                    j += 1
-                buf.append(text[j])
-                j += 1
-            tokens.append(_Token("string", _decode_string("".join(buf))))
-            i = j + 1
-            continue
-        if ch.isdigit() or (ch == "-" and i + 1 < n and (text[i + 1].isdigit() or text[i + 1] == ".")):
-            j = i + 1
-            while j < n and (text[j].isdigit() or text[j] in ".eE+-"):
-                if text[j] in "+-" and text[j - 1] not in "eE":
-                    break
-                j += 1
-            raw = text[i:j]
-            tokens.append(_Token("number", float(raw) if any(c in raw for c in ".eE") else int(raw)))
-            i = j
-            continue
-        if ch.isalpha() or ch == "_":
-            j = i + 1
-            while j < n and (text[j].isalnum() or text[j] == "_"):
-                j += 1
-            ident = text[i:j]
-            i = j
-            if ident == "function":
-                end = text.find("end", i)
-                i = end + 3 if end != -1 else n
-                tokens.append(_Token("function"))
-            else:
-                tokens.append(_Token("ident", ident))
-            continue
-        raise ValueError(f"unexpected character {ch!r} at {i}")
+        elif ch in "\"'":
+            token, i = _tokenize_string(text, i)
+            tokens.append(token)
+        elif _starts_number(text, i):
+            token, i = _tokenize_number(text, i)
+            tokens.append(token)
+        elif ch.isalpha() or ch == "_":
+            token, i = _tokenize_ident(text, i)
+            tokens.append(token)
+        else:
+            raise ValueError(f"unexpected character {ch!r} at {i}")
     return tokens
 
 
-def parse(text: str) -> Any:
-    tokens = _tokenize(text)
-    pos = 0
+class _Parser:
+    def __init__(self, tokens: list[_Token]):
+        self.tokens = tokens
+        self.pos = 0
 
-    def parse_value() -> Any:
-        nonlocal pos
-        tok = tokens[pos]
-        if tok.kind == "string":
-            pos += 1
-            return tok.value
-        if tok.kind == "number":
-            pos += 1
+    def parse(self) -> Any:
+        return self.value()
+
+    def value(self) -> Any:
+        tok = self.tokens[self.pos]
+        if tok.kind in ("string", "number"):
+            self.pos += 1
             return tok.value
         if tok.kind == "ident":
-            pos += 1
-            if tok.value == "true":
-                return True
-            if tok.value == "false":
-                return False
-            if tok.value == "nil":
-                return None
+            self.pos += 1
+            values = {"true": True, "false": False, "nil": None}
+            if tok.value in values:
+                return values[tok.value]
             raise ValueError(f"unexpected identifier {tok.value!r}")
         if tok.kind == "function":
-            pos += 1
+            self.pos += 1
             return "<function>"
         if tok.kind == "{":
-            return parse_table()
+            return self.table()
         raise ValueError(f"unexpected token {tok.kind!r}")
 
-    def parse_table() -> dict[Any, Any]:
-        nonlocal pos
-        assert tokens[pos].kind == "{"
-        pos += 1
+    def key(self) -> Any:
+        tok = self.tokens[self.pos]
+        nxt = self.tokens[self.pos + 1]
+        if tok.kind in ("ident", "string") and nxt.kind == "=":
+            self.pos += 2
+            return tok.value
+        if tok.kind == "[":
+            self.pos += 1
+            key = self.value()
+            self.pos += 2
+            return key
+        return None
+
+    def table(self) -> dict[Any, Any]:
+        self.pos += 1
         table: dict[Any, Any] = {}
         index = 1
-        while tokens[pos].kind != "}":
-            tok = tokens[pos]
-            nxt = tokens[pos + 1] if pos + 1 < len(tokens) else None
-            key = None
-            if tok.kind in ("ident", "string") and nxt is not None and nxt.kind == "=":
-                key = tok.value
-                pos += 2
-            elif tok.kind == "[":
-                pos += 1
-                key = parse_value()
-                assert tokens[pos].kind == "]"
-                assert tokens[pos + 1].kind == "="
-                pos += 2
+        while self.tokens[self.pos].kind != "}":
+            key = self.key()
             if key is not None:
-                table[key] = parse_value()
+                table[key] = self.value()
             else:
-                table[index] = parse_value()
+                table[index] = self.value()
                 index += 1
-            if tokens[pos].kind in (",", ";"):
-                pos += 1
-        pos += 1
+            if self.tokens[self.pos].kind in (",", ";"):
+                self.pos += 1
+        self.pos += 1
         return table
 
-    value = parse_value()
-    return value
+
+def parse(text: str) -> Any:
+    return _Parser(_tokenize(text)).parse()
 
 
 def walk(node: Any) -> Iterator[dict[str, Any]]:
@@ -236,6 +246,10 @@ def find_icon(tree: Any, icon: str) -> dict[str, Any] | None:
     return _pick(found)
 
 
+def find_editable(tree: Any) -> dict[str, Any] | None:
+    return _pick([node for node in walk(tree) if node.get("is_text_editable")])
+
+
 def list_items(tree: Any) -> list[dict[str, Any]]:
     items: list[tuple[int, int, dict[str, Any]]] = []
     for node in walk(tree):
@@ -244,7 +258,3 @@ def list_items(tree: Any) -> list[dict[str, Any]]:
             items.append((rect.y, rect.x, node))
     items.sort(key=lambda entry: (entry[0], entry[1]))
     return [node for _, _, node in items]
-
-
-def find_editable(tree: Any) -> dict[str, Any] | None:
-    return _pick([node for node in walk(tree) if node.get("is_text_editable")])
