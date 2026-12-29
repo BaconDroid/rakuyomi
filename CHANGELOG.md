@@ -1,3 +1,10 @@
+## [1.50.1](https://github.com/BaconDroid/rakuyomi/compare/v1.50.0...v1.50.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **release:** trigger v1.50.1 for post-v1.50.0 main ([1176ae1](https://github.com/BaconDroid/rakuyomi/commit/1176ae1823e21c2a83848809d9aac9cd4810dcfd))
+
 # [1.50.0](https://github.com/BaconDroid/rakuyomi/compare/v1.49.0...v1.50.0) (2026-12-29)
 
 
