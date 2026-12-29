@@ -31,4 +31,5 @@ async def test_manga_details(koreader_driver: KOReaderDriver):
 
     assert 'Source: MangaDex' in contents
     assert 'Languages:' in contents
+    assert 'English' in contents
     assert 'Repository:' not in contents

@@ -190,8 +190,18 @@ local LANG_NAME = {
   other = "Multi",
 }
 
+local NAME_TO_CODE = {}
+for code, name in pairs(LANG_NAME) do
+  if code ~= "multisrc" and code ~= "all" and code ~= "other" then
+    NAME_TO_CODE[name:lower()] = code
+  end
+end
+
 local function normalize(code)
-  local c = code:lower()
+  local c = code:match("^%s*(.-)%s*$"):lower()
+  if NAME_TO_CODE[c] then
+    return NAME_TO_CODE[c]
+  end
   c = c:match("^([^%-]+)") or c
   if c == "multisrc" or c == "all" or c == "other" then
     return "multi"

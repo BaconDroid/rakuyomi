@@ -10,12 +10,14 @@ return function(languages, max_languages)
   local seen = {}
   for __, lang in ipairs(languages) do
     local key = langNames.normalize(lang)
-    if not seen[key] then
+    if key ~= "" and not seen[key] then
       seen[key] = true
-      normalized[#normalized + 1] = key
+      normalized[#normalized + 1] = langNames.nameFor(key)
     end
   end
-  table.sort(normalized)
+  table.sort(normalized, function(a, b)
+    return a:lower() < b:lower()
+  end)
 
   local max = max_languages or DEFAULT_MAX_LANGUAGES
   if #normalized > max then
