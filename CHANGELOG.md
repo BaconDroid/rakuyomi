@@ -1,3 +1,16 @@
+# [1.50.0](https://github.com/BaconDroid/rakuyomi/compare/v1.49.0...v1.50.0) (2026-12-29)
+
+
+### Bug Fixes
+
+* **frontend:** recognize SQLite disk-full startup error ([63d76c3](https://github.com/BaconDroid/rakuyomi/commit/63d76c35b570332d99901c4797e962d8e771ba52))
+
+
+### Features
+
+* **frontend:** add update-all button for outdated sources ([fd38901](https://github.com/BaconDroid/rakuyomi/commit/fd38901d471b735492e22f74e48318bf82299bce))
+* **frontend:** explain startup errors in plain words ([43a23e5](https://github.com/BaconDroid/rakuyomi/commit/43a23e5ad059ac08f74e9ed2a5f9814857aa80fd))
+
 # [1.49.0](https://github.com/BaconDroid/rakuyomi/compare/v1.48.0...v1.49.0) (2026-12-29)
 
 
