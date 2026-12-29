@@ -12,7 +12,7 @@ local function load_available_sources_listing(shown, buttons)
     },
     device = { screen = { scaleBySize = function(_, value) return value end } },
     ['ui/trapper'] = { wrap = function(f) f() end },
-    Icons = { LANG = 'LANG', REPO = 'REPO' },
+    Icons = { LANG = 'LANG', REPO = 'REPO', FA_ARROW_UP = 'UP' },
     ['ui/widget/button'] = {
       new = function(_, options)
         table.insert(buttons, options)
@@ -20,6 +20,9 @@ local function load_available_sources_listing(shown, buttons)
       end,
     },
     ['ui/widget/horizontalgroup'] = { new = function(_, items) return items end },
+    ['ui/widget/infomessage'] = { new = function(_, options) return options end },
+    ['ui/widget/confirmbox'] = { new = function(_, options) return options end },
+    ['ffi/util'] = { template = function(fmt) return fmt end },
     Backend = {},
     ErrorDialog = {},
     LoadingDialog = {},
@@ -109,6 +112,8 @@ describe('AvailableSourcesListing filters', function()
       repos = { 'b' },
       langs_selected = { 'a' },
       repos_selected = { 'b', 'c' },
+      installed_sources = {},
+      available_sources = {},
       title_bar = { left_icon_size_ratio = 1 },
       showSelectLanguage = function() invoked[#invoked + 1] = 'language' end,
       showSelectRepos = function() invoked[#invoked + 1] = 'repository' end,
@@ -130,5 +135,33 @@ describe('AvailableSourcesListing filters', function()
     view:patchTitleBar()
     assert.are.equal(view.filter_group, view.title_bar[3])
     assert.are.equal('LANG', buttons[3].text)
+  end)
+
+  it('shows an update-all button when installed sources are outdated', function()
+    local shown = {}
+    local buttons = {}
+    local AvailableSourcesListing = load_available_sources_listing(shown, buttons)
+    local invoked = false
+    local view = setmetatable({
+      langs = {},
+      repos = {},
+      langs_selected = {},
+      repos_selected = {},
+      installed_sources = {
+        { id = 'src', source_of_source = 'repo', version = '1.0.0' },
+      },
+      available_sources = {
+        { id = 'src', source_of_source = 'repo', version = '1.0.1' },
+      },
+      title_bar = { left_icon_size_ratio = 1 },
+      updateAllSources = function() invoked = true end,
+    }, { __index = AvailableSourcesListing })
+
+    view:patchTitleBar()
+
+    assert.are.equal(1, #buttons)
+    assert.are.equal('UP 1', buttons[1].text)
+    buttons[1].callback()
+    assert.is_true(invoked)
   end)
 end)
