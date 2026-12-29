@@ -1,5 +1,3 @@
-// `MProvider` base class (eval/javascript/b_m_provider.dart) and the
-// `jsonStringify` wrapper the host uses to invoke async extension methods.
 
 export class MProvider {
     get source(): MSource {

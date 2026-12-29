@@ -56,7 +56,6 @@ pub fn aidoku_wasm_function(_args: OGTokenStream, input: OGTokenStream) -> OGTok
     let function_call_parameters: Vec<TokenStream> = input_types
         .iter()
         .enumerate()
-        // really
         .map(|(idx, _)| {
             let argument_name = Ident::new(&format!("arg{idx}"), internal_ident.span());
 

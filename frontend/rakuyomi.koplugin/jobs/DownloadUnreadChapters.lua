@@ -3,25 +3,9 @@ local logger = require('logger')
 local Backend = require('Backend')
 local Job = require('jobs/Job')
 
---- @class DownloadUnreadChapters: Job
---- @field private source_id string
---- @field private manga_id string
---- @field private amount number|nil
---- @field private scanlator string|nil
---- @field private job_id string
---- @field private langs string[]
 local DownloadUnreadChapters = Job:extend()
 
---- Creates a new `DownloadUnreadChapters` job.
---- @class DownloadUnreadChaptersParams
---- @field source_id string
---- @field manga_id string
---- @field amount number|nil
---- @field scanlator string|nil NEW: Optional scanlator filt
---- @field langs string[]
 
---- @param params  DownloadUnreadChaptersParams
---- @return self|nil job A new job, or `nil`, if the job could not be created.
 function DownloadUnreadChapters:new(params)
   return self:spawn({
     source_id = params.source_id,
@@ -32,14 +16,9 @@ function DownloadUnreadChapters:new(params)
   })
 end
 
---- Starts the job. Should be called automatically when instantiating a job with `new()`.
----
---- @private
---- @return boolean success Whether the job started successfully.
 function DownloadUnreadChapters:start()
   local response
 
-  -- Use scanlator-specific endpoint if scanlator is provided
   if self.scanlator then
     response = Backend.createDownloadScanlatorChaptersJob(
       self.source_id,

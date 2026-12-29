@@ -1,10 +1,6 @@
 local _ = require("gettext+")
 
---- @param ts number
---- @param full_text boolean|nil
---- @return string
 local function calcLastReadText(ts, full_text)
-    -- 現在のUNIXタイムを取得する
     local now = os.time()
     local diff = now - ts
     if diff < 0 then diff = 0 end

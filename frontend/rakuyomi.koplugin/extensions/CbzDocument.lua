@@ -5,13 +5,9 @@ local Paths = require('Paths')
 local Device = require("device")
 local execute_binary_fast = require("utils/executeBinaryFast")
 
--- Environment variable for overriding the command
 local CBZ_METADATA_READER_COMMAND_OVERRIDE = os.getenv('RAKUYOMI_CBZ_METADATA_READER_COMMAND_OVERRIDE')
 local CBZ_METADATA_READER_COMMAND_WORKING_DIRECTORY = os.getenv('RAKUYOMI_CBZ_METADATA_READER_WORKING_DIRECTORY')
 
--- Maps opened file paths to their RakuYomi chapter info, so metadata can be
--- fetched from the backend server instead of executing `cbz_metadata_reader`
--- (which is not executable from noexec storage on Android).
 local chapter_by_file_path = {}
 
 
@@ -35,7 +31,6 @@ local function getNumber(metadata, key)
 end
 
 local CbzDocument = PdfDocument:extend {
-  -- Inherit properties and methods from PdfDocument
 }
 
 function CbzDocument:getDocumentProps()
@@ -53,7 +48,6 @@ function CbzDocument:getDocumentProps()
     return base_props
   end
 
-  -- Merge the parsed metadata with the base properties
   for key, value in pairs(info) do
     base_props[key] = value
   end
@@ -61,19 +55,10 @@ function CbzDocument:getDocumentProps()
   return base_props
 end
 
---- Associates a file path with the RakuYomi chapter it belongs to, so that
---- metadata can be fetched from the backend server when the file is opened.
----@param file_path string The path of the chapter file.
----@param chapter Chapter|nil The chapter, or nil to clear the association.
 function CbzDocument:registerChapterFile(file_path, chapter)
   chapter_by_file_path[file_path] = chapter
 end
 
---- Gets the simplified metadata JSON, trying the backend server first on
---- Android (where the binary cannot be executed from noexec storage) and
---- falling back to the external Rust binary otherwise.
----@private
----@return string|nil The JSON string or nil if no metadata was obtained.
 function CbzDocument:_getComicBookInfoJSON()
   local chapter = chapter_by_file_path[self.file]
   if Device:isAndroid() and chapter then
@@ -86,10 +71,6 @@ function CbzDocument:_getComicBookInfoJSON()
   return self:_getComicBookInfoJSONFromBinary()
 end
 
---- Calls the backend server to get simplified metadata JSON for a chapter.
----@private
----@param chapter Chapter
----@return string|nil The JSON string or nil if the server had no metadata.
 function CbzDocument:_getComicBookInfoJSONFromServer(chapter)
   local Backend = require("Backend")
   local ok, response = pcall(Backend.getChapterMetadata, chapter.source_id,
@@ -110,13 +91,9 @@ function CbzDocument:_getComicBookInfoJSONFromServer(chapter)
   return json_content
 end
 
---- Calls the external Rust binary to get simplified metadata JSON.
----@private
----@return string|nil The JSON string or nil if an error occurred.
 function CbzDocument:_getComicBookInfoJSONFromBinary()
   local file_path = self.file
 
-  -- Determine the command to run
   local command_path
   if CBZ_METADATA_READER_COMMAND_OVERRIDE then
     command_path = CBZ_METADATA_READER_COMMAND_OVERRIDE
@@ -143,22 +120,16 @@ function CbzDocument:_getComicBookInfoJSONFromBinary()
   return json_content
 end
 
---- Parses the simplified metadata JSON content from the Rust binary.
----@private
----@param json_content string The JSON content to parse.
----@return table|nil The parsed metadata table or nil if parsing failed.
 function CbzDocument:_parseMetadata(json_content)
-  -- Use rapidjson for decoding
   if not rapidjson or not rapidjson.decode then
     logger.warn("CbzDocument: rapidjson library/decode function not available, cannot parse metadata JSON.")
     return
   end
 
-  -- Use pcall for safety when decoding JSON
   local ok, parsed_data = pcall(rapidjson.decode, json_content)
 
   if not ok or type(parsed_data) ~= "table" then
-    logger.warn("CbzDocument: Failed to parse JSON with rapidjson or result is not a table:", parsed_data) -- Error message in parsed_data on failure
+    logger.warn("CbzDocument: Failed to parse JSON with rapidjson or result is not a table:", parsed_data)
     return nil
   end
 

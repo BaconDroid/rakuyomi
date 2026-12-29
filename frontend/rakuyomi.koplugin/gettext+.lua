@@ -26,7 +26,6 @@ function GetText_mt.__call(gettext, msgid)
   gettext.wrapUntranslated(msgid)
 end
 
---- Converts C logical operators to Lua.
 local function logicalCtoLua(logical_str)
   logical_str = logical_str:gsub("&&", "and")
   logical_str = logical_str:gsub("!=", "~=")
@@ -34,7 +33,6 @@ local function logicalCtoLua(logical_str)
   return logical_str
 end
 
---- Default getPlural function.
 local function getDefaultPlural(n)
   if n ~= 1 then
     return 1
@@ -43,9 +41,7 @@ local function getDefaultPlural(n)
   end
 end
 
---- Generates a proper Lua function out of logical gettext math tests.
 local function getPluralFunc(pl_tests, _, plural_default)
-  -- the return function() stuff is a bit of loadstring trickery
   local plural_func_str = "return function(n) if "
 
   if #pl_tests > 1 then
@@ -57,24 +53,18 @@ local function getPluralFunc(pl_tests, _, plural_default)
         pl_test = " elseif " .. pl_test
       end
       if tonumber(pl_test) ~= nil then
-        -- no condition, just a number
         pl_test = " else return " .. pl_test
       end
       pl_test = pl_test:gsub("?", " then return")
 
-      -- append to plural function
       plural_func_str = plural_func_str .. pl_test
     end
     plural_func_str = plural_func_str .. " end end"
   else
     local pl_test = pl_tests[1]
-    -- Ensure JIT compiled function if we're dealing with one of the many simpler languages.
-    -- After all, loadstring won't be.
-    -- Potential workaround: write to file and use require.
     if pl_test == plural_default then
       return getDefaultPlural
     end
-    -- language with no plural forms
     if tonumber(pl_test) ~= nil then
       plural_func_str = "return function(n) return " .. pl_test .. " end"
     else
@@ -125,14 +115,11 @@ function GetText_mt.__index.changeLang(new_lang)
   GetText.translation = {}
   GetText.current_lang = "C"
 
-  -- the "C" locale disables localization altogether
-  -- can be various things such as `en_US` or `en_US:en`
   if new_lang == "C" or new_lang == nil or new_lang == ""
       or new_lang:match("^en_US") == "en_US" then
     return
   end
 
-  -- strip encoding suffix in locale like "zh_CN.utf8"
   new_lang = new_lang:sub(1, new_lang:find(".%."))
 
   local mo = GetText.dirname .. "/" .. new_lang .. "/" .. GetText.textdomain .. ".mo"
@@ -153,30 +140,21 @@ local function parse_headers(headers)
   local nplurals = plural_forms:match("nplurals=([0-9]+);") or 2
   local plurals = plural_forms:match("plural=%((.*)%);")
 
-  -- Hardcoded workaround for Hebrew which has 4 plural forms.
   if plurals == "n == 1) ? 0 : ((n == 2) ? 1 : ((n > 10 && n % 10 == 0) ? 2 : 3)" then
     plurals = "n == 1 ? 0 : (n == 2) ? 1 : (n > 10 && n % 10 == 0) ? 2 : 3"
   end
-  -- Hardcoded workaround for Latvian.
   if plurals == "n % 10 == 0 || n % 100 >= 11 && n % 100 <= 19) ? 0 : ((n % 10 == 1 && n % 100 != 11) ? 1 : 2" then
     plurals = "n % 10 == 0 || n % 100 >= 11 && n % 100 <= 19 ? 0 : (n % 10 == 1 && n % 100 != 11) ? 1 : 2"
   end
-  -- Hardcoded workaround for Romanian which has 3 plural forms.
   if plurals == "n == 1) ? 0 : ((n == 0 || n != 1 && n % 100 >= 1 && n % 100 <= 19) ? 1 : 2" then
     plurals = "n == 1 ? 0 : (n == 0 || n != 1 && n % 100 >= 1 && n % 100 <= 19) ? 1 : 2"
   end
 
   if not plurals then
-    -- Some languages (e.g., Arabic) may not use parentheses.
-    -- However, the following more inclusive match is more likely
-    -- to accidentally include junk and seldom relevant.
-    -- We might also be dealing with a language without plurals.
-    -- That would look like `plural=0`.
     plurals = plural_forms:match("plural=(.*);")
   end
 
   if plurals:find("[^n!=%%<>&:%(%)|?0-9 ]") then
-    -- we don't trust this input, go with default instead
     plurals = GetText.plural_default
   end
 
@@ -253,7 +231,6 @@ function GetText_mt.__index.loadMO(file)
       local ctx
       local pos = 0
       if check_for_context then
-        -- 4: ␄ (End of Transmission).
         local p = C.memchr(str_ptr, 4, str_len)
         if p ~= nil then
           local l = ffi.cast("ssize_t", p) - ffi.cast("ssize_t", str_ptr)
@@ -263,7 +240,6 @@ function GetText_mt.__index.loadMO(file)
       end
       local l = C.strnlen(str_ptr + pos, str_len - pos)
       if l + pos < str_len then
-        -- Plurals!
         local strings = { ffi.string(str_ptr + pos, l) }
         pos = pos + l + 1
         while pos < str_len do
@@ -277,13 +253,11 @@ function GetText_mt.__index.loadMO(file)
       end
     end
   end
-  -- Read original strings.
   if not seek_and_read(mo_hdr.original_strings_table_offset, table_ptr, table_size) then
     C.close(fd)
     return false
   end
   local original_context = {}
----@diagnostic disable-next-line: undefined-field
   local original_strings = table.new(mo_hdr.nb_strings, 0)
   for n, s, ctx in read_strings(true) do
     if ctx then
@@ -295,7 +269,6 @@ function GetText_mt.__index.loadMO(file)
     C.close(fd)
     return false
   end
-  -- Read translated strings.
   if not seek_and_read(mo_hdr.translated_strings_table_offset, table_ptr, table_size) then
     C.close(fd)
     return false

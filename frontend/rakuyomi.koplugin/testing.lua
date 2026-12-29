@@ -46,11 +46,7 @@ local function describeCurrentUI()
     face = true,
     koptinterface = true,
     deinflector = true,
-    -- This technically helps the AI but is technically not UI
-    -- and it takes like a shitload of context space
     item_table = true,
-    -- This contains some cdata, which includes hashes. Those break
-    -- some caching.
     ftsize = true,
   }
 
@@ -136,7 +132,6 @@ function Testing:periodicallyReadIPC()
           return self:periodicallyReadIPC()
         end
 
-        -- Command handler mapping
         local commands = {
           dump_ui = function() self:dumpVisibleUI() end,
           install_source = function()
@@ -204,36 +199,29 @@ function Testing:periodicallyReadIPC()
   end)
 end
 
----@return string|nil
 function Testing:_readNonBlockingFromIPC()
   if not self.socket_fd then
     return nil
   end
 
-  -- Set up poll
   local pfd = ffi.new("struct pollfd")
   pfd.fd = self.socket_fd
   pfd.events = C.POLLIN
 
-  -- Poll with zero timeout for non-blocking behavior
   local ret = C.poll(pfd, 1, 0)
 
   if ret < 0 then
-    -- Poll error
     logErrno("Poll error: ")
     closeSocket(self)
     return nil
   elseif ret == 0 then
-    -- No data available
     return nil
   end
 
-  -- Data is available, read it
   local buffer = ffi.new("char[?]", 1024)
   local bytes_read = C.read(self.socket_fd, buffer, 1024)
 
   if bytes_read <= 0 then
-    -- Connection closed or error
     if bytes_read < 0 then
       logErrno("Socket read error: ")
     else
@@ -256,8 +244,6 @@ function Testing:dumpVisibleUI()
   })
 end
 
---- @param name string
---- @param params table|nil
 function Testing:emitEvent(name, params)
   if not self.socket_fd then
     logger.warn("No socket connection available. Cannot emit event.")
@@ -273,7 +259,6 @@ function Testing:emitEvent(name, params)
   C.write(self.socket_fd, message .. '\n', #message + 1)
 end
 
----@private
 function Testing:hookOntoKeyPresses()
   local oldSendEvent = UIManager.sendEvent
   UIManager.sendEvent = function(newSelf, event)
@@ -287,7 +272,6 @@ function Testing:hookOntoKeyPresses()
   end
 end
 
----@private
 function Testing:onKeyPress(key)
   if key.Shift and key.F8 then
     self:dumpVisibleUI()

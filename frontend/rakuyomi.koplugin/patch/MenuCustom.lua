@@ -13,12 +13,6 @@ local Screen = Device.screen
 
 local MenuCustom = Menu:extend {}
 
---- Builds the MenuItem fields shared by grid and list layouts.
---- @param menu table
---- @param MenuItem any
---- @param item table
---- @param extra table|nil List-only fields
---- @return table
 local function newMenuItem(menu, MenuItem, item, extra)
   local fields = {
     idx = item.idx,
@@ -51,12 +45,8 @@ local function newMenuItem(menu, MenuItem, item, extra)
   return MenuItem:new(fields)
 end
 
---- @param MenuItem any
---- @param select_number number|nil
---- @param no_recalculate_dimen boolean|nil
 function MenuCustom:updateItems(MenuItem, select_number, no_recalculate_dimen)
   local old_dimen = self.dimen and self.dimen:copy()
-  -- self.layout must be updated for focusmanager
   self.layout = {}
   self.item_group:clear()
   self.page_info:resetLayout()
@@ -64,7 +54,7 @@ function MenuCustom:updateItems(MenuItem, select_number, no_recalculate_dimen)
   self.content_group:resetLayout()
   self:_recalculateDimen(no_recalculate_dimen)
 
-  local items_nb -- number of items in the visible page
+  local items_nb
   local idx_offset, multilines_show_more_text
   if self.items_max_lines then
     items_nb = #self.page_items[self.page]
@@ -105,14 +95,13 @@ function MenuCustom:updateItems(MenuItem, select_number, no_recalculate_dimen)
       local index = self.items_max_lines and self.page_items[self.page][idx] or idx_offset + idx
       local item = self.item_table[index]
       if item == nil then break end
-      item.idx = index                 -- index is valid only for items that have been displayed
-      if index == self.itemnumber then -- focused item
+      item.idx = index
+      if index == self.itemnumber then
         select_number = idx
       end
       local item_shortcut, shortcut_style
       if self.is_enable_shortcut then
         item_shortcut = self.item_shortcuts[idx]
-        -- give different shortcut_style to keys in different lines of keyboard
         shortcut_style = (idx < 11 or idx > 20) and "square" or "grey_square"
       end
 
@@ -128,12 +117,10 @@ function MenuCustom:updateItems(MenuItem, select_number, no_recalculate_dimen)
         items_padding = self.items_padding,
       })
       table.insert(self.item_group, item_tmp)
-      -- this is for focus manager
       table.insert(self.layout, { item_tmp })
     end
   end
 
-  ---@diagnostic disable-next-line: redundant-parameter
   self:updatePageInfo(select_number)
   self:mergeTitleBarIntoLayout()
 
@@ -147,12 +134,11 @@ end
 
 local scale_by_size = Screen:scaleBySize(1000000) * (1 / 1000000)
 
----@param no_recalculate_dimen boolean|nil
 function MenuCustom:_recalculateDimen(no_recalculate_dimen)
   self.portrait_mode = Screen:getWidth() <= Screen:getHeight()
 
   self.others_height = 0
-  if self.title_bar then -- Menu:init() has been done
+  if self.title_bar then
     if not self.is_borderless then
       self.others_height = self.others_height + 2
     end
@@ -168,7 +154,7 @@ function MenuCustom:_recalculateDimen(no_recalculate_dimen)
 
   self.items_per_page = G_reader_settings:readSetting("rakuyomi_items_per_page")
   if self.items_per_page == nil or self.items_per_page < 1 then
-    self.items_per_page = math.floor(available_height / scale_by_size / 88) -- 64
+    self.items_per_page = math.floor(available_height / scale_by_size / 88)
   end
 
   local item_dimen

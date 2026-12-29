@@ -34,13 +34,8 @@ pub async fn search_mangas(
     page: i32,
     seconds: u64,
 ) -> Result<(Vec<Manga>, Vec<SearchError>, bool), Error> {
-    // FIXME this looks awful
     let query = &query;
 
-    // FIXME this kinda of works because cloning a source is cheap
-    // (it has internal mutability yadda yadda).
-    // we can't keep `source_collection` alive across async await points
-    // because lifetimes fuckery
     let sources = source_collection
         .sources()
         .into_iter()
@@ -114,13 +109,11 @@ pub async fn search_mangas(
                         }
                     };
 
-                // Write through to the database
                 let _ = db
                     .upsert_cached_manga_information(&manga_informations)
                     .await;
 
                 if settings.search_view_mode != SearchViewMode::Base {
-                    // Download posters concurrently so cover/grid view can render them
                     let poster_items: Vec<(MangaId, url::Url)> = manga_informations
                         .iter()
                         .filter_map(|info| {

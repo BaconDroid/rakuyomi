@@ -28,7 +28,6 @@ function UpdateChecker:_checkForUpdates()
 
   if ErrorDialog:showIfError(response) then return end
 
-  --- @type UpdateInfo
   local update_info = response.body
   if not update_info.available then
     UIManager:show(InfoMessage:new {
@@ -98,7 +97,6 @@ function UpdateChecker:installUpdate(version)
     if ErrorDialog:showIfError(response) then return end
 
     local dialog
-    -- Show success and prompt for restart
     local buttons = {
       {
         {

@@ -1,7 +1,5 @@
 local isBeforeChapter = require("utils/isBeforeChapter")
 
----@param chapters Chapter[]
----@return Chapter?
 local function findLastRead(chapters)
   if #chapters == 0 then
     return nil

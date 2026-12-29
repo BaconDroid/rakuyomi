@@ -2,9 +2,6 @@ local _ = require("gettext+")
 
 local MAX_ERRORS = 5
 
---- @param errors table[]|nil
---- @param format_error fun(error: any): string Turns a single error into its display line.
---- @return string
 local function formatErrors(errors, format_error)
   if not errors or #errors == 0 then
     return _("No errors")

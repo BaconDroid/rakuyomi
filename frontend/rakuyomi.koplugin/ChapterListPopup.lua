@@ -25,11 +25,6 @@ local Icons = require("Icons")
 
 local SMALL_FONT_NAME = "smallinfofont"
 
---- Filter chapters by query string matching against chapter title, volume/chapter numbers.
---- Returns a new filtered list (reference-safe, does not mutate input).
---- @param chapters Chapter[]
---- @param query string
---- @return Chapter[]
 local function filterChapters(chapters, query)
   if query == "" then return chapters end
   local q = query:lower()
@@ -47,8 +42,6 @@ local function filterChapters(chapters, query)
   return result
 end
 
---- Estimate the fixed heights used by the popup layout (excluding items).
---- Returns top_height (title bar + spans above content) and bottom_height (spans below content + nav bar).
 local function estimateChromeHeights(title_bar)
   local top_height = title_bar:getHeight() + Size.span.vertical_large
   local nav_h = Button:new { icon = "chevron.left", bordersize = 0 }:getSize().h
@@ -74,7 +67,6 @@ local function buildItemSample(font_size, infont_size, width, height)
   }
 end
 
---- Compute items_per_page from screen and chrome heights.
 local function calcItemsPerPage(screen_h, top_height, bottom_height, font_size, item_width)
   local text_h = measureTextHeight(font_size)
   local item_h = buildItemSample(font_size, Menu.getItemMandatoryFontSize(math.floor(screen_h / 30)),
@@ -83,35 +75,12 @@ local function calcItemsPerPage(screen_h, top_height, bottom_height, font_size, 
   return math.max(1, math.floor(available * 0.9 / item_h))
 end
 
---- @class ChapterListPopup : FocusManager
---- @field chapter Chapter
---- @field chapters Chapter[]
---- @field on_chapter_selected fun(chapter: Chapter): nil
---- @field show_langs boolean
---- @field show_scanlator boolean
---- @field new any
---- @field private current_page number
---- @field private total_pages number
---- @field private popup_width number
---- @field private content any
---- @field private nav_bar any
---- @field private dialog_frame any
---- @field private search_query string
---- @field private display_chapters Chapter[]
---- @field private item_dimen any
---- @field private font_size number
---- @field private infont_size number
 local ChapterListPopup = FocusManager:extend {
   name = "chapter_list_popup",
   is_always_active = true,
 }
 
---- @class ChapterListPopupOpenOptions
---- @field chapter Chapter
---- @field chapters Chapter[]
---- @field on_chapter_selected fun(chapter: Chapter): nil
 
---- @param opts ChapterListPopupOpenOptions
 function ChapterListPopup:create(opts)
   return ChapterListPopup:new {
     chapter = opts.chapter,
@@ -291,8 +260,6 @@ function ChapterListPopup:renderPage()
   table.insert(self.nav_bar, search_btn)
 end
 
---- Adapter for MenuItem's menu reference.
---- @param chapter Chapter
 function ChapterListPopup:onMenuSelect(chapter)
   if chapter.id ~= self.chapter.id then
     self.on_chapter_selected(chapter)

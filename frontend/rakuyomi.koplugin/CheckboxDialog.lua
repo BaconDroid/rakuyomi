@@ -2,19 +2,9 @@ local CheckButton = require("ui/widget/checkbutton")
 local UIManager = require("ui/uimanager")
 local CustomDialog = require("CustomDialog")
 local hasValue = require("utils/hasValue")
----@diagnostic disable-next-line: different-requires
 local util = require("util")
 
---- @class BaseOption
---- @field name string
---- @field id string
 
---- @class CheckboxDialog<T>: CustomDialog
---- @field current string[]
---- @field options BaseOption[]
---- @field update_callback fun(value: string[])
---- @field new fun(any): CheckboxDialog
---- @diagnostic disable-next-line: redundant-parameter
 local CheckboxDialog = CustomDialog:extend {
 
 }

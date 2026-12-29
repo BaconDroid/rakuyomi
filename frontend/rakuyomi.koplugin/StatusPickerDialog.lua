@@ -12,11 +12,8 @@ local InfoMessage = require("ui/widget/infomessage")
 
 local Screen = Device.screen
 
---- @class StatusPickerDialog: CustomDialog
----@diagnostic disable-next-line: redundant-parameter
 local StatusPickerDialog = CustomDialog:extend {}
 
---- @param manga Manga The manga to assign a reading status to.
 function StatusPickerDialog:fetchAndShow(manga)
   Trapper:wrap(function()
     local response = Backend.getReadingStatuses()
@@ -25,7 +22,6 @@ function StatusPickerDialog:fetchAndShow(manga)
   end)
 end
 
---- @private
 function StatusPickerDialog:_buildAndShow(statuses, manga)
   local current_dialog
 
@@ -52,7 +48,6 @@ function StatusPickerDialog:_buildAndShow(statuses, manga)
 
   local item_height = Screen:scaleBySize(50)
 
-  ---@diagnostic disable-next-line: undefined-field
   current_dialog = StatusPickerDialog:new {
     title = _("Reading Status"),
     options = options,

@@ -21,8 +21,6 @@ local rootFrame = require("utils/rootFrame")
 
 local FOOTER_FONT_SIZE = 14
 
---- @param setting_definition SettingDefinition
---- @return ValueDefinition
 local function mapSettingDefinitionToValueDefinition(setting_definition)
   if setting_definition.type == 'switch' then
     return {
@@ -103,12 +101,10 @@ local SourceSettings = FocusManager:extend {
   source_id = nil,
   setting_definitions = nil,
   stored_settings = nil,
-  -- callback to be called when pressing the back button
   on_return_callback = nil,
   paths = { 0 }
 }
 
---- @private
 function SourceSettings:init()
   self.dimen = Geom:new {
     x = 0,
@@ -117,7 +113,7 @@ function SourceSettings:init()
     h = self.height or Screen:getHeight(),
   }
 
-  self.covers_fullscreen = true -- hint for UIManager:_repaint()
+  self.covers_fullscreen = true
 
   local border_size = Size.border.window
   local padding = Size.padding.large
@@ -160,9 +156,6 @@ function SourceSettings:init()
       return
     end
 
-    -- Only trust stored values whose type matches the definition; stale
-    -- values of the wrong type (e.g. a boolean leftover from when the
-    -- setting used to be a switch) would crash the value widget.
     local stored_value = self.stored_settings[def.key]
     local value = stored_value
     if not stored_value_matches(def, stored_value) then
@@ -172,9 +165,6 @@ function SourceSettings:init()
     local setting_item = SettingItem:new {
       show_parent = self,
       width = self.item_width,
-      -- REFACT `text` setting definitions usually have the `placeholder` field as a replacement for
-      -- `title`, however this is a implementation detail of Aidoku's extensions and it shouldn't
-      -- leak here
       label = def.title or def.placeholder,
       value_definition = mapSettingDefinitionToValueDefinition(def),
       value = value,
@@ -192,7 +182,6 @@ function SourceSettings:init()
   end
 
   self.title_bar = TitleBar:new {
-    -- TODO add source name here
     title = _("Source settings"),
     fullscreen = true,
     width = self.dimen.w,
@@ -224,7 +213,6 @@ function SourceSettings:init()
   UIManager:setDirty(self, "ui")
 end
 
---- @private
 function SourceSettings:onClose()
   UIManager:close(self)
   if self.on_return_callback then
@@ -232,12 +220,10 @@ function SourceSettings:onClose()
   end
 end
 
---- @private
 function SourceSettings:onReturn()
   self:onClose()
 end
 
---- @private
 function SourceSettings:updateStoredSetting(key, new_value)
   self.stored_settings[key] = new_value
 
@@ -247,7 +233,6 @@ function SourceSettings:updateStoredSetting(key, new_value)
   end
 end
 
---- @private
 function SourceSettings:fetchAndShow(source_id, on_return_callback)
   local setting_definitions_response = Backend.getSourceSettingDefinitions(source_id)
   if ErrorDialog:showIfError(setting_definitions_response) then return end

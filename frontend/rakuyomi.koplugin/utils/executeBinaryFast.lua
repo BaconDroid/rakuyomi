@@ -27,12 +27,6 @@ local actions = ffi.new("posix_spawn_file_actions_t")
 
 local EINTR = 4
 
---- Execute a binary directly using posix_spawnp (Zero-Allocation & Forkless).
---- @param cmd_path string The path to the binary to execute.
---- @param json_payload string The JSON payload to pass as the first argument.
---- @param working_dir string|nil The working directory for the child process, if specified.
---- @return string|nil The captured stdout from the binary, or nil on error.
---- @return string|nil The error message, if an error occurred.
 local function execute_binary_fast(cmd_path, json_payload, working_dir)
   if ffi.C.pipe(pipefd) < 0 then
     return nil, "Failed to create pipe"

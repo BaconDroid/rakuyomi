@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 use crate::source::wasm_store::ImageData;
 
 pub fn decode_image_fast(data: &[u8]) -> Option<Result<ImageData>> {
-    // Detect format
     let is_png = data.starts_with(b"\x89PNG\r\n\x1a\n");
     let is_jpeg = data.starts_with(b"\xFF\xD8\xFF");
 
@@ -50,7 +49,6 @@ fn decode_png(data: &[u8]) -> Result<ImageData> {
 
     let mut decoder = PngDecoder::new_with_options(ZCursor::new(data), options);
 
-    // zune-png expands grayscale Luma/LumaA to LumaA, not RGBA
     let raw = decoder.decode_raw()?;
 
     if decoder.colorspace() != Some(ColorSpace::RGBA) {

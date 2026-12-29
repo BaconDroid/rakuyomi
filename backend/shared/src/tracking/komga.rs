@@ -66,7 +66,6 @@ impl Tracker for KomgaTracker {
         let api_key = require_api_key(settings)?;
         let client = build_client();
 
-        // Use Tachiyomi compatibility endpoint for chapter-level progress
         #[derive(Deserialize)]
         #[allow(non_snake_case)]
         struct TachiyomiProgress {
@@ -85,9 +84,7 @@ impl Tracker for KomgaTracker {
 
         let response = request.send().await?;
 
-        // If 404, no reading progress yet
         if response.status() == 404 {
-            // Fallback: get readStatus from series endpoint
             return self
                 .fetch_status_only(base_url, api_key, &client, &series_id)
                 .await;
@@ -126,7 +123,6 @@ impl Tracker for KomgaTracker {
         let series_id = media_id_to_string(media_id);
 
         if let Some(status) = snapshot.status {
-            // Always sync readStatus metadata on the series
             let status_str = format_status(status);
             let request = with_basic_auth(
                 client.patch(format!("{base_url}/api/v1/series/{series_id}")),

@@ -10,9 +10,6 @@ local ErrorDialog = require("ErrorDialog")
 local SourceSettings = require("SourceSettings")
 local formatSourceInformation = require("utils/formatSourceInformation")
 
---- @class InstalledSourcesListing: { [any]: any }
---- @field installed_sources SourceInformation[]
---- @field on_return_callback fun(): nil
 local InstalledSourcesListing = Listing:extend {
   name = "installed_sources_listing",
   title = _("Installed sources"),
@@ -32,8 +29,6 @@ function InstalledSourcesListing:init()
   self.paths = { 0 }
 end
 
---- Updates the menu item contents with the sources information
---- @private
 function InstalledSourcesListing:updateItems()
   self:updateListingItems(
     self:generateItemTableFromInstalledSources(self.installed_sources),
@@ -41,10 +36,6 @@ function InstalledSourcesListing:updateItems()
   )
 end
 
---- Generates the item table for displaying the search results.
---- @private
---- @param installed_sources SourceInformation[]
---- @return table
 function InstalledSourcesListing:generateItemTableFromInstalledSources(installed_sources)
   local item_table = {}
   for __,source_information in ipairs(installed_sources) do
@@ -60,7 +51,6 @@ function InstalledSourcesListing:generateItemTableFromInstalledSources(installed
   return item_table
 end
 
---- @private
 function InstalledSourcesListing:generateEmptyViewItemTable()
   return Listing.emptyItemTable(
     _("No installed sources found") .. ". " .. _("Try installing some by tapping") ..
@@ -68,9 +58,7 @@ function InstalledSourcesListing:generateEmptyViewItemTable()
   )
 end
 
---- @private
 function InstalledSourcesListing:onPrimaryMenuChoice(item)
-  --- @type SourceInformation
   local source_information = item.source_information
 
   local on_return_callback = function()
@@ -82,9 +70,7 @@ function InstalledSourcesListing:onPrimaryMenuChoice(item)
   UIManager:close(self)
 end
 
---- @private
 function InstalledSourcesListing:onContextMenuChoice(item)
-  --- @type SourceInformation
   local source_information = item.source_information
 
   UIManager:show(ConfirmBox:new {
@@ -106,7 +92,6 @@ function InstalledSourcesListing:onContextMenuChoice(item)
   })
 end
 
---- @private
 function InstalledSourcesListing:openAvailableSourcesListing()
   Trapper:wrap(function()
     local onReturnCallback = function()
@@ -119,8 +104,6 @@ function InstalledSourcesListing:openAvailableSourcesListing()
   end)
 end
 
---- Fetches and shows the installed sources.
---- @param onReturnCallback fun(): nil
 function InstalledSourcesListing:fetchAndShow(onReturnCallback)
   local page = self.page
   Listing.fetchAndShow(InstalledSourcesListing, Backend.listInstalledSources, function(body)

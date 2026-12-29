@@ -115,7 +115,6 @@ where
     }
 }
 
-// Some native WASM types implementations
 macro_rules! impl_from_wasm_values {
     ($ty:ty, $val_type:ident, |$val:ident| $value:expr) => {
         impl<T> FromWasmValues<T> for $ty {
@@ -183,9 +182,7 @@ where
 impl WasmFunctionReturnType for () {
     const WASM_TYPES: &'static [ValType] = &[];
 
-    fn write_return_values(self, _function_name: &str, _results: &mut [wasmi::Val]) {
-        // No return values to write
-    }
+    fn write_return_values(self, _function_name: &str, _results: &mut [wasmi::Val]) {}
 }
 
 macro_rules! impl_result_return_type {

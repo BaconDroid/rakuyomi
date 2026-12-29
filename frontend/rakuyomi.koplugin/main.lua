@@ -20,10 +20,6 @@ local Rakuyomi = InputContainer:extend({
   name = "rakuyomi"
 })
 
--- We can get initialized from two contexts:
--- - when the `FileManager` is initialized, we're called
--- - when the `ReaderUI` is initialized, we're also called
--- so we should register to the menu accordingly
 function Rakuyomi:init()
   if self.ui.name == "ReaderUI" then
     MangaReader:initializeFromReaderUI(self.ui)
@@ -61,11 +57,6 @@ function Rakuyomi:addToMainMenu(menu_items)
   }
 end
 
----@class OpenOptions
----@field hideTopClose? boolean - Whether to hide the top close button
----@field focus_manga_id? string
----@field focus_manga_source_id? string
----@param options OpenOptions?
 function Rakuyomi:openLibraryView(options)
   BackendStart.whenReady(function()
     LibraryView:fetchAndShow(nil, nil, options)

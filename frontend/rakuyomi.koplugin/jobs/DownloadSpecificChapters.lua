@@ -3,23 +3,9 @@ local logger = require('logger')
 local Backend = require('Backend')
 local Job = require('jobs/Job')
 
---- @class DownloadSpecificChapters: Job
---- @field private source_id string
---- @field private manga_id string
---- @field private chapter_ranges string
---- @field private job_id string
---- @field private langs string[]
 local DownloadSpecificChapters = Job:extend()
 
---- Creates a new `DownloadSpecificChapters` job.
---- @class DownloadSpecificChaptersParams
---- @field source_id string
---- @field manga_id string
---- @field chapter_ranges string Chapter selectors like "1-4, 10, 12"
---- @field langs string[]
 
---- @param params DownloadSpecificChaptersParams
---- @return self|nil job A new job, or `nil`, if the job could not be created.
 function DownloadSpecificChapters:new(params)
   return self:spawn({
     source_id = params.source_id,
@@ -29,10 +15,6 @@ function DownloadSpecificChapters:new(params)
   })
 end
 
---- Starts the job. Should be called automatically when instantiating a job with `new()`.
----
---- @private
---- @return boolean success Whether the job started successfully.
 function DownloadSpecificChapters:start()
   local response = Backend.createDownloadSpecificChaptersJob(
     self.source_id,

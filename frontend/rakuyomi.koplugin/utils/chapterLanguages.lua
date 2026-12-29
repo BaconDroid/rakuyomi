@@ -5,23 +5,10 @@ local filterChaptersByLang = require("utils/filterChaptersByLang")
 
 local chapterLanguages = {}
 
---- Builds the settings key used to persist a manga's language selection.
---- @param source_id string
---- @param manga_id string
---- @return string
 function chapterLanguages.key(source_id, manga_id)
   return md5(source_id .. "/" .. manga_id) .. "_lang"
 end
 
---- Builds the sorted language options and filters chapters by the saved
---- selection. Empty selection means all languages; fewer than two languages
---- disables filtering.
---- @param chapters Chapter[]
---- @param source_id string
---- @param manga_id string
---- @return BaseOption[] langs
---- @return string[] langs_selected
---- @return Chapter[] chapters
 function chapterLanguages.load(chapters, source_id, manga_id)
   local seen = {}
   local lang_ids = {}

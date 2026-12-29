@@ -3,20 +3,11 @@ local findChapterIndex = require('chapters/findChapterIndex')
 local compareChapterNumbers = require('chapters/compareChapterNumbers')
 local allChaptersNumbered = require('chapters/allChaptersNumbered')
 
---- Finds the chapter adjacent to `current_chapter` in the given direction.
----
---- @param chapters Chapter[] The list of chapters of the manga.
---- @param current_chapter Chapter The current chapter.
---- @param is_desc boolean? Whether the chapter list is sorted newest first.
---- @param want_next boolean Whether to look for the next rather than previous chapter.
---- @return Chapter|nil chapter The adjacent chapter, if found, or nil.
 local function findAdjacentChapter(chapters, current_chapter, is_desc, want_next)
   local best_numbered = nil
   local best_dated = nil
   local compare_volumes = allChaptersNumbered(chapters)
 
-  -- Mixed lists keep the source order, so only fully numbered lists can use
-  -- the volume key the backend sorts them by.
   local function compare_numbered(a, b)
     if compare_volumes then
       return compareChapterNumbers(a, b)

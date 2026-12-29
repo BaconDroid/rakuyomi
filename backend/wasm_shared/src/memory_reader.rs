@@ -1,6 +1,5 @@
 use wasmi::{AsContext, AsContextMut, Memory};
 
-// TODO use Results instead of Options
 pub fn read_bytes(
     memory: &Memory,
     store: &impl AsContext,
