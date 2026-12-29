@@ -3806,8 +3806,4 @@ mod tests {
         .unwrap();
         assert_eq!(lang, None);
     }
-
-    /// Measurement fixture: 300 mangas x 200
-    /// chapters, 500 poster files. Run manually:
-    /// `cargo test -p shared --lib -- --ignored --nocapture optimization_fixture`
-    }
+}

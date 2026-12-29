@@ -141,7 +141,3 @@ async fn run_plugin_smoke(
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-
-/// Royal Road has no `resolveUrl`, so this also exercises the `site + path`
-/// chapter URL fallback.

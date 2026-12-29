@@ -70,6 +70,3 @@ async fn search_smoke(id: &str) {
         }
     }
 }
-
-
-
