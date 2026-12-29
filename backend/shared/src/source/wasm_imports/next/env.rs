@@ -16,10 +16,10 @@ pub static LOG_PRINT: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 pub fn register_env_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
-    register_wasm_function!(linker, "env", "print", print)?; // OK
-    register_wasm_function!(linker, "env", "sleep", sleep)?; // OK
+    register_wasm_function!(linker, "env", "print", print)?;
+    register_wasm_function!(linker, "env", "sleep", sleep)?;
     linker.func_wrap("env", "abort", abort)?;
-    register_wasm_function!(linker, "env", "send_partial_result", send_partial_result)?; // OK
+    register_wasm_function!(linker, "env", "send_partial_result", send_partial_result)?;
 
     Ok(())
 }

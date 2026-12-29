@@ -23,22 +23,8 @@ local Icons = require("Icons")
 
 local SETTING_ITEM_FONT_SIZE = 18
 
---- @class DividerDefinition: { type: 'divider', title: string }
---- @class BooleanValueDefinition: { type: 'boolean', is_local: boolean|nil, default: boolean|nil }
---- @class EnumValueDefinitionOption: { label: string, value: string }
---- @class EnumValueDefinition: { type: 'enum', title: string, options: EnumValueDefinitionOption[], default: string|nil }
---- @class MultiEnumValueDefinition: { type: 'multi-enum', title: string, options: EnumValueDefinitionOption[] }
---- @class IntegerValueDefinition: { type: 'integer', title: string, min_value: number, max_value: number, unit?: string, is_local: boolean|nil, default: number|nil }
---- @class StringValueDefinition: { type: 'string', title: string, placeholder: string, validate_error?: string, validate?: fun(value: string): boolean }
---- @class ListValueDefinition: { type: 'list', title: string, placeholder: string }
---- @class LabelValueDefinition: { type: 'label', title: string, text: string, callback?: (fun():nil)|nil }
---- @class PathValueDefinition: { type: 'path', title: string, path_type: 'directory' }
---- @class ButtonDefinition: { type: 'button', title: string, key: string|nil, callback: (fun():nil)|nil, confirm_title: string|nil, confirm_message: string|nil }
 
---- @alias ValueDefinition DividerDefinition|BooleanValueDefinition|EnumValueDefinition|MultiEnumValueDefinition|IntegerValueDefinition|StringValueDefinition|ListValueDefinition|LabelValueDefinition|PathValueDefinition|ButtonDefinition
 
---- @class SettingItemValue: { [any]: any }
---- @field value_definition ValueDefinition
 local SettingItemValue = InputContainer:extend {
   show_parent = nil,
   max_width = nil,
@@ -48,7 +34,6 @@ local SettingItemValue = InputContainer:extend {
   source_id = nil,
 }
 
---- @private
 function SettingItemValue:init()
   self.show_parent = self.show_parent or self
 
@@ -66,8 +51,6 @@ function SettingItemValue:init()
   self[1] = self:createValueWidget()
 end
 
---- @private
---- @return any
 function SettingItemValue:getCurrentValue()
   if (self.value_definition.type == 'enum' or self.value_definition.type == 'multi-enum') and self.value == nil then
     return self.value_definition.options[1].value
@@ -75,18 +58,13 @@ function SettingItemValue:getCurrentValue()
   return self.value
 end
 
---- @private
 function SettingItemValue:createValueWidget()
-  -- REFACT maybe split this into multiple widgets, one for each value definition type
   if self.value_definition.type == "enum" then
     local label_for_value = {}
     for __, option in ipairs(self.value_definition.options) do
       label_for_value[option.value] = option.label
     end
 
-    -- The stored value may not match any option (e.g. a boolean leftover
-    -- from when the setting used to be a switch), so fall back to the raw
-    -- value instead of concatenating nil.
     local current_value = self:getCurrentValue()
     local label = label_for_value[current_value] or tostring(current_value)
 
@@ -172,9 +150,6 @@ function SettingItemValue:createValueWidget()
       text = self.value_definition.title,
       callback = function()
         local function executeAction()
-          -- Plain callback-driven buttons (e.g. tracking "Validate" buttons) handle
-          -- their own request/loading/error flow; only fall back to the source
-          -- notification RPC (which needs `source_id`/`key`) when there's no callback.
           if self.value_definition.callback then
             self.value_definition.callback()
             return
@@ -195,10 +170,6 @@ function SettingItemValue:createValueWidget()
           end)
         end
 
-        -- Per the official Aidoku schema, both `confirmTitle` and `confirmText` (`confirm_message`
-        -- here) are optional on a button setting. Only show a confirmation dialog when at least
-        -- one of them is present, and only concatenate the parts that actually exist, so we never
-        -- try to concatenate a nil value.
         local confirm_title = self.value_definition.confirm_title
         local confirm_message = self.value_definition.confirm_message
 
@@ -230,12 +201,10 @@ function SettingItemValue:createValueWidget()
   end
 end
 
--- split string by delimiter (default = whitespace)
 local function split(str, sep)
-  sep = sep or "%s" -- default split on whitespace
+  sep = sep or "%s"
   local result = {}
 
-  -- iterate matches separated by 'sep'
   for part in string.gmatch(str, "([^" .. sep .. "]+)") do
     table.insert(result, part)
   end
@@ -265,8 +234,6 @@ local function showInputDialog(self, input, cancel_text, save_text, on_save)
     }
   }
 
-  -- Prevent the tap that opened this dialog from reaching InputDialog:onTap,
-  -- which would close it immediately (dialog_frame.dimen is nil before first paint).
   dialog.deny_keyboard_hiding = true
   UIManager:show(dialog)
   UIManager:nextTick(function()
@@ -275,7 +242,6 @@ local function showInputDialog(self, input, cancel_text, save_text, on_save)
   end)
 end
 
---- @private
 function SettingItemValue:onTap()
   if self.value_definition.type == "label" then
     if self.value_definition.callback then
@@ -306,7 +272,6 @@ function SettingItemValue:onTap()
 
     UIManager:show(dialog)
   elseif self.value_definition.type == "multi-enum" then
-    ---@diagnostic disable-next-line: redundant-parameter
     local dialog = CheckboxDialog:new {
       title = _("Select"),
       current = self:getCurrentValue(),
@@ -354,7 +319,6 @@ function SettingItemValue:onTap()
         UIManager:close(path_chooser)
       end,
       file_filter = function()
-        -- This is a directory chooser, so don't show files
         return false
       end,
       select_directory = true,
@@ -368,7 +332,6 @@ function SettingItemValue:onTap()
   return true
 end
 
---- @private
 function SettingItemValue:updateCurrentValue(new_value)
   if self.value_definition.validate then
     local input = type(new_value) == "string" and new_value or ""
@@ -383,7 +346,6 @@ function SettingItemValue:updateCurrentValue(new_value)
   local old = self.value
   self.value = new_value
   self[1] = self:createValueWidget()
-  -- our dimensions are cached? i mean what the actual fuck
   self.dimen = nil
   UIManager:setDirty(self.show_parent, "ui")
 

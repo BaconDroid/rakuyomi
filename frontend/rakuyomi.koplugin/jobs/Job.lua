@@ -4,13 +4,7 @@ local Backend = require('Backend')
 
 local JOB_POLLING_INTERVAL_SECONDS = 2
 
--- FIXME this is way too similar to the CompletedJob|PendingJob|ErroredJob thingy
--- maybe make them the same..?
---- @class PendingResponse<T>: { type: 'PENDING', body: T }
 
---- @class Job
---- @field job_id string
---- @field result unknown|nil
 local Job = {}
 
 function Job:extend()
@@ -21,9 +15,6 @@ function Job:extend()
   return o
 end
 
---- Creates a subclass instance from `fields` and starts it.
---- @param fields table
---- @return self|nil job
 function Job:spawn(fields)
   setmetatable(fields, self)
   self.__index = self
@@ -35,7 +26,6 @@ function Job:spawn(fields)
   return fields
 end
 
---- @return SuccessfulResponse<unknown>|PendingResponse<unknown>|ErrorResponse
 function Job:poll()
   if self.result ~= nil then
     return self.result
@@ -62,7 +52,6 @@ function Job:poll()
   elseif details.type == 'COMPLETED' then
     self.result = {
       type = 'SUCCESS',
-      --- @diagnostic disable-next-line: assign-type-mismatch
       body = details.data
     }
   else
@@ -75,7 +64,6 @@ function Job:poll()
   return self.result
 end
 
---- @return boolean ok Whether the request completed successfully.
 function Job:requestCancellation()
   if self.job_id == nil then
     return false
@@ -89,8 +77,6 @@ function Job:requestCancellation()
   return true
 end
 
---- @param onProgress fun(progress: DownloadProgress)|nil
---- @return SuccessfulResponse<unknown>|ErrorResponse
 function Job:runUntilCompletion(onProgress)
   while true do
     local result = self:poll()

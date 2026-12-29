@@ -6,19 +6,14 @@ local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local Screen = Device.screen
 
---[[
-Widget that displays an item for menu
---]]
 local MenuItem = InputContainer:extend {
   font = "smallinfofont",
   infont = "infont",
   linesize = Size.line.medium,
   single_line = true,
-  multilines_forced = false, -- set to true to always use TextBoxWidget
+  multilines_forced = false,
   multilines_show_more_text = false,
-  -- Align text & mandatory baselines (only when single_line=true)
   align_baselines = false,
-  -- Show a line of dots (also called tab or dot leaders) between text and mandatory
   with_dots = false,
 }
 
@@ -34,9 +29,8 @@ function MenuItem:getDotsText(face)
     }
     local unit_w = tmp:getSize().w
     tmp:free()
-    -- (We assume/expect no kerning will happen between consecutive units)
     local nb_units = math.ceil(screen_w / unit_w)
-    local min_width = unit_w * 3 -- have it not shown if smaller than this
+    local min_width = unit_w * 3
     local text = unit:rep(nb_units)
     _dots_cached_info = {
       text = text,
@@ -50,8 +44,6 @@ end
 
 function MenuItem:onFocus()
   self._underline_container.color = Blitbuffer.COLOR_BLACK
-  -- Line thickness stays as configured: changing it here shifts vertical text
-  -- positioning and forces an unsightly refresh of the item.
   return true
 end
 
@@ -77,7 +69,6 @@ local function activate_item(item, ges, action)
     return true
   end
 
-  -- c.f., ui/widget/iconbutton for the canonical documentation about the flash_ui code flow
   item[1].invert = true
   UIManager:widgetInvert(item[1], item[1].dimen.x, item[1].dimen.y)
   UIManager:setDirty(nil, "fast", item[1].dimen)

@@ -24,9 +24,6 @@ local format_languages = require("utils/formatLanguages")
 local formatErrors = require("utils/formatErrors")
 local closeThen = require("utils/closeThen")
 
---- @class MangaSearchResults: { [any]: any }
---- @field results Manga[]
---- @field on_return_callback fun(): nil
 local MangaSearchResults = MenuCustom:extend {
   name = "manga_search_results",
   is_enable_shortcut = false,
@@ -34,11 +31,8 @@ local MangaSearchResults = MenuCustom:extend {
   title = _("Search results..."),
   with_context_menu = true,
 
-  -- list of mangas
   results = nil,
-  -- callback to be called when pressing the back button
   on_return_callback = nil,
-  -- pagination
   search_text = nil,
   exclude = nil,
   result_page = 1,
@@ -61,8 +55,6 @@ function MangaSearchResults:init()
   Menu.init(self)
   self.page = page
 
-  -- see `ChapterListing` for an explanation on this
-  -- FIXME we could refactor this into a single class
   self.paths = { 0 }
   self.results = results
   self:updateItems()
@@ -93,17 +85,11 @@ end
 
 MangaSearchResults.onClose = Listing.onClose
 
---- Updates the menu item contents with the manga information
---- @private
 function MangaSearchResults:updateItems()
   self.item_table = self:generateItemTableFromSearchResults(self.results)
   MenuListing.updateItems(self, self.search_view_mode, #self.item_table > 0)
 end
 
---- Generates the item table for displaying the search results.
---- @private
---- @param results Manga[]
---- @return table
 function MangaSearchResults:generateItemTableFromSearchResults(results)
   local item_table = {}
   local is_cover = self.search_view_mode == "cover"
@@ -163,7 +149,6 @@ local function runItemCallback(item)
   return true
 end
 
---- @param errors SearchError[]
 local function formatSearchErrors(errors)
   return formatErrors(errors, function(err)
     return string.format("%s | %s", err.source_id, err.reason)
@@ -204,17 +189,12 @@ local function showSearchResults(results, search_text, exclude, result_page, has
     has_next_page = has_next_page,
     _loading_state = loading_state,
     on_return_callback = on_return_callback,
-    covers_fullscreen = true, -- hint for UIManager:_repaint()
+    covers_fullscreen = true,
     page = page,
   }
   UIManager:show(ui)
 end
 
---- Searches for mangas and shows the results.
---- @param search_text string The text to be searched for.
---- @param exclude string[]
---- @param onReturnCallback any
---- @return boolean
 function MangaSearchResults:searchAndShow(search_text, exclude, onReturnCallback)
   local response = runSearch(search_text, exclude)
   if not response then return false end
@@ -232,12 +212,7 @@ local function loadingState(view)
   return view._loading_state
 end
 
---- Loads the next page of search results.
---- @private
 function MangaSearchResults:loadNextPage()
-  -- The "Next page" row stays tappable while the request runs, so a second tap
-  -- would append the same page twice. `Trapper:wrap` returns at the first
-  -- yield, so the flag must be set inside the wrapped coroutine.
   local state = loadingState(self)
   if state.loading then
     return
@@ -255,8 +230,6 @@ function MangaSearchResults:loadNextPage()
   end)
 end
 
---- Fetches the next page and appends it. Must run while `_loading_state.loading` is set.
---- @private
 function MangaSearchResults:fetchNextPage()
   local search_text = self.search_text
   if not search_text or search_text == "" then
@@ -278,23 +251,18 @@ function MangaSearchResults:fetchNextPage()
   reportSearchResult(response.body[2])
 end
 
---- @private
 function MangaSearchResults:_reopen()
-  -- A pending next-page request appends to the shared `results` table and
-  -- advances `self.result_page`, so both views must share its state.
   showSearchResults(
     self.results, self.search_text, self.exclude, self.result_page,
     self.has_next_page, self.on_return_callback, self.page, loadingState(self))
 end
 
---- @private
 function MangaSearchResults:onPrimaryMenuChoice(item)
   if runItemCallback(item) then
     return
   end
 
   Trapper:wrap(function()
-    --- @type Manga
     local manga = item.manga
 
     if ChapterListing:fetchAndShow(manga, function() self:_reopen() end) then
@@ -303,13 +271,11 @@ function MangaSearchResults:onPrimaryMenuChoice(item)
   end)
 end
 
---- @private
 function MangaSearchResults:onContextMenuChoice(item)
   if runItemCallback(item) then
     return
   end
 
-  --- @type Manga
   local manga = item.manga
 
   local dialog
@@ -325,7 +291,6 @@ function MangaSearchResults:onContextMenuChoice(item)
         end,
         callback = function() return closeThen(dialog, function()
           Trapper:wrap(function()
-            --- @type ErrorResponse
             local err
             if manga.in_library then
               err = Backend.removeMangaFromLibrary(manga.source.id, manga.id)

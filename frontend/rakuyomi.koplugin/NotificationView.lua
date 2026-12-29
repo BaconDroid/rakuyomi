@@ -17,20 +17,7 @@ local MenuCustom = require("patch/MenuCustom")
 
 local Screen = Device.screen
 
---- @class Menu
---- @field new fun(self: Menu): Menu
 
---- @class NotificationView : Menu
---- @field notifications Notification[]
---- @field title_bar any
---- @field is_borderless boolean
---- @field no_title boolean
---- @field page_info any
---- @field path_items any
---- @field path any
---- @field focused_path any
---- @field inner_dimen any
---- @field on_return_callback fun()|nil
 local NotificationView = MenuCustom:extend {
   name = "notification_view",
   is_enable_shortcut = false,
@@ -65,8 +52,6 @@ function NotificationView:init()
   self.page = page
 end
 
---- @param select_number number|nil
----@param no_recalculate_dimen boolean|nil
 function NotificationView:updateItems(select_number, no_recalculate_dimen)
   if #self.notifications > 0 then
     local item_table = {}
@@ -90,31 +75,27 @@ function NotificationView:updateItems(select_number, no_recalculate_dimen)
   MenuCustom.updateItems(self, MenuItemCover, select_number, no_recalculate_dimen)
 end
 
---- @param onReturnCallback fun()
 function NotificationView:fetchAndShow(onReturnCallback)
   local response = Backend.getNotifications()
   if ErrorDialog:showIfError(response) then return end
 
   local notifications = response.body
 
-  ---@diagnostic disable-next-line: redundant-parameter
   local widget = NotificationView:new {
     notifications = notifications,
-    covers_fullscreen = true, -- hint for UIManager:_repaint()
+    covers_fullscreen = true,
     page = self.page,
     on_return_callback = onReturnCallback
   }
   UIManager:show(widget)
 end
 
---- @private
 function NotificationView:onMenuSelect(item)
   local onReturnCallback = function()
     self:fetchAndShow(self.on_return_callback)
   end
 
   Trapper:wrap(function()
-    --- @type Notification
     local notify = item.notify
     local manga = {
       id = notify.chapter_id.manga_id.manga_id,

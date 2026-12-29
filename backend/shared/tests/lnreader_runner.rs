@@ -3,8 +3,7 @@
 //! A synthetic fixture plugin is served against a local HTTP server, so the
 //! full runner pipeline (plugin load, invoke dispatch, libs bindings, storage
 //! seeding, filters, url resolution, image requests) is verified without
-//! touching the network. The live-site end-to-end smoke test lives in
-//! `lnreader_source.rs`.
+//! touching the network.
 
 mod common;
 

@@ -6,8 +6,6 @@ local PORT = 8787
 local HOST = "127.0.0.1"
 local BASE_URL = "http://" .. HOST .. ":" .. PORT
 
---- @class AndroidServer: Server
---- @field logBuffer string[]
 local AndroidServer = {}
 
 function AndroidServer:new(error_logs)
@@ -64,7 +62,6 @@ function AndroidServer:stop()
   return true
 end
 
---- @class AndroidPlatform: Platform
 local AndroidPlatform = {}
 local BRIDGE_START_GRACE_SECONDS = 30
 local bridge_started_at = nil
@@ -78,8 +75,6 @@ local function is_server_running(server, timeout)
   return success and resp and resp.type == "RESPONSE"
 end
 
---- @return AndroidServer|nil server
---- @return "starting"|"unreachable"|nil problem
 function AndroidPlatform:startServer()
   local server = AndroidServer:new()
 

@@ -1,4 +1,3 @@
--- FIXME make class names have _some_ kind of logic
 local ConfirmBox = require("ui/widget/confirmbox")
 local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
@@ -66,7 +65,6 @@ local LibraryView = MenuCustom:extend {
   title = _("Library"),
   with_context_menu = true,
 
-  -- list of mangas in your library
   mangas = nil,
 }
 
@@ -94,12 +92,9 @@ function LibraryView:init()
 
   self:patchTitleBar(self:fetchCountNotification())
 
-  -- fix bottom bar size
   self:updateItems()
 end
 
---- @private
---- @param no_exit boolean
 function LibraryView:onClose(no_exit)
   MenuCustom.onClose(self)
 
@@ -107,7 +102,6 @@ function LibraryView:onClose(no_exit)
     return
   end
 
-  -- if close from playlist view, do not stop server
   if self.current_playlist ~= nil then
     return
   end
@@ -135,9 +129,7 @@ function LibraryView:returnCallback()
   end
 end
 
---- Schedule server kill after delay (cancelled if library view reopens)
 function LibraryView:scheduleServerKill(seconds)
-  -- Cancel any existing timer
   if LibraryView._kill_server_timer then
     UIManager:unschedule(LibraryView._kill_server_timer)
     LibraryView._kill_server_timer = nil
@@ -152,7 +144,6 @@ function LibraryView:scheduleServerKill(seconds)
   UIManager:scheduleIn(seconds, kill_server)
 end
 
---- Cancel scheduled server kill (called when library view reopens)
 function LibraryView:cancelServerKill()
   if LibraryView._kill_server_timer then
     UIManager:unschedule(LibraryView._kill_server_timer)
@@ -160,8 +151,6 @@ function LibraryView:cancelServerKill()
   end
 end
 
---- @private
---- @param cleanup boolean|nil
 function LibraryView:fetchMangas(cleanup)
   local response
   if self.current_playlist then
@@ -187,13 +176,10 @@ function LibraryView:fetchMangas(cleanup)
   return response.body
 end
 
---- @private
---- @return LibraryViewMode
 function LibraryView:getLibraryViewMode()
   return self.library_view_mode
 end
 
---- @private
 function LibraryView:fetchCountNotification()
   local response = Backend.getCountNotification()
   if ErrorDialog:showIfError(response) then return self.count_notify end
@@ -202,10 +188,7 @@ function LibraryView:fetchCountNotification()
   return self.count_notify
 end
 
---- @private
---- @param count_notify number
 function LibraryView:patchTitleBar(count_notify)
-  -- custom
   local left_icon_size_ratio = self.title_bar.left_icon_size_ratio
   local right_icon_size_ratio = self.title_bar.right_icon_size_ratio
   local right_icon_rotation_angle = self.title_bar.right_icon_rotation_angle
@@ -216,10 +199,6 @@ function LibraryView:patchTitleBar(count_notify)
 
   local status_filter_count = (self.active_status_filter and #self.active_status_filter) or 0
 
-  -- HorizontalGroup defaults to align="center", which would push a shorter child down by
-  -- (tallest_child - own_height) / 2 and eat back into the margin we just carved out above.
-  -- "top" pins every child to y = 0; the IconButtons are the tallest members, so they were
-  -- already at y = 0 and do not move.
   self.title_bar.left_button = HorizontalGroup:new {
     align = "top",
     IconButton:new {
@@ -246,17 +225,10 @@ function LibraryView:patchTitleBar(count_notify)
       allow_flash = self.title_bar.left_icon_allow_flash,
       show_parent = self.title_bar.show_parent,
     },
-    -- NOTE: `face` is not a Button field (Button builds its label from text_font_face /
-    -- text_font_size), and `padding_bottom` is ignored by Button. The explicit
-    -- `height` (via titleBarTextButtonHeight) is what pins the frame above the
-    -- bottom line; the label box is then vertically centered inside the same
-    -- band the icons occupy, so the glyphs stay aligned with them.
     Button:new {
       text = status_filter_count > 0 and (Icons.FA_FILTER .. status_filter_count) or Icons.FA_FILTER,
       face = SMALL_FONT_FACE,
       bordersize = 0,
-      -- A playlist view always lists the playlist, whatever the saved filter
-      -- says, so offering the filter there would only change the library.
       enabled = self.current_playlist == nil,
       height = titleBarTextButtonHeight(self.title_bar, left_icon_size, button_padding),
       padding = button_padding,
@@ -279,7 +251,6 @@ function LibraryView:patchTitleBar(count_notify)
     },
   }
 
-  ---@type boolean
   local hide_top_close = self.hide_top_close or false
   local right_widgets = {
     HorizontalSpan:new {
@@ -369,10 +340,6 @@ function LibraryView:patchTitleBar(count_notify)
 
   self.title_bar.right_button = HorizontalGroup:new(right_widgets)
 
-  --- [1] title
-  --- [2] bottom line
-  --- [3] left button
-  --- [4] right button
   if self.title_bar[3] ~= nil then
     self.title_bar[3] = self.title_bar.left_button
   end
@@ -381,7 +348,6 @@ function LibraryView:patchTitleBar(count_notify)
   end
 end
 
---- @private
 function LibraryView:updateItems()
   if #self.mangas > 0 then
     self.item_table = self:generateItemTableFromMangas(self.mangas)
@@ -394,13 +360,10 @@ function LibraryView:updateItems()
   MenuListing.updateItems(self, self:getLibraryViewMode(), #self.mangas > 0)
 end
 
---- @private
 function LibraryView:_recalculateDimen(flag)
   MenuListing.recalculateDimen(self, self:getLibraryViewMode(), flag)
 end
 
---- @private
---- @param mangas Manga[]
 function LibraryView:generateItemTableFromMangas(mangas)
   local item_table = {}
   local is_cover = self:getLibraryViewMode() == "cover"
@@ -443,15 +406,10 @@ function LibraryView:generateItemTableFromMangas(mangas)
   return item_table
 end
 
----@class FetchAndShowOptions
----@field playlist any? - Playlist to fetch mangas from
----@field on_after_open function? - Callback to execute after opening the library view
----@param options OpenOptions?
 function LibraryView:fetchAndShow(playlist, on_after_open, options)
   local old = self.current_playlist
   self.current_playlist = playlist
 
-  -- Cancel any pending server kill since user is reopening library view
   self:cancelServerKill()
 
   local settings = Backend.getSettings()
@@ -472,7 +430,7 @@ function LibraryView:fetchAndShow(playlist, on_after_open, options)
 
   local lv = LibraryView:new {
     mangas = mangas,
-    covers_fullscreen = true, -- hint for UIManager:_repaint()
+    covers_fullscreen = true,
     page = self.page,
     library_view_mode = settings.body.library_view_mode,
     current_playlist = self.current_playlist,
@@ -499,10 +457,8 @@ function LibraryView:fetchAndShow(playlist, on_after_open, options)
   Testing:emitEvent('library_view_shown')
 end
 
---- @private
 function LibraryView:onPrimaryMenuChoice(item)
   Trapper:wrap(function()
-    --- @type Manga
     local manga = item.manga
 
     local tap_action = G_reader_settings:readSetting("rakuyomi_tap_manga_action", "chapter_list")
@@ -519,16 +475,13 @@ function LibraryView:onPrimaryMenuChoice(item)
   end)
 end
 
---- @private
 function LibraryView:onContextMenuChoice(item)
-  --- @type Manga
   local manga = item.manga
   if manga == nil then
     return
   end
   local dialog_context_menu
 
-  -- most used first, removal last
   local first_row = {
     {
       text = Icons.FA_BOOK .. " " .. _("Continue Reading"),
@@ -537,7 +490,6 @@ function LibraryView:onContextMenuChoice(item)
   }
   local tap_action = G_reader_settings:readSetting("rakuyomi_tap_manga_action", "chapter_list")
   if tap_action == "continue_reading" then
-    -- tapping already continues reading, so offer the chapter list here
     table.insert(first_row, {
       text = Icons.FA_LIST .. " " .. _("List chapters"),
       callback = function()
@@ -656,7 +608,6 @@ function LibraryView:onContextMenuChoice(item)
   UIManager:show(dialog_context_menu)
 end
 
---- @private
 function LibraryView:onSwipe(arg, ges_ev)
   local BD = require("ui/bidi")
   local direction = BD.flipDirectionIfMirroredUILayout(ges_ev.direction)
@@ -668,9 +619,6 @@ function LibraryView:onSwipe(arg, ges_ev)
   Menu.onSwipe(self, arg, ges_ev)
 end
 
---- Handles "Continue Reading" action
---- @private
---- @param manga Manga
 function LibraryView:_handleContinueReading(manga)
   Trapper:wrap(function()
     local response = LoadingDialog:showAndRun(_("Finding next chapter..."), function()
@@ -730,10 +678,6 @@ function LibraryView:_handleContinueReading(manga)
   end)
 end
 
---- @private
---- @param manga Manga
---- @param suffix string
---- @param remove fun(): table
 function LibraryView:_handleRemoveManga(manga, suffix, remove)
   UIManager:show(ConfirmBox:new {
     text = _("Do you want to remove") .. " \"" .. manga.title .. "\" " .. suffix,
@@ -748,22 +692,18 @@ function LibraryView:_handleRemoveManga(manga, suffix, remove)
   })
 end
 
---- @private
 function LibraryView:_handleRemoveFromLibrary(manga)
   self:_handleRemoveManga(manga, _("from your library?"), function()
     return Backend.removeMangaFromLibrary(manga.source.id, manga.id)
   end)
 end
 
----@private
----@param manga Manga
 function LibraryView:_handleRemoveFromPlaylist(manga)
   self:_handleRemoveManga(manga, _("from your playlist?"), function()
     return Backend.removeMangaFromPlaylist(self.current_playlist.id, manga.source.id, manga.id)
   end)
 end
 
---- @private
 function LibraryView:_syncDatabase(dialog, title, migrate, replace, success_message)
   local response = LoadingDialog:showAndRun(
     title,
@@ -781,7 +721,6 @@ function LibraryView:_syncDatabase(dialog, title, migrate, replace, success_mess
   self:fetchAndShow(self.current_playlist, nil, { hideTopClose = self.hide_top_close })
 end
 
---- @private
 function LibraryView:openMenu()
   local dialog
 
@@ -979,7 +918,6 @@ function LibraryView:openMenu()
   Testing:emitEvent('library_view_menu_opened')
 end
 
----@private
 function LibraryView:openPlaylistDialog()
   PlaylistDialog:fetchAndShow(function(playlist)
     local need_close = self.current_playlist ~= nil
@@ -991,7 +929,6 @@ function LibraryView:openPlaylistDialog()
   end)
 end
 
---- @private
 function LibraryView:openSearchMangasDialog()
   local dialog
   dialog = InputDialog:new {
@@ -1036,7 +973,6 @@ function LibraryView:openSearchMangasDialog()
   dialog:onShowKeyboard()
 end
 
---- @private
 function LibraryView:openSettingsSearchDialog()
   local response = Backend.listInstalledSources()
   if ErrorDialog:showIfError(response) then return end
@@ -1056,7 +992,6 @@ function LibraryView:openSettingsSearchDialog()
     })
   end
 
-  ---@diagnostic disable-next-line: redundant-parameter
   local dialog = CheckboxDialog:new {
     title = _("Exclude source search for") .. " \"" .. _("Search") .. "*\"",
     current = G_reader_settings:readSetting(key, {}),
@@ -1069,7 +1004,6 @@ function LibraryView:openSettingsSearchDialog()
   UIManager:show(dialog)
 end
 
---- @private
 function LibraryView:openStatusFilterDialog()
   Trapper:wrap(function()
     local response = Backend.getReadingStatuses()
@@ -1083,11 +1017,6 @@ function LibraryView:openStatusFilterDialog()
       })
     end
 
-    -- CheckboxDialog mutates its `current` table in place and hands that same
-    -- reference to every callback, so the dialog gets a copy and each callback
-    -- value gets another one: the live filter may only change once the fetch
-    -- actually succeeded, otherwise a failure leaves the new filter active and
-    -- persisted while the previous manga list is still on screen.
     local dialog = CheckboxDialog:new {
       title = _("Filter by reading status"),
       current = util.tableDeepCopy(self.active_status_filter),
@@ -1118,7 +1047,6 @@ function LibraryView:openStatusFilterDialog()
   end)
 end
 
---- @private
 function LibraryView:openSearchFavoritesDialog()
   local dialog
   dialog = InputDialog:new {
@@ -1146,7 +1074,6 @@ function LibraryView:openSearchFavoritesDialog()
 
             if query and query ~= "" then
               for __, manga in ipairs(self.mangas_raw) do
-                -- convert manga title to lowercase for comparison
                 local title = (manga.title or ""):lower()
                 if title:find(query, 1, true) then
                   table.insert(mangas, manga)
@@ -1228,9 +1155,6 @@ function LibraryView:startCleaner(modeInvalid)
   )
 end
 
---- @private
---- @param cancel_id number
---- @param manga Manga
 function LibraryView:_refreshManga(cancel_id, manga)
   if not NetworkMgr:isConnected() then
     return { type = 'ERROR', message = _("Cannot refresh while offline") }
@@ -1240,7 +1164,6 @@ function LibraryView:_refreshManga(cancel_id, manga)
   return response
 end
 
---- @private
 function LibraryView:_refreshAll(start, kind, title, success_msg, error_prefix)
   if not NetworkMgr:isConnected() then
     UIManager:show(InfoMessage:new {
@@ -1256,7 +1179,6 @@ function LibraryView:_refreshAll(start, kind, title, success_msg, error_prefix)
   end
 end
 
---- @private
 function LibraryView:refreshAllChapters()
   self:_refreshAll(
     Backend.refreshLibraryChaptersJob,
@@ -1267,7 +1189,6 @@ function LibraryView:refreshAllChapters()
   )
 end
 
---- @private
 function LibraryView:refreshAllDetails()
   self:_refreshAll(
     Backend.refreshLibraryDetailsJob,
@@ -1278,7 +1199,6 @@ function LibraryView:refreshAllDetails()
   )
 end
 
---- @private
 function LibraryView:_runLibraryJob(job, title, success_msg, error_prefix)
   Trapper:wrap(function()
     local dialog = BasicJobDialog:new({
@@ -1302,7 +1222,6 @@ function LibraryView:_runLibraryJob(job, title, success_msg, error_prefix)
   end)
 end
 
---- @private
 function LibraryView:openCleanerDialog()
   local dialog
 
@@ -1328,7 +1247,6 @@ function LibraryView:openCleanerDialog()
   UIManager:show(dialog)
 end
 
---- @private
 function LibraryView:searchMangas(search_text, exclude)
   Trapper:wrap(function()
     local onReturnCallback = self:returnCallback()
@@ -1339,8 +1257,6 @@ function LibraryView:searchMangas(search_text, exclude)
   end)
 end
 
---- @private
---- @param view { fetchAndShow: fun(self: any, on_return_callback: fun()) }
 function LibraryView:_openTrappedView(view)
   Trapper:wrap(function()
     view:fetchAndShow(self:returnCallback())
@@ -1348,17 +1264,14 @@ function LibraryView:_openTrappedView(view)
   end)
 end
 
---- @private
 function LibraryView:openInstalledSourcesListing()
   self:_openTrappedView(InstalledSourcesListing)
 end
 
---- @private
 function LibraryView:openSettings()
   self:_openTrappedView(Settings)
 end
 
---- @private
 function LibraryView:openTrackingSettings()
   self:_openTrappedView(TrackingSettings)
 end

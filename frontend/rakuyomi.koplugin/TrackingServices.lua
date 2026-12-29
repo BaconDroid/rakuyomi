@@ -1,6 +1,5 @@
 local TrackingServices = {}
 
---- @enum TrackingServices.labels
 TrackingServices.labels = {
   anilist = "AniList",
   myanimelist = "MyAnimeList",
@@ -25,10 +24,6 @@ function TrackingServices.getKeys()
   return keys
 end
 
---- Checks whether a service has a stored access token or API key.
---- @param settings table|nil
---- @param service string
---- @return boolean
 function TrackingServices.hasToken(settings, service)
   if settings == nil then return false end
   local svc = settings[service]

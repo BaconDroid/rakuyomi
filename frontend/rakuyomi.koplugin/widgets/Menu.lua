@@ -22,9 +22,6 @@ function Menu:init()
   TopZoneHandler.enableTopZoneHandler(self)
 end
 
---- Appends the context-menu affording ellipsis to a menu entry once, so
---- repeated updates or reused item tables cannot duplicate it.
---- @param item table
 function Menu.decorateItemForContextMenu(item)
   if item.context_menu_decorated or item.select_enabled == false then
     return
@@ -63,8 +60,6 @@ function Menu:onMenuHold(entry, pos)
   self:onContextMenuChoice(entry, pos)
 end
 
---- Defaults to calling the entry's callback.
---- Override this function to change the behavior.
 function Menu:onPrimaryMenuChoice(entry, _)
   if entry.callback then
     entry.callback()
@@ -76,21 +71,18 @@ end
 function Menu:onContextMenuChoice(__, _)
 end
 
----@private
 function Menu:onNetworkConnected()
   logger.info("Menu:onNetworkConnected()")
 
   self:updateOfflineSubtitle()
 end
 
----@private
 function Menu:onNetworkDisconnected()
   logger.info("Menu:onNetworkDisconnected()")
 
   self:updateOfflineSubtitle()
 end
 
----@private
 function Menu:updateOfflineSubtitle(skip_reinit)
   if NetworkMgr:isConnected() then
     self.subtitle = nil

@@ -7,9 +7,6 @@ local ErrorDialog = require("ErrorDialog")
 local Listing = require("widgets/Listing")
 local shallow_clone = require("utils/shallowClone")
 
---- @class LanguagesListing: { [any]: any }
---- @field settings Settings
---- @field on_return_callback fun(): nil
 local LanguagesListing = Listing:extend {
   name = "languages_listing",
   title = _("Languages"),
@@ -28,16 +25,11 @@ function LanguagesListing:init()
   self.paths = { 0 }
 end
 
---- Updates the menu item contents with the configured languages.
---- @private
 function LanguagesListing:updateItems()
   local languages = self.settings.languages or {}
   self:updateListingItems(self:generateItemTable(languages), self:generateEmptyViewItemTable())
 end
 
---- @private
---- @param languages string[]
---- @return table
 function LanguagesListing:generateItemTable(languages)
   local item_table = {}
   for index, language in ipairs(languages) do
@@ -51,20 +43,16 @@ function LanguagesListing:generateItemTable(languages)
   return item_table
 end
 
---- @private
 function LanguagesListing:generateEmptyViewItemTable()
   return Listing.emptyItemTable(_("No languages configured.") .. " " .. _("Tap the top-left button to add one."))
 end
 
---- @private
 function LanguagesListing:onPrimaryMenuChoice(item)
   Listing.showRemoveDialog(item.language, function()
     self:removeLanguage(item.index)
   end)
 end
 
---- Opens the input dialog to add a new language code.
---- @private
 function LanguagesListing:showAddLanguage()
   local input_dialog
 
@@ -103,8 +91,6 @@ function LanguagesListing:showAddLanguage()
   input_dialog:onShowKeyboard()
 end
 
---- @private
---- @param code string
 function LanguagesListing:addLanguage(code)
   local languages = self.settings.languages or {}
   for __, existing in ipairs(languages) do
@@ -124,8 +110,6 @@ function LanguagesListing:addLanguage(code)
   self:persist(previous_languages)
 end
 
---- @private
---- @param index number
 function LanguagesListing:removeLanguage(index)
   local languages = self.settings.languages or {}
 
@@ -137,17 +121,12 @@ function LanguagesListing:removeLanguage(index)
   self:persist(previous_languages)
 end
 
---- Saves the settings and refreshes the listing.
---- @private
---- @param previous_languages string[]|nil
 function LanguagesListing:persist(previous_languages)
   Listing.persistSettings(self, function()
     self.settings.languages = previous_languages
   end)
 end
 
---- Fetches the settings and shows the languages listing.
---- @param onReturnCallback fun(): nil
 function LanguagesListing:fetchAndShow(onReturnCallback)
   Listing.fetchAndShow(LanguagesListing, Backend.getSettings, function(body)
     return { settings = body }

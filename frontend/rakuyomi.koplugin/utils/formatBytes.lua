@@ -1,6 +1,3 @@
---- Formats a byte count into a human-readable string (e.g. "1.5 KiB").
---- @param bytes number|nil
---- @return string
 local function formatBytes(bytes)
   if not bytes or bytes < 1024 then
     return (bytes or 0) .. " B"

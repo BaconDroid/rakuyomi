@@ -7,7 +7,6 @@ local ffi = require("ffi")
 local bit = require("bit")
 require("ffi/posix_h")
 
--- register shared memory for tracking progress
 pcall(ffi.cdef, [[
   typedef struct {
     int processed;
@@ -22,11 +21,6 @@ local C = ffi.C
 
 local LoadingDialog = {}
 
---- Wraps a function so that, when it runs in the forked subprocess, `Backend` leaves restarting
---- a lost backend to this module (running in the parent process) instead of doing it itself.
---- @generic T: any
---- @param runnable fun(...): T
---- @return fun(...): T
 local function as_backend_worker(runnable)
   return function(...)
     Backend.clear_recovery_request()
@@ -123,15 +117,6 @@ local function show_task_dialog(message, onCancel, onConfirmCancel, on_set_cance
   }
 end
 
---- Shows a message in a info dialog, while running the given `runnable` function.
---- Must be called from inside a function wrapped with `Trapper:wrap()`.
----
---- @generic T: any
---- @param message string The message to be shown on the dialog.
---- @param runnable fun(): T The function to be ran while showing the dialog.
---- @param onCancel fun()?: T An optional function to be called if the dialog is dismissed/cancelled.
---- @param onConfirmCancel (fun(any): any) | nil
---- @return T, boolean
 function LoadingDialog:showAndRun(message, runnable, onCancel, onConfirmCancel)
   assert(Trapper:isWrapped(), "expected to be called inside a function wrapped with `Trapper:wrap()`")
 
@@ -179,7 +164,6 @@ end
 local function schedule_progress_poll(shm, message, set_dialog, last_text_ref)
   local poll_action
   poll_action = function()
-    -- If child process signals a new update (updated == 1)
     if shm.updated == 1 then
       local processed = shm.processed
       local total = shm.total
@@ -198,7 +182,6 @@ local function schedule_progress_poll(shm, message, set_dialog, last_text_ref)
       end
 
       if applied then
-        -- reset update flag for next update from child
         shm.updated = 0
       end
     end
@@ -214,7 +197,6 @@ local function create_progress_task(runnable, shm)
   return function()
     local child_progress = function(progress)
       if not progress or progress.type ~= 'DOWNLOADING' then return end
-      -- child process writes directly to shared RAM
       shm.processed = progress.processed
       shm.total = progress.total
       shm.updated = 1
@@ -250,14 +232,6 @@ local function finish_progress_task(progress, message_dialog, get_confirm_cancel
   UIManager:close(message_dialog)
 end
 
---- Shows a message with progress updates in a dialog, while running the given `runnable` function.
---- Must be called from inside a function wrapped with `Trapper:wrap()`.
---- @generic T: any
---- @param message string The message to be shown on the dialog.
---- @param runnable fun(onProgress: fun(progress: { type: string, processed: number?, total: number? })): T The function to be ran while showing the dialog. Receives a callback to report progress.
---- @param onCancel fun()?: T An optional function to be called if the dialog is dismissed/cancelled.
---- @param onConfirmCancel (fun(any): any) | nil
---- @return T, boolean
 function LoadingDialog:showAndRunWithProgress(message, runnable, onCancel, onConfirmCancel)
   assert(Trapper:isWrapped(), "expected to be called inside a function wrapped with `Trapper:wrap()`")
 

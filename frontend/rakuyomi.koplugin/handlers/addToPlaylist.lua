@@ -5,7 +5,6 @@ local InfoMessage = require("ui/widget/infomessage")
 local _ = require("gettext+")
 local PlaylistDialog = require("PlaylistDialog")
 
---- @param manga Manga
 local function addToPlaylist(manga)
   PlaylistDialog:fetchAndShow(function(playlist)
     local r = Backend.addMangaToPlaylist(playlist.id, manga.source.id, manga.id)

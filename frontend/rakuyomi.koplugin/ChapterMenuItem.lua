@@ -12,24 +12,6 @@ local Size = require("ui/size")
 local TextWidget = require("ui/widget/textwidget")
 local Gesture = require("ui/gesturerange")
 
---- Single-line chapter item for ChapterListPopup.
---- Extends Button, adds post_text (after main text) and mandatory (right-aligned).
---- Tap calls menu:onMenuSelect(entry), hold calls menu:onMenuHold(entry).
---- @class ChapterMenuItem
---- @field padding any
---- @field font_size number?
---- @field infont_size number?
---- @field text string?
---- @field mandatory string?
---- @field post_text string?
---- @field mandatory_func fun():string?
---- @field mandatory_dim_func fun():boolean?
---- @field dim any
---- @field show_parent any
---- @field is_current boolean?
---- @field text_font_face string
---- @field mandatory_dim any
---- @field new any
 local ChapterMenuItem = Button:extend {
   name = "chapter_menu_item",
   text_font_face = "smallinfofont",

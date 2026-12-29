@@ -1,5 +1,3 @@
---- @param fields table
---- @return Chapter
 local function makeChapter(fields)
   local chapter = {
     source_id = 'test',

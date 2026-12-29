@@ -8,15 +8,12 @@ local ErrorDialog = require("ErrorDialog")
 local Menu = require("widgets/Menu")
 local Testing = require("testing")
 
---- @class Listing: { [any]: any }
---- @field on_return_callback fun(): nil
 local Listing = Menu:extend {
   is_enable_shortcut = false,
   is_popout = false,
   on_return_callback = nil,
 }
 
---- @param preserve_page boolean|nil
 function Listing:initMenu(preserve_page)
   self.width = Screen:getWidth()
   self.height = Screen:getHeight()
@@ -39,8 +36,6 @@ function Listing:onReturn()
   self:onClose()
 end
 
---- @param item_table table
---- @param empty_item_table table
 function Listing:updateListingItems(item_table, empty_item_table)
   if #item_table > 0 then
     self.item_table = item_table
@@ -57,8 +52,6 @@ function Listing:updateListingItems(item_table, empty_item_table)
   Menu.updateItems(self)
 end
 
---- @param text string
---- @return table
 function Listing.emptyItemTable(text)
   return {
     {
@@ -69,8 +62,6 @@ function Listing.emptyItemTable(text)
   }
 end
 
---- @param self table
---- @param on_error (fun()|nil)
 function Listing.persistSettings(self, on_error)
   local response = Backend.setSettings(self.settings)
   if response.type == 'ERROR' then
@@ -85,8 +76,6 @@ function Listing.persistSettings(self, on_error)
   self:updateItems()
 end
 
---- @param title string
---- @param on_remove fun()
 function Listing.showRemoveDialog(title, on_remove)
   local dialog
   dialog = ButtonDialog:new {
@@ -107,11 +96,6 @@ function Listing.showRemoveDialog(title, on_remove)
   UIManager:show(dialog)
 end
 
---- @param class table
---- @param fetch fun(): table
---- @param build_fields fun(body: any): table
---- @param on_return_callback fun(): nil
---- @param event string
 function Listing.fetchAndShow(class, fetch, build_fields, on_return_callback, event)
   local response = fetch()
   if ErrorDialog:showIfError(response) then return end

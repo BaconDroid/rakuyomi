@@ -1,9 +1,3 @@
--- All symbols defined here are present in KOReader's NerdFonts distribution.
--- It's slightly old, so searching for icons in their cheatsheet won't work.
--- The easiest way to find icons is to either use free Font Awesome codepoints (which
--- are usually the same), or to explore all glyphs manually in the font file.
---
--- Link to the font file: https://github.com/koreader/koreader-fonts/blob/master/nerdfonts/symbols.ttf
 return {
   FA_ARROW_UP          = "\u{F062}",
   FA_BELL              = "\u{F0F3}",

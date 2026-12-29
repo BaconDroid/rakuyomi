@@ -7,9 +7,6 @@ local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local Listing = require("widgets/Listing")
 
---- @class SourceListsListing: { [any]: any }
---- @field settings Settings
---- @field on_return_callback fun(): nil
 local SourceListsListing = Listing:extend {
   name = "source_lists_listing",
   title = _("Source lists"),
@@ -17,7 +14,6 @@ local SourceListsListing = Listing:extend {
   settings = nil,
 }
 
---- @type table<string, string>
 local SOURCE_LIST_TYPE_LABELS = {
   aidoku = "Aidoku",
   lnreader = "LNReader",
@@ -38,17 +34,11 @@ function SourceListsListing:init()
   self.paths = { 0 }
 end
 
---- Updates the menu item contents with the source lists information.
---- @private
 function SourceListsListing:updateItems()
   local source_lists = self.settings.source_lists or {}
-  -- post_text (the list type) is only rendered on single-line items
   self:updateListingItems(self:generateItemTable(source_lists), self:generateEmptyViewItemTable())
 end
 
---- @private
---- @param source_lists SourceList[]
---- @return table
 function SourceListsListing:generateItemTable(source_lists)
   local item_table = {}
   for index, source_list in ipairs(source_lists) do
@@ -63,20 +53,16 @@ function SourceListsListing:generateItemTable(source_lists)
   return item_table
 end
 
---- @private
 function SourceListsListing:generateEmptyViewItemTable()
   return Listing.emptyItemTable(_("No source lists configured.") .. " " .. _("Tap the top-left button to add one."))
 end
 
---- @private
 function SourceListsListing:onPrimaryMenuChoice(item)
   Listing.showRemoveDialog(item.source_list.url, function()
     self:removeSourceList(item.index)
   end)
 end
 
---- Opens the input dialog to add a new source list.
---- @private
 function SourceListsListing:showAddSourceList()
   local input_dialog
 
@@ -120,9 +106,6 @@ function SourceListsListing:showAddSourceList()
   input_dialog:onShowKeyboard()
 end
 
---- Lets the user pick the index format of the new source list.
---- @private
---- @param url string
 function SourceListsListing:chooseSourceListType(url)
   local dialog_context_menu
   local row = {}
@@ -141,9 +124,6 @@ function SourceListsListing:chooseSourceListType(url)
   UIManager:show(dialog_context_menu)
 end
 
---- @private
---- @param url string
---- @param source_type "aidoku"|"lnreader"|"mangayomi"|"keiyoushi"
 function SourceListsListing:addSourceList(url, source_type)
   self.settings.source_lists = self.settings.source_lists or {}
   table.insert(self.settings.source_lists, {
@@ -154,8 +134,6 @@ function SourceListsListing:addSourceList(url, source_type)
   self:persist()
 end
 
---- @private
---- @param index number
 function SourceListsListing:removeSourceList(index)
   table.remove(self.settings.source_lists, index)
 
@@ -166,8 +144,6 @@ function SourceListsListing:persist()
   Listing.persistSettings(self)
 end
 
---- Fetches the settings and shows the source lists.
---- @param onReturnCallback fun(): nil
 function SourceListsListing:fetchAndShow(onReturnCallback)
   Listing.fetchAndShow(SourceListsListing, Backend.getSettings, function(body)
     return { settings = body }

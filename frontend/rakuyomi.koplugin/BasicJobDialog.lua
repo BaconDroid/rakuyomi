@@ -3,33 +3,17 @@ local UIManager = require("ui/uimanager")
 local ErrorDialog = require("ErrorDialog")
 local _ = require("gettext+")
 
---- @class BasicJobDialog
---- @field job Job|nil
---- @field show_parent unknown|nil
---- @field cancellation_requested boolean
---- @field dismiss_callback fun()|nil
---- @field title string|nil
---- @field success_message string|nil
---- @field error_prefix string|nil
---- @field format_progress nil|fun(data: any):string|nil
---- @field extend any
---- @field new any
---- @field widget any
 local BasicJobDialog = {
     show_parent = nil,
-    -- The job.
     job = nil,
-    -- If cancellation was requested.
     cancellation_requested = false,
-    -- A callback to be called when dismissed.
     dismiss_callback = nil,
     title = nil,
     success_message = nil,
     error_prefix = nil,
     format_progress = nil,
-    -- Current active widget (InfoMessage or ProgressbarDialog)
     widget = nil,
-    widget_type = nil, -- 'info' or 'progress'
+    widget_type = nil,
     is_finished = false,
     errors = {},
 }
@@ -48,7 +32,6 @@ function BasicJobDialog:extend(o)
 end
 
 local function overrideInfoMessageDismissHandler(widget, new_dismiss_handler)
-    -- Override the default `onTapClose`/`onAnyKeyPressed` actions
     local originalOnTapClose = widget.onTapClose
     widget.onTapClose = function(messageSelf)
         new_dismiss_handler()
@@ -69,7 +52,6 @@ function BasicJobDialog:show()
 end
 
 function BasicJobDialog:updateProgress()
-    -- Unschedule any remaining update calls we might have.
     UIManager:unschedule(self.updateProgress)
 
     local state = self.job:poll()
@@ -178,7 +160,6 @@ function BasicJobDialog:onJobFinished(state)
 
     if state.type == 'SUCCESS' then
         if state.body and type(state.body) == 'table' then
-            -- Collect final errors if any
             for __, err in ipairs(state.body) do
                 table.insert(self.errors, err)
             end
@@ -209,7 +190,6 @@ function BasicJobDialog:onCancellationRequested()
     UIManager:nextTick(self.updateProgress, self)
 end
 
---- @private
 function BasicJobDialog:onDismiss()
     if self.dismiss_callback ~= nil then
         self.dismiss_callback()

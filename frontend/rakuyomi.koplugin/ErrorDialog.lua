@@ -5,8 +5,6 @@ local _ = require("gettext+")
 
 local ErrorDialog = {}
 
----@param message string
----@param try_refresh fun()?
 function ErrorDialog:show(message, try_refresh)
   local dialog
   dialog = try_refresh and ConfirmBox:new({
@@ -23,8 +21,6 @@ function ErrorDialog:show(message, try_refresh)
   UIManager:show(dialog)
 end
 
----@param response { type: string, message: string? }
----@return boolean
 function ErrorDialog:showIfError(response)
   if response.type ~= 'ERROR' then
     return false

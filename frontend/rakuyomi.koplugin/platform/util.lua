@@ -4,8 +4,6 @@ local C = ffi.C
 local UIManager = require('ui/uimanager')
 local util = {}
 
----@param operation string
----@param return_code number
 function util.must(operation, return_code)
   if return_code < 0 then
     error("failed to " .. operation .. ": " .. ffi.string(C.strerror(ffi.errno())))
@@ -14,10 +12,6 @@ function util.must(operation, return_code)
   return return_code
 end
 
---- Like must(), but for posix_spawn APIs that return the error code directly
---- (0 on success, positive errno on failure) instead of -1 + errno.
----@param operation string
----@param return_code number
 function util.must0(operation, return_code)
   if return_code ~= 0 then
     error("failed to " .. operation .. ": " .. ffi.string(C.strerror(return_code)))
@@ -30,14 +24,6 @@ local F_SETFL = 4
 local O_NONBLOCK = 0x4
 local POLLHUP = 0x10
 
----@class SubprocessOutputCapturer
----@diagnostic disable-next-line: undefined-doc-name
----@field stdout_pipe ffi.cdata*
----@diagnostic disable-next-line: undefined-doc-name
----@field stderr_pipe ffi.cdata*
----@field stdoutEof boolean Whether the stdout pipe already reported EOF.
----@field stderrEof boolean Whether the stderr pipe already reported EOF.
----@field pollTask (fun():nil)|nil The pending scheduled poll, if any.
 local SubprocessOutputCapturer = {}
 
 local function close_fd(pipe, index)
@@ -47,7 +33,6 @@ local function close_fd(pipe, index)
   end
 end
 
----@return SubprocessOutputCapturer
 function SubprocessOutputCapturer:new()
   local obj = {
     stdout_pipe = ffi.new("int[2]"),
@@ -60,7 +45,6 @@ function SubprocessOutputCapturer:new()
   util.must("create stdout pipe", C.pipe(obj.stdout_pipe))
   util.must("create stderr pipe", C.pipe(obj.stderr_pipe))
 
-  -- Set reading end to non-blocking
   util.must("set stdout non-blocking", C.fcntl(obj.stdout_pipe[0], F_SETFL, O_NONBLOCK))
   util.must("set stderr non-blocking", C.fcntl(obj.stderr_pipe[0], F_SETFL, O_NONBLOCK))
 
@@ -68,14 +52,10 @@ function SubprocessOutputCapturer:new()
 end
 
 function SubprocessOutputCapturer:setupParentProcess()
-  -- Close writing ends in parent
   C.close(self.stdout_pipe[1])
   C.close(self.stderr_pipe[1])
 end
 
----@param onStdout fun(contents: string):nil
----@param onStderr fun(contents: string):nil
----@param onEof fun(stream_name: string):nil  -- called when a pipe reaches EOF (subprocess exited)
 function SubprocessOutputCapturer:periodicallyPipeOutput(onStdout, onStderr, onEof)
   self:cancel_periodic_pipe_output()
 
@@ -95,8 +75,6 @@ function SubprocessOutputCapturer:periodicallyPipeOutput(onStdout, onStderr, onE
   UIManager:scheduleIn(0.5, task)
 end
 
---- Cancels the pending poll scheduled by `periodicallyPipeOutput`, if any.
----@return nil
 function SubprocessOutputCapturer:cancel_periodic_pipe_output()
   if self.pollTask then
     UIManager:unschedule(self.pollTask)
@@ -104,16 +82,11 @@ function SubprocessOutputCapturer:cancel_periodic_pipe_output()
   end
 end
 
---- Closes any read descriptor that is still open. Safe to call repeatedly and
---- after `pipeOutput` already closed a stream at EOF; later `pipeOutput` calls
---- find nothing to poll.
----@return nil
 function SubprocessOutputCapturer:close_pipes()
   close_fd(self.stdout_pipe, 0)
   close_fd(self.stderr_pipe, 0)
 end
 
----@return nil
 function SubprocessOutputCapturer:close_pipes_after_failed_spawn()
   close_fd(self.stdout_pipe, 0)
   close_fd(self.stderr_pipe, 0)
@@ -121,10 +94,6 @@ function SubprocessOutputCapturer:close_pipes_after_failed_spawn()
   close_fd(self.stderr_pipe, 1)
 end
 
----@param onStdout fun(contents: string):nil
----@param onStderr fun(contents: string):nil
----@param onEof fun(stream_name: string):nil  -- called once per stream when its pipe reaches EOF (subprocess exited)
----@return number bytes_read Total bytes delivered to the callbacks.
 function SubprocessOutputCapturer:pipeOutput(onStdout, onStderr, onEof)
   local buffer = ffi.new("char[?]", 1024)
   local fds = ffi.new("struct pollfd[2]")

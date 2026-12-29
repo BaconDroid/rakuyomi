@@ -120,9 +120,6 @@ local service_configs = {
     id = "mangabaka",
     oauth = true,
     fields = {
-      -- MangaBaka also accepts a Personal Access Token as a simpler
-      -- alternative to signing in via OAuth; the backend prefers the OAuth
-      -- access token when both are present.
       { key = "api_key", placeholder = _("Paste MangaBaka API Key (mb-...)") },
     },
   },
@@ -305,7 +302,6 @@ function TrackingSettings:init()
       table.insert(vertical_group, divider)
 
       if definition.service then
-        -- Add "Signed in as ..." username label below the divider
         local username_text = TextWidget:new {
           text = "",
           face = Font:getFace("scfont"),
@@ -360,7 +356,6 @@ function TrackingSettings:init()
         value = get_nested(self.settings, key)
       end
 
-      -- Resolve dynamic button title
       local btn_title = definition.title
       if type(btn_title) == "function" then
         btn_title = btn_title(self.settings)
@@ -447,8 +442,6 @@ function TrackingSettings:updateSetting(key, value)
   if ErrorDialog:showIfError(response) then return end
 end
 
---- Update the username label below a service divider.
---- @param service string
 function TrackingSettings:showUsername(service)
   local svc = self.settings[service]
   if not svc then return end
@@ -464,9 +457,6 @@ function TrackingSettings:showUsername(service)
   end
 end
 
---- Fetch username from API, save to settings, and update the label.
---- @param service string
---- @return string|nil username
 function TrackingSettings:fetchAndShowUsername(service)
   local response = Backend.getTrackingUser(service)
   if response.type == 'ERROR' then
@@ -475,19 +465,16 @@ function TrackingSettings:fetchAndShowUsername(service)
 
   local username = response.body and response.body.username
 
-  -- Update local settings cache
   local svc = self.settings[service] or {}
   if username then
     svc.username = username
   end
   self.settings[service] = svc
 
-  -- getTrackingUser reads the stored data, so there is nothing to save here.
   self:showUsername(service)
   return username
 end
 
---- Show usernames from settings, and fetch from API for services with token but no username.
 function TrackingSettings:fetchAllUsernames()
   local services = { "anilist", "myanimelist", "shikimori", "bangumi", "mangabaka" }
   for __, service in ipairs(services) do

@@ -50,32 +50,20 @@ local DGENERIC_ICON_SIZE = G_defaults:readSetting("DGENERIC_ICON_SIZE")
 local Font = require("ui/font")
 local SMALL_FONT_FACE = Font:getFace("smallffont")
 
---- @class ChapterListing : { [any]: any }
---- @field manga Manga
---- @field raw_chapters Chapter[]
---- @field chapters Chapter[]
---- @field langs BaseOption[]
---- @field chapter_sorting_mode ChapterSortingMode
---- @field preload_jobs {[string]: DownloadChapter}
 local ChapterListing = Listing:extend {
   name = "chapter_listing",
   title = _("Chapter listing"),
   align_baselines = true,
 
-  -- the manga we're listing
   manga = nil,
-  -- list of chapters
   raw_chapters = {},
   chapters = {},
   langs = {},
   langs_selected = {},
   chapter_sorting_mode = nil,
-  -- callback to be called when pressing the back button
   on_return_callback = nil,
-  -- scanlator filtering
   selected_scanlator = nil,
   available_scanlators = {},
-  -- keep track of preloads
   preload_count = 0,
   preload_jobs = nil,
 }
@@ -86,14 +74,11 @@ function ChapterListing:init()
     self:openMenu()
   end
 
-  -- `Menu.init` calls `updateItems()` before any chapters have been fetched, so
-  -- that pass is skipped and the first real render happens in `updateChapterList`.
   self._chapters_loaded = false
   self:initMenu(true)
 
   self.paths = { 0 }
 
-  -- we need to do this after updating
   self:updateChapterList()
 
   self.preload_jobs = {}
@@ -107,8 +92,6 @@ function ChapterListing:readSettings()
   return self.r_settings
 end
 
---- Fetches the cached chapter list from the backend and updates the menu items.
---- @param force boolean|nil fetch again even when chapters are loaded
 function ChapterListing:updateChapterList(force)
   self._chapters_loaded = true
 
@@ -132,7 +115,6 @@ function ChapterListing:updateChapterList(force)
     self.langs, self.langs_selected, self.chapters =
       chapterLanguages.load(self.raw_chapters, self.manga.source.id, self.manga.id)
 
-    -- Load / initialize language preferences only when it matters (2+ langs)
     if #self.langs >= 2 then
       self:patchTitleBar(#self.langs_selected)
       UIManager:setDirty(self.show_parent, "ui", self.dimen)
@@ -153,10 +135,7 @@ function ChapterListing:visibleChapters()
   return self._ordered_chapters or self.chapters
 end
 
---- @private
---- @param count_lang number
 function ChapterListing:patchTitleBar(count_lang)
-  -- custom
   local left_icon_size_ratio = self.title_bar.left_icon_size_ratio
 
   local left_icon_size = Screen:scaleBySize(DGENERIC_ICON_SIZE * left_icon_size_ratio)
@@ -206,19 +185,13 @@ function ChapterListing:patchTitleBar(count_lang)
       })
   end
 
-  --- [1] title
-  --- [2] bottom line
-  --- [3] left button
-  --- [4] right button
   if self.title_bar[3] ~= nil then
     self.title_bar[3] = self.title_bar.left_button
   end
 end
 
---- @private
 function ChapterListing:showSelectLanguage()
   local key = chapterLanguages.key(self.manga.source.id, self.manga.id)
-  ---@diagnostic disable-next-line: redundant-parameter
   local dialog = CheckboxDialog:new {
     title = _("Languages"),
     current = self.langs_selected,
@@ -242,7 +215,6 @@ function ChapterListing:showSelectLanguage()
   UIManager:show(dialog)
 end
 
--- Load saved scanlator preference from backend
 function ChapterListing:loadSavedScanlatorPreference()
   if self._scanlator_loaded then return end
   local response = Backend.getPreferredScanlator(self.manga.source.id, self.manga.id)
@@ -260,7 +232,6 @@ function ChapterListing:loadSavedScanlatorPreference()
   end
 end
 
--- Extract unique scanlators
 function ChapterListing:extractAvailableScanlators()
   local scanlators = {}
   local scanlator_set = {}
@@ -279,8 +250,6 @@ function ChapterListing:extractAvailableScanlators()
   self._scanlator_loaded = false
 end
 
---- Updates the menu item contents with the chapter information
---- @private
 function ChapterListing:updateItems()
   if not self._chapters_loaded then
     self.item_table = Listing.emptyItemTable(
@@ -309,8 +278,6 @@ function ChapterListing:updateItems()
   Menu.updateItems(self)
 end
 
---- @private
---- @param chapter Chapter
 function ChapterListing:createChapterItem(chapter)
   local item = ChapterListing.renderChapterItem(chapter, #self.langs >= 2, not self.selected_scanlator)
   item.chapter = chapter
@@ -321,7 +288,6 @@ function ChapterListing:createChapterItem(chapter)
   return item
 end
 
---- @private
 function ChapterListing:generateItemTableFromChapters()
   local item_table = {}
   local index_by_chapter_id = {}
@@ -338,9 +304,6 @@ function ChapterListing:generateItemTableFromChapters()
   return item_table
 end
 
---- Rebuilds the sorted/filtered item table only when the sort mode, language
---- selection, scanlator filter or chapter data changed.
---- @private
 function ChapterListing:ensureItemTable()
   local key = OrderedChapters.cacheKey(
     self.chapter_sorting_mode,
@@ -374,9 +337,6 @@ function ChapterListing:ensureItemTable()
   }
 end
 
---- Updates the cached menu entry of `chapter` when the listing cache exists.
---- @private
---- @param chapter Chapter
 function ChapterListing:refreshChapterItemCache(chapter)
   local cache = self._item_table_cache
   if cache == nil or self.item_table ~= cache.item_table or cache.source ~= self.chapters then
@@ -393,10 +353,6 @@ function ChapterListing:refreshChapterItemCache(chapter)
   cache.item_table[index] = self:createChapterItem(chapter)
 end
 
---- Re-renders only the menu entry of `chapter`, for actions that only change
---- its read/download state and cannot reorder or filter the listing.
---- @private
---- @param chapter Chapter
 function ChapterListing:updateChapterItem(chapter)
   if not self._chapters_loaded then
     self:updateItems()
@@ -417,9 +373,6 @@ function ChapterListing:updateChapterItem(chapter)
   Menu.updateItems(self)
 end
 
----@param chapter Chapter
----@param show_langs boolean
----@param show_scanlator boolean
 function ChapterListing.renderChapterItem(chapter, show_langs, show_scanlator)
   local text_parts = {}
   if chapter.volume_num ~= nil then
@@ -436,12 +389,10 @@ function ChapterListing.renderChapterItem(chapter, show_langs, show_scanlator)
 
   table.insert(text_parts, chapter.title)
 
-  -- Only show scanlator if not filtering by scanlator
   if chapter.scanlator ~= nil and show_scanlator then
     table.insert(text_parts, " (" .. chapter.scanlator .. ")")
   end
 
-  -- The text that shows to the right of the menu item
   local mandatory_parts = {}
   if chapter.read then
     table.insert(mandatory_parts, Icons.FA_BOOK)
@@ -488,14 +439,6 @@ local function showCancelled()
   UIManager:show(InfoMessage:new { text = _("Cancelled.") })
 end
 
---- Shows the chapter list for a given manga. Must be called from a function wrapped with `Trapper:wrap()`.
----
---- @param manga Manga
---- @param onReturnCallback fun(): nil
---- @param accept_cached_results? boolean If set, failing to refresh the list of chapters from the source
---- will not show an error. Defaults to false.
---- @param focus_chapter_id? string If set, the chapter listing will scroll to and highlight the chapter with this ID.
---- @return boolean
 function ChapterListing:fetchAndShow(manga, onReturnCallback, accept_cached_results, focus_chapter_id)
   accept_cached_results = accept_cached_results or false
 
@@ -526,7 +469,7 @@ function ChapterListing:fetchAndShow(manga, onReturnCallback, accept_cached_resu
     chapter_sorting_mode = settings.chapter_sorting_mode,
     accept_cached_results = accept_cached_results,
     on_return_callback = onReturnCallback,
-    covers_fullscreen = true, -- hint for UIManager:_repaint()
+    covers_fullscreen = true,
     page = self.page,
     preload_count = settings.preload_chapters,
   }
@@ -547,17 +490,13 @@ function ChapterListing:fetchAndShow(manga, onReturnCallback, accept_cached_resu
   return true
 end
 
---- @private
 function ChapterListing:onPrimaryMenuChoice(item)
-  ---@type Chapter
   local chapter = item.chapter
 
   self:openChapterOnReader(chapter)
 end
 
---- @private
 function ChapterListing:onContextMenuChoice(item)
-  ---@type Chapter
   local chapter = item.chapter
 
 
@@ -611,8 +550,6 @@ function ChapterListing:onContextMenuChoice(item)
   UIManager:show(dialog_context_menu)
 end
 
---- @private
---- @param chapter Chapter
 function ChapterListing:revokeChapter(chapter, hide_notify)
   Trapper:wrap(function()
     local revoke_chapter_response = LoadingDialog:showAndRun(
@@ -636,9 +573,6 @@ function ChapterListing:revokeChapter(chapter, hide_notify)
   end)
 end
 
---- @private
---- @param chapter Chapter
---- @param value boolean
 function ChapterListing:markChapterAs(chapter, value)
   Trapper:wrap(function()
     local toggle_mark_response = LoadingDialog:showAndRun(
@@ -650,12 +584,6 @@ function ChapterListing:markChapterAs(chapter, value)
 
     if ErrorDialog:showIfError(toggle_mark_response) then return end
 
-    -- Mirror the backend state (Database::mark_chapter_as_read): marking read
-    -- writes last_read = now, marking unread clears it. Keeping the in-memory
-    -- copy in sync matters because findLastRead picks the resume chapter from
-    -- `chapter.last_read or chapter.read` and the chapter info line also reads
-    -- `chapter.last_read`; otherwise a chapter just marked unread still counts
-    -- as read until the next full chapter refresh.
     if value then
       chapter.read = true
       chapter.last_read = os.time()
@@ -667,7 +595,6 @@ function ChapterListing:markChapterAs(chapter, value)
   end)
 end
 
---- @private
 function ChapterListing:onSwipe(arg, ges_ev)
   local direction = BD.flipDirectionIfMirroredUILayout(ges_ev.direction)
   if direction == "south" then
@@ -679,7 +606,6 @@ function ChapterListing:onSwipe(arg, ges_ev)
   Menu.onSwipe(self, arg, ges_ev)
 end
 
---- @private
 function ChapterListing:refreshChapters()
   Trapper:wrap(function()
     if not NetworkMgr:isConnected() then
@@ -702,10 +628,6 @@ function ChapterListing:refreshChapters()
   end)
 end
 
---- Synchronises the read state of `manga` with the other library entries from
---- a different source that have the same title, in both directions.
---- @param manga Manga
---- @param callback nil|function
 function ChapterListing:syncReadState(manga, callback)
   Trapper:wrap(function()
     local response = LoadingDialog:showAndRun(
@@ -730,9 +652,6 @@ function ChapterListing:syncReadState(manga, callback)
   end)
 end
 
---- @param manga Manga
---- @param read boolean mode mark read or unread
---- @param callback nil|function(number)
 function ChapterListing:openMarkDialog(manga, read, callback)
   local dialog
   dialog = InputDialog:new {
@@ -778,7 +697,6 @@ function ChapterListing:openMarkDialog(manga, read, callback)
   dialog:onShowKeyboard()
 end
 
---- @param errors DownloadError[]
 local function formatDownloadErrors(errors)
   return formatErrors(errors, function(err)
     return string.format(
@@ -790,11 +708,6 @@ local function formatDownloadErrors(errors)
   end)
 end
 
----@private
----@param chapter Chapter
----@param download_job DownloadChapter|nil
----@param callback fun(manga_path)
----@param retried boolean|nil Whether this call is the retry after a Wi-Fi reconnect.
 function ChapterListing:downloadChapter(chapter, download_job, callback, retried)
   Trapper:wrap(function()
     if chapter.file ~= nil then
@@ -803,8 +716,6 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
       end
       chapter.file = nil
     end
-    -- If the download job we have is already invalid (internet problems, for example),
-    -- spawn a new job before proceeding.
     if download_job == nil or (download_job.started and download_job:poll().type == 'ERROR') then
       download_job = DownloadChapter:new(chapter.source_id, chapter.manga_id, chapter.id, chapter.chapter_num)
     end
@@ -847,8 +758,6 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
 
     local show_progress = G_reader_settings:isTrue("rakuyomi_show_download_progress", true)
 
-    -- Created in the parent, not the worker: `onCancel` runs in the parent, and a
-    -- job id created inside the runnable never leaves the worker's table.
     local start_response = download_job:start()
     if start_response.type == 'ERROR' then
       ErrorDialog:show(start_response.message or _("Could not download chapter."))
@@ -868,8 +777,6 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
     end)
 
     if not dialog_ok then
-      -- Dialog setup can raise before the worker exists, leaving the job
-      -- started above unclaimed.
       download_job:requestCancellation()
 
       error(dialog_err, 0)
@@ -880,8 +787,6 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
     end
 
     if response == nil then
-      -- The worker died before returning, so `onCancel` never ran and the job
-      -- this function started is still downloading.
       download_job:requestCancellation()
 
       return
@@ -916,8 +821,6 @@ function ChapterListing:downloadChapter(chapter, download_job, callback, retried
   end)
 end
 
---- @private
---- @param chapter Chapter
 function ChapterListing:preloadChapters(chapter)
   local current_chapter_id = chapter.id
   for _ = 1, self.preload_count do
@@ -942,7 +845,7 @@ function ChapterListing:preloadChapters(chapter)
         preloadChapter.manga_id,
         preloadChapter.id,
         preloadChapter.chapter_num,
-        current_chapter_id -- current_chapter_id: chapter user is reading
+        current_chapter_id
       )
 
       local job_status = preload_job:start()
@@ -960,7 +863,6 @@ end
 
 function ChapterListing:prunePreloadJobs()
   for chapter_id, job in pairs(self.preload_jobs) do
-    ---@type SuccessfulResponse<DownloadChapterJobCompleted>|PendingResponse<unknown>|ErrorResponse
     local status = job:poll()
     if status.type == 'SUCCESS' or status.type == 'ERROR' then
       logger.info("Pruning finished preload job for chapter: ", chapter_id)
@@ -982,10 +884,6 @@ function ChapterListing:prunePreloadJobs()
   end
 end
 
---- @private
---- @param chapter Chapter
---- @param download_job DownloadChapter|nil
---- @param on_opened nil|fun(on_return_callback)
 function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
   if chapter.locked then
     UIManager:show(InfoMessage:new { text = _("Chapter is locked") })
@@ -999,7 +897,6 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
       UIManager:show(self)
     end
 
-    ---@param nextChapter Chapter
     local openChapter = function(nextChapter)
       if chapter.on_tmpfs then
         Trapper:wrap(function()
@@ -1013,10 +910,9 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
       self:openChapterOnReader(nextChapter, nextChapterDownloadJob)
     end
 
-    ---@param no_as_read boolean
     local onEndOfBookCallback = function(no_as_read)
       if not no_as_read then
-        chapter.read = true -- good man
+        chapter.read = true
       end
       Trapper:wrap(function()
         if not no_as_read then
@@ -1069,7 +965,6 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
       )
     end)
 
-    --- Manga is shown to user here.
     MangaReader:show({
       path = manga_path,
       on_end_of_book_callback = onEndOfBookCallback,
@@ -1109,7 +1004,6 @@ function ChapterListing:openChapterOnReader(chapter, download_job, on_opened)
   end)
 end
 
---- @private
 function ChapterListing:openMenu()
   local dialog
 
@@ -1207,7 +1101,6 @@ function ChapterListing:openMenu()
       })
   end
 
-  -- Add scanlator filter button if multiple scanlators exist
   if #self.available_scanlators > 1 then
     local scanlator_text = self.selected_scanlator and
         (Icons.FA_FILTER .. " " .. _("Group") .. ": " .. self.selected_scanlator) or
@@ -1281,7 +1174,6 @@ function ChapterListing:readContinue(nextChapter)
   end
 end
 
--- Scanlator selection dialog with persistence
 function ChapterListing:showScanlatorDialog()
   local dialog
   local buttons = {}
@@ -1297,7 +1189,6 @@ function ChapterListing:showScanlatorDialog()
     UIManager:show(InfoMessage:new { text = message, timeout = 1 })
   end
 
-  -- Show All option
   table.insert(buttons, {
     {
       text = self.selected_scanlator == nil and Icons.FA_CHECK .. " " .. _("Show All") or " " .. _("Show All"),
@@ -1307,7 +1198,6 @@ function ChapterListing:showScanlatorDialog()
     }
   })
 
-  -- Individual scanlators
   for __, scanlator in ipairs(self.available_scanlators) do
     local is_selected = self.selected_scanlator == scanlator
     local text = is_selected and (Icons.FA_CHECK .. " " .. scanlator) or scanlator
@@ -1385,7 +1275,6 @@ function ChapterListing:createDownloadJob(amount)
   })
 end
 
---- @private
 function ChapterListing:_showDownloadJobDialog(job, fallback_message)
   if not job then
     UIManager:show(InfoMessage:new {
@@ -1396,7 +1285,6 @@ function ChapterListing:_showDownloadJobDialog(job, fallback_message)
     return
   end
 
-  ---@diagnostic disable-next-line: undefined-field
   local dialog = DownloadUnreadChaptersJobDialog:new({
     show_parent = self,
     job = job,
@@ -1408,8 +1296,6 @@ function ChapterListing:_showDownloadJobDialog(job, fallback_message)
   dialog:show()
 end
 
---- Opens the dialog for downloading specific chapters by number or range (e.g. "1-4, 10, 12").
---- @return nil
 function ChapterListing:onDownloadSpecificChapters()
   local input_dialog
   input_dialog = InputDialog:new {

@@ -46,12 +46,6 @@ async fn update_settings(
     let mut chapter_storage = chapter_storage.lock().await;
     let mut settings = settings.lock().await;
 
-    // Accept the new directory before persisting anything: writing the path to
-    // disk first leaves the backend on the old directory until restart.
-    //
-    // A cleared `storage_path` means the default folder, which is what startup
-    // resolves it to; skipping the update would leave the runtime on the old
-    // custom path until the next restart.
     let default_path = settings_path.parent().map(|home| home.join("downloads"));
     let requested_path = updateable_settings
         .storage_path()
@@ -71,10 +65,6 @@ async fn update_settings(
 
     if let Err(err) = usecases::update_settings(&mut settings, &settings_path, updateable_settings)
     {
-        // Nothing was persisted, so the running backend must not keep the new
-        // directory either. Restoring the path must not depend on its RAM
-        // remount succeeding: an unsaved directory strands every chapter written
-        // before the restart, while losing RAM only costs a remount.
         if requested_path.is_some() {
             if let Err(remount) = chapter_storage.set_downloads_folder_path(previous_path.clone()) {
                 log::error!(
@@ -288,7 +278,6 @@ async fn poll_oauth_status(
                     }
                 }
 
-                // Fetch username right away while we have the fresh token
                 match usecases::get_tracking_user_info(&mut snapshot, tracking_service).await {
                     Ok(_) => {
                         log::info!("Fetched tracking username after OAuth");

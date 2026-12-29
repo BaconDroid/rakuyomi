@@ -99,7 +99,6 @@ fn cpu_usage_snapshot() -> Result<(u64, u64), String> {
         return Err("not enough fields in /proc/stat cpu line".into());
     }
 
-    // user + nice + system + idle + iowait + irq + softirq + steal
     let total: u64 = parts.iter().sum();
     let idle = parts[3];
 
@@ -233,7 +232,6 @@ async fn system_stats(
             (0, 0)
         });
 
-    // Storage path: settings.storage_path or default
     let storage = read_filesystem_info(&downloads_path)
         .map_err(|e| crate::AppError::Other(anyhow::anyhow!("failed to stat storage: {e}")))?;
 

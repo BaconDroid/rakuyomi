@@ -27,21 +27,21 @@ pub enum HttpMethod {
 }
 
 pub fn register_net_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
-    register_wasm_function!(linker, "net", "init", init)?; // OK
-    register_wasm_function!(linker, "net", "send", send)?; // OK
-    register_wasm_function!(linker, "net", "send_all", send_all)?; // OK
-    register_wasm_function!(linker, "net", "set_url", set_url)?; // OK
-    register_wasm_function!(linker, "net", "set_header", set_header)?; // OK
-    register_wasm_function!(linker, "net", "set_body", set_body)?; // OK
-    register_wasm_function!(linker, "net", "set_timeout", set_timeout)?; // OK
-    register_wasm_function!(linker, "net", "data_len", data_len)?; // OK
-    register_wasm_function!(linker, "net", "read_data", read_data)?; // OK
-    register_wasm_function!(linker, "net", "get_url", get_url)?; // OK
-    register_wasm_function!(linker, "net", "get_image", get_image)?; // OK
-    register_wasm_function!(linker, "net", "get_status_code", get_status_code)?; // OK
-    register_wasm_function!(linker, "net", "get_header", get_header)?; // OK
-    register_wasm_function!(linker, "net", "html", html)?; // OK
-    register_wasm_function!(linker, "net", "set_rate_limit", set_rate_limit)?; // OK
+    register_wasm_function!(linker, "net", "init", init)?;
+    register_wasm_function!(linker, "net", "send", send)?;
+    register_wasm_function!(linker, "net", "send_all", send_all)?;
+    register_wasm_function!(linker, "net", "set_url", set_url)?;
+    register_wasm_function!(linker, "net", "set_header", set_header)?;
+    register_wasm_function!(linker, "net", "set_body", set_body)?;
+    register_wasm_function!(linker, "net", "set_timeout", set_timeout)?;
+    register_wasm_function!(linker, "net", "data_len", data_len)?;
+    register_wasm_function!(linker, "net", "read_data", read_data)?;
+    register_wasm_function!(linker, "net", "get_url", get_url)?;
+    register_wasm_function!(linker, "net", "get_image", get_image)?;
+    register_wasm_function!(linker, "net", "get_status_code", get_status_code)?;
+    register_wasm_function!(linker, "net", "get_header", get_header)?;
+    register_wasm_function!(linker, "net", "html", html)?;
+    register_wasm_function!(linker, "net", "set_rate_limit", set_rate_limit)?;
 
     Ok(())
 }
@@ -50,10 +50,7 @@ enum ResultContext {
     Success,
     InvalidDescriptor,
     InvalidMethod,
-    // InvalidHtml,
-    // InvalidBufferSize,
     MissingData,
-    // MissingUrl,
     RequestError,
     FailedMemoryWrite,
     NotAnImage,
@@ -109,8 +106,6 @@ fn init(mut caller: Caller<'_, WasmStore>, method: i32) -> FFIResult {
     };
     let wasm_store = caller.data_mut();
 
-    // TODO maybe also return a mut reference in create_request to building state?
-    // should help with type safety down below. or maybe not idk ig its fine
     let request_descriptor = wasm_store.create_request();
     let Some(request) = get_building_request(wasm_store, request_descriptor).ok() else {
         return ResultContext::FailedMemoryWrite.into();
@@ -277,9 +272,9 @@ fn set_rate_limit(
     let store = caller.data_mut();
 
     let time_unit = match unit {
-        0 => 1,    // seconds
-        1 => 60,   // minutes
-        2 => 3600, // hours
+        0 => 1,
+        1 => 60,
+        2 => 3600,
         _ => 0,
     };
 

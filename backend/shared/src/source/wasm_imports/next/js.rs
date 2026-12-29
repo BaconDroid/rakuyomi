@@ -33,7 +33,6 @@ pub fn register_js_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
 type FFIResult = Result<i32>;
 
 enum ResultContext {
-    // Success,
     #[allow(clippy::enum_variant_names)]
     MissingResult,
     InvalidContext,
