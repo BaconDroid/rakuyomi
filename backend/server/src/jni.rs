@@ -10,6 +10,7 @@
 //! * `RakuyomiServer.nativeIsRunning()` to check whether a server is
 //!   currently alive in this process.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use std::time::Duration;
@@ -189,18 +190,18 @@ pub async fn bridge_net_send(
     })
 }
 
-static LOG_QUEUE: OnceLock<StdMutex<Vec<String>>> = OnceLock::new();
+static LOG_QUEUE: OnceLock<StdMutex<VecDeque<String>>> = OnceLock::new();
 
-fn log_queue() -> &'static StdMutex<Vec<String>> {
-    LOG_QUEUE.get_or_init(|| StdMutex::new(Vec::new()))
+fn log_queue() -> &'static StdMutex<VecDeque<String>> {
+    LOG_QUEUE.get_or_init(|| StdMutex::new(VecDeque::new()))
 }
 
 pub fn push_log(log: String) {
     if let Ok(mut queue) = log_queue().lock() {
-        queue.push(log);
+        queue.push_back(log);
         // Keep only last 1000 logs for safety
         if queue.len() > 1000 {
-            queue.remove(0);
+            queue.pop_front();
         }
     }
 }
@@ -305,11 +306,7 @@ pub extern "system" fn Java_git_shin_rakuyomi_1bridge_RakuyomiServer_nativeStart
     // where Unix domain sockets are not available across processes.
     std::env::set_var("RAKUYOMI_TCP_PORT", port.to_string());
 
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("rakuyomi-jni")
-        .build()
-    {
+    let runtime = match crate::build_runtime("rakuyomi-jni") {
         Ok(rt) => rt,
         Err(e) => {
             error!("failed to build tokio runtime: {e}");
@@ -397,7 +394,7 @@ pub extern "system" fn Java_git_shin_rakuyomi_1bridge_RakuyomiServer_nativePollL
         if queue.is_empty() {
             return std::ptr::null_mut();
         }
-        let all_logs = queue.join(";");
+        let all_logs = queue.make_contiguous().join(";");
         queue.clear();
         all_logs
     } else {

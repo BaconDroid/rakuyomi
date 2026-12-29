@@ -64,11 +64,28 @@ impl From<DomainSourceInformation> for SourceInformation {
 }
 
 #[derive(Serialize)]
+pub struct MangaSourceInformation {
+    id: String,
+    name: String,
+    languages: Vec<String>,
+}
+
+impl From<DomainSourceInformation> for MangaSourceInformation {
+    fn from(value: DomainSourceInformation) -> Self {
+        Self {
+            id: value.id.value().clone(),
+            name: value.name,
+            languages: value.languages,
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct Manga {
     // FIXME maybe both `id` and `source_id` should be encoded into a single field
     // imo it makes more sense from the frontend perspective
     id: String,
-    source: SourceInformation,
+    source: MangaSourceInformation,
     title: String,
     unread_chapters_count: Option<usize>,
     last_read: Option<i64>,
@@ -140,5 +157,31 @@ impl From<DomainChapter> for Chapter {
             lang: chapter_information.lang,
             on_tmpfs,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::model::SourceId;
+
+    #[test]
+    fn manga_source_information_omits_source_management_fields() {
+        let source = MangaSourceInformation::from(DomainSourceInformation {
+            id: SourceId::new("source".into()),
+            name: "Source".into(),
+            version: serde_json::json!(1),
+            languages: vec!["en".into()],
+            source_of_source: Some("https://example.org/repo".into()),
+        });
+
+        assert_eq!(
+            serde_json::to_value(source).unwrap(),
+            serde_json::json!({
+                "id": "source",
+                "name": "Source",
+                "languages": ["en"],
+            })
+        );
     }
 }
