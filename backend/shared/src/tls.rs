@@ -84,10 +84,6 @@ pub fn client_builder() -> reqwest::ClientBuilder {
     client_builder_for_proxy(proxy.as_deref())
 }
 
-pub(crate) fn client_builder_with_proxy(proxy: Option<&str>) -> reqwest::ClientBuilder {
-    client_builder_for_proxy(proxy)
-}
-
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct ClientKey {
     proxy: Option<String>,

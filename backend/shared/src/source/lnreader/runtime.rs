@@ -3,7 +3,6 @@ use base64::Engine;
 use rquickjs::{Context, Ctx, Exception, Function, Promise, Runtime};
 use serde_json::{json, Value};
 use std::{
-    cell::RefCell,
     collections::HashMap,
     io::Write as _,
     sync::{
@@ -405,24 +404,8 @@ fn host_fetch(ctx: Ctx<'_>, url: String, init_json: String) -> rquickjs::Result<
 }
 
 fn worker_client() -> Result<reqwest::Client> {
-    thread_local! {
-        static CLIENT: RefCell<Option<(Option<String>, reqwest::Client)>> = const { RefCell::new(None) };
-    }
-    let proxy = crate::tls::proxy_url();
-    CLIENT.with(|cell| {
-        let mut cell = cell.borrow_mut();
-        if let Some((cached_proxy, client)) = cell.as_ref() {
-            if *cached_proxy == proxy {
-                return Ok(client.clone());
-            }
-        }
-        let client = crate::tls::client_builder_with_proxy(proxy.as_deref())
-            .timeout(Duration::from_secs(60))
-            .build()
-            .context("failed to build HTTP client")?;
-        *cell = Some((proxy, client.clone()));
-        Ok(client)
-    })
+    crate::tls::shared_client(Duration::from_secs(60), None, None)
+        .context("failed to build HTTP client")
 }
 
 fn do_fetch(url: String, init_json: &str) -> Result<String> {

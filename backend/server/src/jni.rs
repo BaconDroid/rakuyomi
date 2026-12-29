@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 use crate::listener::pick_listener;
 
 /// How long to wait for the server to drain before forcefully shutting down.
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Helper for graceful shutdown: a oneshot channel where the sender
 /// triggers the server to stop.
@@ -369,10 +369,9 @@ pub extern "system" fn Java_git_shin_rakuyomi_1bridge_RakuyomiServer_nativeStop<
     }
 
     // Best-effort: wait for graceful shutdown, then abort.
-    let timeout = SHUTDOWN_TIMEOUT.min(Duration::from_secs(2));
-    let _ = server
-        .runtime
-        .block_on(async { tokio::time::timeout(timeout, &mut server.server_handle).await });
+    let _ = server.runtime.block_on(async {
+        tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut server.server_handle).await
+    });
 
     // If the server task didn't exit in time, abort it.
     server.server_handle.abort();

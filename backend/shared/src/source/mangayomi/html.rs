@@ -69,13 +69,6 @@ impl MangaYomiDom {
         Some((doc_id, handle, node))
     }
 
-    /// The document root element handle (the `<html>` element). `parse`
-    /// registers the root as handle 0, so this is constant per document.
-    pub fn root(&self, doc_id: usize) -> Option<usize> {
-        self.documents.get(doc_id)?;
-        Some(0)
-    }
-
     /// The `<html>` element node of `doc_id`, mirroring the `documentElement`
     /// MangaYomi uses as the context node for document-level XPath queries.
     pub fn html_root(&self, doc_id: usize) -> Option<NodeRef<'_>> {
