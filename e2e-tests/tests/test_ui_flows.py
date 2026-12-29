@@ -60,12 +60,27 @@ async def test_search_view_modes_toggle(koreader_driver: KOReaderDriver):
     await koreader_driver.open_library_view()
     await open_search(koreader_driver, "houseki no kuni")
 
-    for expected in ("cover", "grid"):
-        await click_icon(koreader_driver, "column.two")
-        event = await koreader_driver.wait_for_event("search_view_mode_changed", timeout=15)
-        assert event["params"]["mode"] == expected
+    base_items = await items_on_top(koreader_driver)
+    assert len(base_items) > 1
+    assert all(not item.get("manga_cover") for item in base_items)
 
-    assert len(await items_on_top(koreader_driver)) > 1
+    await click_icon(koreader_driver, "column.two")
+    event = await koreader_driver.wait_for_event("search_view_mode_changed", timeout=15)
+    assert event["params"]["mode"] == "cover"
+    cover_items = await items_on_top(koreader_driver)
+    assert len(cover_items) > 1
+    assert all(item.get("manga_cover") for item in cover_items)
+
+    await click_icon(koreader_driver, "column.two")
+    event = await koreader_driver.wait_for_event("search_view_mode_changed", timeout=15)
+    assert event["params"]["mode"] == "grid"
+    grid_items = await items_on_top(koreader_driver)
+    rows: dict[int, int] = {}
+    for item in grid_items:
+        rect = ui.bounds(item)
+        assert rect is not None
+        rows[rect.y] = rows.get(rect.y, 0) + 1
+    assert max(rows.values()) > 1
 
 
 async def test_manga_details_from_search(koreader_driver: KOReaderDriver):

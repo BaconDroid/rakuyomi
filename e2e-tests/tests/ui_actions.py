@@ -4,6 +4,8 @@ from typing import Any, Callable
 from . import ui
 from .koreader_driver import KOReaderDriver
 
+Finder = Callable[[dict[str, Any]], dict[str, Any] | None]
+
 
 async def dump_tree(driver: KOReaderDriver) -> Any:
     return ui.parse(await driver.request_ui_contents())
@@ -22,12 +24,37 @@ async def wait_for_dump(
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
-        contents = await driver.request_ui_contents()
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError(f"timed out waiting for {description}")
+        contents = await driver.request_ui_contents(timeout=remaining)
+        if loop.time() > deadline:
+            raise TimeoutError(f"timed out waiting for {description}")
         if predicate(contents):
             return contents
-        if loop.time() >= deadline:
+        await asyncio.sleep(min(0.25, max(0.0, deadline - loop.time())))
+
+
+async def wait_for_node(
+    driver: KOReaderDriver,
+    finder: Finder,
+    description: str,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
             raise TimeoutError(f"timed out waiting for {description}")
-        await asyncio.sleep(0.25)
+        contents = await driver.request_ui_contents(timeout=remaining)
+        if loop.time() > deadline:
+            raise TimeoutError(f"timed out waiting for {description}")
+        top = ui.top_window(ui.parse(contents))
+        node = finder(top) if top is not None else None
+        if node is not None:
+            return node
+        await asyncio.sleep(min(0.25, max(0.0, deadline - loop.time())))
 
 
 async def wait_for_text(driver: KOReaderDriver, text: str, timeout: float = 30.0) -> str:
@@ -40,16 +67,7 @@ async def wait_for_text(driver: KOReaderDriver, text: str, timeout: float = 30.0
 
 
 async def wait_for_editable(driver: KOReaderDriver, timeout: float = 15.0) -> dict[str, Any]:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while True:
-        top = await top_window_tree(driver)
-        node = ui.find_editable(top) if top is not None else None
-        if node is not None:
-            return node
-        if loop.time() >= deadline:
-            raise TimeoutError("timed out waiting for a text input")
-        await asyncio.sleep(0.25)
+    return await wait_for_node(driver, ui.find_editable, "a text input", timeout)
 
 
 async def click_node(driver: KOReaderDriver, node: dict[str, Any], hold: float = 0.0) -> None:
@@ -65,31 +83,23 @@ async def click_text(
     hold: float = 0.0,
     timeout: float = 15.0,
 ) -> None:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while True:
-        top = await top_window_tree(driver)
-        node = ui.find_text(top, text, exact=exact) if top is not None else None
-        if node is not None:
-            await click_node(driver, node, hold=hold)
-            return
-        if loop.time() >= deadline:
-            raise TimeoutError(f"timed out waiting for a widget with text {text!r}")
-        await asyncio.sleep(0.25)
+    node = await wait_for_node(
+        driver,
+        lambda top: ui.find_text(top, text, exact=exact),
+        f"a widget with text {text!r}",
+        timeout,
+    )
+    await click_node(driver, node, hold=hold)
 
 
 async def click_icon(driver: KOReaderDriver, icon: str, timeout: float = 15.0) -> None:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while True:
-        top = await top_window_tree(driver)
-        node = ui.find_icon(top, icon) if top is not None else None
-        if node is not None:
-            await click_node(driver, node)
-            return
-        if loop.time() >= deadline:
-            raise TimeoutError(f"timed out waiting for an icon button {icon!r}")
-        await asyncio.sleep(0.25)
+    node = await wait_for_node(
+        driver,
+        lambda top: ui.find_icon(top, icon),
+        f"an icon button {icon!r}",
+        timeout,
+    )
+    await click_node(driver, node)
 
 
 async def open_search(driver: KOReaderDriver, query: str) -> None:
