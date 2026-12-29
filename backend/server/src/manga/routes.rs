@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State as StateExtractor};
@@ -1001,8 +1001,14 @@ async fn set_tracking_dates(
     Ok(Json(()))
 }
 
-static TRACKING_SYNC_TOKENS: LazyLock<Arc<Mutex<HashMap<String, CancellationToken>>>> =
-    LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
+static TRACKING_SYNC_STATE: LazyLock<StdMutex<HashMap<String, bool>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn lock_sync_state() -> std::sync::MutexGuard<'static, HashMap<String, bool>> {
+    TRACKING_SYNC_STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn spawn_tracking_sync_after_local_update(
     database: Arc<shared::database::Database>,
@@ -1010,46 +1016,70 @@ fn spawn_tracking_sync_after_local_update(
     settings_path: std::path::PathBuf,
     manga_id: MangaId,
 ) {
-    let manga_key = format!("{}:{}", manga_id.source_id().value(), manga_id.value());
-
-    tokio::spawn(async move {
-        // Cancel any previous pending sync for this manga
-        let tokens = TRACKING_SYNC_TOKENS.clone();
-        let mut map = tokens.lock().await;
-        if let Some(old_token) = map.get(&manga_key) {
-            old_token.cancel();
+    let source_id = manga_id.source_id().value();
+    let key = format!("{}:{source_id}:{}", source_id.len(), manga_id.value());
+    spawn_coalesced(key, Duration::from_millis(500), move || {
+        let database = database.clone();
+        let settings = settings.clone();
+        let settings_path = settings_path.clone();
+        let manga_id = manga_id.clone();
+        async move {
+            let manga_id = manga_id.clone();
+            let mut snapshot = settings.lock().await.clone();
+            if !snapshot.tracking_auto_sync {
+                return;
+            }
+            if let Err(err) =
+                usecases::sync_manga_tracking_push(&database, &mut snapshot, &manga_id).await
+            {
+                let id = manga_id.value();
+                warn!("tracking auto-sync failed for {:?}: {err:#}", id);
+            } else {
+                let _ = save_tracking_snapshot(&settings, &settings_path, &snapshot).await;
+            }
         }
-        let token = CancellationToken::new();
-        map.insert(manga_key.clone(), token.clone());
-        drop(map);
-
-        // Small delay to debounce rapid successive calls
-        tokio::select! {
-            _ = token.cancelled() => return,
-            _ = tokio::time::sleep(Duration::from_millis(500)) => {},
-        }
-
-        let mut snapshot = settings.lock().await.clone();
-        if !snapshot.tracking_auto_sync {
-            let mut map = tokens.lock().await;
-            map.remove(&manga_key);
-            return;
-        }
-
-        if let Err(err) =
-            usecases::sync_manga_tracking_push(&database, &mut snapshot, &manga_id).await
-        {
-            warn!(
-                "tracking auto-sync failed for {:?}: {err:#}",
-                manga_id.value()
-            );
-        } else {
-            let _ = save_tracking_snapshot(&settings, &settings_path, &snapshot).await;
-        }
-
-        let mut map = tokens.lock().await;
-        map.remove(&manga_key);
     });
+}
+
+fn spawn_coalesced<F, Fut>(key: String, debounce: Duration, mut run: F)
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let mut map = lock_sync_state();
+    if map.insert(key.clone(), true).is_some() {
+        return;
+    }
+    map.insert(key.clone(), false);
+    drop(map);
+    let cleanup = Cleanup { key, armed: true };
+    tokio::spawn(async move {
+        let mut cleanup = cleanup;
+        loop {
+            tokio::time::sleep(debounce).await;
+            lock_sync_state().insert(cleanup.key.clone(), false);
+            run().await;
+            let mut map = lock_sync_state();
+            if !map.remove(&cleanup.key).unwrap_or(false) {
+                cleanup.armed = false;
+                return;
+            }
+            map.insert(cleanup.key.clone(), false);
+        }
+    });
+}
+
+struct Cleanup {
+    key: String,
+    armed: bool,
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if self.armed {
+            lock_sync_state().remove(&self.key);
+        }
+    }
 }
 
 type CancelTokenStore =
@@ -1108,4 +1138,36 @@ where
     request_cancellation_handle.abort();
 
     result
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn tracking_sync_worker_coalesces_and_reruns_sequentially() {
+    use tokio::sync::mpsc;
+
+    let key = "test:coalesce".to_string();
+    lock_sync_state().remove(&key);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut runs = 0;
+    let run = move || {
+        runs += 1;
+        let (n, tx) = (runs, tx.clone());
+        async move {
+            tx.send(n).unwrap();
+            if n == 1 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    };
+    spawn_coalesced(key.clone(), Duration::from_millis(10), run);
+    spawn_coalesced(key.clone(), Duration::ZERO, || async {});
+    spawn_coalesced(key.clone(), Duration::ZERO, || async {});
+    assert_eq!(rx.recv().await, Some(1));
+    spawn_coalesced(key.clone(), Duration::ZERO, || async {});
+    spawn_coalesced(key.clone(), Duration::ZERO, || async {});
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(rx.try_recv().is_err());
+    assert_eq!(rx.recv().await, Some(2));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(lock_sync_state().is_empty() && rx.try_recv().is_err());
 }

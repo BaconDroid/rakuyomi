@@ -1,8 +1,10 @@
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     net::SocketAddr,
     path::Path,
-    sync::LazyLock,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -52,7 +54,32 @@ pub(crate) fn parse_iso8601_timestamp(value: &str) -> Option<i64> {
 }
 
 pub async fn has_internet_connection() -> bool {
-    try_connecting_to_cloudflare().await.is_ok()
+    static CACHE: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+    cached_probe(
+        &CACHE,
+        Duration::from_secs(10),
+        try_connecting_to_cloudflare(),
+        Instant::now,
+    )
+    .await
+}
+
+async fn cached_probe(
+    cache: &Mutex<Option<Instant>>,
+    ttl: Duration,
+    probe: impl Future<Output = Result<()>>,
+    now: impl Fn() -> Instant,
+) -> bool {
+    if (*cache.lock().unwrap_or_else(|e| e.into_inner()))
+        .is_some_and(|at| now().saturating_duration_since(at) < ttl)
+    {
+        return true;
+    }
+    let ok = probe.await.is_ok();
+    if ok {
+        *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
+    }
+    ok
 }
 
 async fn try_connecting_to_cloudflare() -> Result<()> {
@@ -810,5 +837,18 @@ mod tests {
     fn test_get_image_src_no_match() {
         let result = get_image_src(None, |_| None);
         assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn connectivity_probe_caches_success_only_within_ttl() {
+        let cache = Mutex::new(None);
+        let now = std::cell::Cell::new(Instant::now());
+        let clock = || now.get();
+        let ttl = Duration::from_secs(10);
+        assert!(cached_probe(&cache, ttl, async { Ok(()) }, clock).await);
+        assert!(cached_probe(&cache, ttl, async { Err(anyhow!("offline")) }, clock).await);
+        now.set(now.get() + ttl);
+        assert!(!cached_probe(&cache, ttl, async { Err(anyhow!("offline")) }, clock).await);
+        assert!(cached_probe(&cache, ttl, async { Ok(()) }, clock).await);
     }
 }

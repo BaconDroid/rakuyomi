@@ -282,12 +282,12 @@ pub(crate) fn require_setting<'a>(
 }
 
 pub(crate) fn build_client() -> reqwest::Client {
-    crate::tls::client_builder()
-        .user_agent("rakuyomi/1.0")
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .expect("tracking HTTP client should build")
+    crate::tls::shared_client(
+        std::time::Duration::from_secs(30),
+        Some(std::time::Duration::from_secs(10)),
+        Some("rakuyomi/1.0"),
+    )
+    .expect("tracking HTTP client should build")
 }
 
 pub(crate) fn with_basic_auth(
