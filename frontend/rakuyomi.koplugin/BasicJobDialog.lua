@@ -1,7 +1,10 @@
+local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local ErrorDialog = require("ErrorDialog")
 local _ = require("gettext+")
+-- KOReader's own translations, for the buttons its dialogs have as well.
+local koreader_gettext = require("gettext")
 
 --- @class BasicJobDialog
 --- @field job Job|nil
@@ -11,6 +14,7 @@ local _ = require("gettext+")
 --- @field title string|nil
 --- @field success_message string|nil
 --- @field error_prefix string|nil
+--- @field cancel_message string|nil Asked before cancelling.
 --- @field format_progress nil|fun(data: any):string|nil
 --- @field extend any
 --- @field new any
@@ -26,10 +30,13 @@ local BasicJobDialog = {
     title = nil,
     success_message = nil,
     error_prefix = nil,
+    cancel_message = nil,
     format_progress = nil,
     -- Current active widget (InfoMessage or ProgressbarDialog)
     widget = nil,
     widget_type = nil, -- 'info' or 'progress'
+    -- The confirmation asked by the InfoMessage, if open (ProgressbarDialog handles its own).
+    confirm_box = nil,
     is_finished = false,
     errors = {},
 }
@@ -47,26 +54,9 @@ function BasicJobDialog:extend(o)
     return o
 end
 
-local function overrideInfoMessageDismissHandler(widget, new_dismiss_handler)
-    -- Override the default `onTapClose`/`onAnyKeyPressed` actions
-    local originalOnTapClose = widget.onTapClose
-    widget.onTapClose = function(messageSelf)
-        new_dismiss_handler()
-
-        originalOnTapClose(messageSelf)
-    end
-
-    local originalOnAnyKeyPressed = widget.onAnyKeyPressed
-    widget.onAnyKeyPressed = function(messageSelf)
-        new_dismiss_handler()
-
-        originalOnAnyKeyPressed(messageSelf)
-    end
-end
-
 --- @param data any
 --- @return number|nil total The amount of work, or `nil` if it is not known (yet).
-local function getTotal(data)
+local function get_total(data)
     local total = data and (data.total or data.progress_max)
     if type(total) == 'number' and total > 0 then
         return total
@@ -75,7 +65,7 @@ end
 
 --- @param data any
 --- @return number|nil done Refresh jobs report `current`, chapter downloads report `downloaded`.
-local function getDone(data)
+local function get_done(data)
     return data and (data.current or data.downloaded)
 end
 
@@ -91,10 +81,11 @@ function BasicJobDialog:updateProgress()
 
     if state.type == 'PENDING' then
         local data = state.body
-        local wants_progress = getTotal(data) and not self.cancellation_requested
+        local wants_progress = get_total(data) and not self.cancellation_requested
         local is_progress = self.widget_type == 'progress'
 
-        if not self.widget or (wants_progress and not is_progress) then
+        -- Leave the message alone while it is asking for a confirmation.
+        if not self.widget or (wants_progress and not is_progress and not self.confirm_box) then
             self:closeWidget()
             self:createWidget(data)
         end
@@ -132,14 +123,14 @@ function BasicJobDialog:createWidget(data)
         }
         self.widget_type = 'info'
         UIManager:show(self.widget)
-    elseif getTotal(data) then
+    elseif get_total(data) then
         local ProgressbarDialog = require("ui/widget/progressbardialog")
         self.widget = ProgressbarDialog:new {
             title = self.title or _("Processing..."),
             subtitle = self:getProgressText(data),
-            progress_max = getTotal(data),
+            progress_max = get_total(data),
             -- A tap anywhere dismisses this dialog: ask first, so a stray one doesn't cancel the job.
-            dismiss_text = _("Cancel this operation?"),
+            dismiss_text = self:getCancelMessage(),
             dismiss_callback = function()
                 -- Already being closed, and it does not refresh the area it leaves by itself.
                 self.widget = nil
@@ -156,10 +147,13 @@ function BasicJobDialog:createWidget(data)
             text = self.title or _("Processing..."),
             dismissable = true,
         }
-        overrideInfoMessageDismissHandler(self.widget, function()
-            self.widget = nil
-            self:onCancellationRequested()
-        end)
+        -- Ask first here as well, instead of closing right away.
+        local function confirm_cancellation()
+            self:confirmCancellation()
+            return true
+        end
+        self.widget.onTapClose = confirm_cancellation
+        self.widget.onAnyKeyPressed = confirm_cancellation
         self.widget_type = 'info'
         UIManager:show(self.widget)
     end
@@ -167,15 +161,43 @@ end
 
 --- @private
 --- @return string
+function BasicJobDialog:getCancelMessage()
+    return self.cancel_message or _("Cancel this operation?")
+end
+
+--- Same question and buttons as the ones of ProgressbarDialog.
+--- @private
+function BasicJobDialog:confirmCancellation()
+    if self.confirm_box then return end
+
+    self.confirm_box = ConfirmBox:new {
+        text = self:getCancelMessage(),
+        cancel_text = koreader_gettext("Cancel"),
+        cancel_callback = function()
+            self.confirm_box = nil
+            self:closeWidget()
+            self:onCancellationRequested()
+        end,
+        ok_text = koreader_gettext("Continue"),
+        ok_callback = function()
+            self.confirm_box = nil
+        end,
+        dismissable = false,
+    }
+    UIManager:show(self.confirm_box)
+end
+
+--- @private
+--- @return string
 function BasicJobDialog:getProgressText(data)
     return self.format_progress and self.format_progress(data)
-        or (getDone(data) or 0) .. " / " .. getTotal(data)
+        or (get_done(data) or 0) .. " / " .. get_total(data)
 end
 
 --- @private
 function BasicJobDialog:updateProgressbar(data)
     local widget = self.widget
-    local done, total = getDone(data), getTotal(data)
+    local done, total = get_done(data), get_total(data)
     if not done or not total then return end
 
     local text = self:getProgressText(data)
@@ -222,6 +244,10 @@ function BasicJobDialog:updateWidget(data)
 end
 
 function BasicJobDialog:onJobFinished(state)
+    if self.confirm_box then
+        UIManager:close(self.confirm_box)
+        self.confirm_box = nil
+    end
     self:closeWidget()
 
     if state.type == 'SUCCESS' then
@@ -251,10 +277,17 @@ function BasicJobDialog:onJobFinished(state)
 end
 
 function BasicJobDialog:onCancellationRequested()
-    self.job:requestCancellation()
-    self.cancellation_requested = true
+    -- It may have finished since the last poll, in which case there is nothing left to cancel.
+    local is_pending = self.job:poll().type == 'PENDING'
+    self.cancellation_requested = is_pending and self.job:requestCancellation()
+    local has_failed = is_pending and not self.cancellation_requested
 
-    UIManager:nextTick(self.updateProgress, self)
+    UIManager:nextTick(function()
+        self:updateProgress()
+        if has_failed and not self.is_finished then
+            ErrorDialog:show(_("Could not cancel, the operation is still running."))
+        end
+    end)
 end
 
 --- @private
