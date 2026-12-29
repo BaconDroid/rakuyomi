@@ -601,6 +601,16 @@ impl WasmStore {
     pub fn get_mut_canvas(&mut self, descriptor: usize) -> Option<&mut Canvas> {
         self.canvass.get_mut(&descriptor)
     }
+    pub fn get_mut_canvas_with_image(
+        &mut self,
+        canvas_descriptor: usize,
+        image_descriptor: usize,
+    ) -> Option<(&mut Canvas, &ImageData)> {
+        Some((
+            self.canvass.get_mut(&canvas_descriptor)?,
+            self.images.get(&image_descriptor)?,
+        ))
+    }
     pub fn create_image(&mut self, data: &[u8]) -> Option<usize> {
         // `Some(Err(_))` means the fast decoder recognized the format but
         // failed to decode (e.g. corrupted or encrypted data): fall through

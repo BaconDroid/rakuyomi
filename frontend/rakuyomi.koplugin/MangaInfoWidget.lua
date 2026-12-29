@@ -230,9 +230,6 @@ function MangaInfoWidget:genOriginGroup(width, source)
   if source.languages and #source.languages > 0 then
     origin[#origin + 1] = _("Languages") .. ": " .. table.concat(source.languages, ", ")
   end
-  if source.source_of_source then
-    origin[#origin + 1] = _("Repository") .. ": " .. source.source_of_source
-  end
   if #origin == 0 then
     return nil
   end
