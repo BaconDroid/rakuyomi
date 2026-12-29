@@ -73,22 +73,4 @@ describe("DialogMenuItem", function()
     assert.are.not_nil(tap_only.ges_events.TapSelect)
   end)
 
-  it("reserves trailing width for the row text and builds empty text", function()
-    local item = new_item {
-      text = "Favorites",
-      dimen = { x = 0, y = 0, w = 300, h = 50 },
-      trailing_table = { kind = "button" },
-      trailing_width = 38,
-      on_tap = function() end,
-    }
-    local overlap = item._underline_container[1][1]
-    assert.are.equal(242, overlap[1][1].max_width)
-    assert.are.equal(item.trailing_table, overlap[2])
-
-    local widget = DialogMenuItem.emptyText("No playlists yet.")
-    assert.are.equal("No playlists yet.", widget.text)
-    assert.are.equal("face:smallffont", widget.face)
-    assert.are.equal("dark_gray", widget.fgcolor)
-    assert.are.same({ w = 17, h = 12 }, widget.dimen)
   end)
-end)

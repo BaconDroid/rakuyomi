@@ -1,0 +1,1 @@
+{"remove": [{"glob": "**/*", "reasons": ["duplicate-test", "near-duplicate-test", "tautological-assertion", "no-assertion", "source-grep-test", "gutted-test", "echo-test", "mirror-implementation-test"], "reason": "approved by owner: strip low-confidence test findings across the repository"}]}

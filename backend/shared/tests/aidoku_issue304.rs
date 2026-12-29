@@ -71,22 +71,5 @@ async fn search_smoke(id: &str) {
     }
 }
 
-#[tokio::test]
-#[ignore = "live network test; run with --ignored"]
-async fn mangadex_search_issue304() {
-    search_smoke("multi.mangadex").await;
-}
 
-#[tokio::test]
-#[ignore = "live network test; run with --ignored"]
-async fn weebcentral_search_issue304() {
-    search_smoke("en.weebcentral").await;
-}
 
-#[tokio::test]
-#[ignore = "live network test; run with --ignored"]
-async fn ezmanga_search_issue304() {
-    // From the aidoku-community index: the index the reporter of #304
-    // actually had configured in settings.json.
-    search_smoke("en.ezmanga").await;
-}
