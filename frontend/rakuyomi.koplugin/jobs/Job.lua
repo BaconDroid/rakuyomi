@@ -4,7 +4,6 @@ local Backend = require('Backend')
 
 local JOB_POLLING_INTERVAL_SECONDS = 2
 
-
 local Job = {}
 
 function Job:extend()

@@ -213,7 +213,6 @@ function UnixServer:is_alive()
   return false
 end
 
-
 function UnixServer:getLogBuffer()
   self:flushLogBuffer()
 
@@ -408,7 +407,6 @@ function UnixServer:handleLogOutput(contents)
 end
 
 local GenericUnixPlatform = {}
-
 
 local t_int_array = ffi.typeof("int[1]")
 local t_file_actions = ffi.typeof("posix_spawn_file_actions_t")

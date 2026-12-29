@@ -49,8 +49,6 @@ local function replaceRapidJsonNullWithNilRecursively(maybeTable)
   return t
 end
 
-
-
 local backendInitialized, logs
 
 local is_worker_process = false
@@ -394,16 +392,6 @@ function Backend.running()
   return server:is_alive()
 end
 
-
-
-
-
-
-
-
-
-
-
 PublishingStatus = {
   Unknown      = 'Unknown',
   Ongoing      = 'Ongoing',
@@ -432,12 +420,9 @@ for name, id in pairs(MangaViewer) do
 end
 Backend.MangaViewerName = MangaViewerName
 
-
-
 function Backend.getMangasInLibrary()
   return get_json("/library")
 end
-
 
 function Backend.getStorageStats()
   return get_json("/storage-stats")
@@ -470,7 +455,6 @@ end
 function Backend.removeMangaFromLibrary(source_id, manga_id)
   return post_json(manga_path(source_id, manga_id, "/remove-from-library"))
 end
-
 
 function Backend.searchMangas(cancel_id, search_text, exclude, page)
   return Backend.requestJson({
@@ -514,7 +498,6 @@ function Backend.syncReadState(source_id, manga_id)
   return post_json(manga_path(source_id, manga_id, "/sync-read-state"))
 end
 
-
 function Backend.revokeChapter(source_id, manga_id, chapter_id, use_ram)
   local query_params = {}
 
@@ -549,7 +532,6 @@ function Backend.listAvailableSources()
   return get_json("/available-sources")
 end
 
-
 function Backend.installSource(source_id, source_of_source, languages)
   local body = {
     source_of_source = source_of_source,
@@ -568,8 +550,6 @@ function Backend.uninstallSource(source_id)
   return delete_json("/installed-sources/" .. util.urlEncode(source_id))
 end
 
-
-
 function Backend.getSourceSettingDefinitions(source_id)
   return get_json("/installed-sources/" .. util.urlEncode(source_id) .. "/setting-definitions")
 end
@@ -581,7 +561,6 @@ end
 function Backend.setSourceStoredSettings(source_id, stored_settings)
   return post_json("/installed-sources/" .. util.urlEncode(source_id) .. "/stored-settings", stored_settings)
 end
-
 
 function Backend.getSourceUsages()
   return get_json("/installed-sources/usage")
@@ -596,9 +575,6 @@ function Backend.setPreferredScanlator(source_id, manga_id, preferred_scanlator)
     preferred_scanlator = preferred_scanlator
   })
 end
-
-
-
 
 function Backend.getTrackingBindings(source_id, manga_id)
   return get_json(manga_path(source_id, manga_id, "/tracking"))
@@ -653,9 +629,6 @@ function Backend.setViewer(source_id, manga_id, viewer)
     viewer = viewer
   })
 end
-
-
-
 
 function Backend.getSettings()
   local cached = settings_cache:get()
@@ -738,9 +711,6 @@ function Backend.refreshLibraryDetailsJob()
   return post_json("/jobs/refresh-library-details")
 end
 
-
-
-
 function Backend.getJobDetails(id)
   if id == nil then
     return { type = 'ERROR', message = 'job id is nil' }
@@ -751,7 +721,6 @@ end
 function Backend.requestJobCancellation(id)
   return delete_json("/jobs/" .. id)
 end
-
 
 function Backend.checkForUpdates()
   return get_json("/update/check")
@@ -790,9 +759,6 @@ function Backend.getCountNotification()
   return get_json("/count-notifications")
 end
 
-
-
-
 function Backend.getNotifications()
   return get_json("/notifications")
 end
@@ -822,7 +788,6 @@ function Backend.handleSourceNotification(cancel_id, source_id, key)
     method       = 'POST'
   })
 end
-
 
 function Backend.getPlaylists()
   return get_json("/playlists")
@@ -855,7 +820,6 @@ function Backend.removeMangaFromPlaylist(playlist_id, source_id, manga_id)
   return delete_json("/playlists/" .. playlist_id .. "/mangas/" .. util.urlEncode(source_id) .. "/" .. util.urlEncode(manga_id))
 end
 
-
 function Backend.getReadingStatuses()
   return get_json("/reading-statuses")
 end
@@ -875,11 +839,9 @@ function Backend.getMangasByStatus(status_ids)
   })
 end
 
-
 function Backend.getCookieSyncStatus()
   return get_json("/cookie-sync/status")
 end
-
 
 function Backend.generatePairingCode(server_url)
   return Backend.requestJson({
@@ -889,7 +851,6 @@ function Backend.generatePairingCode(server_url)
     timeout = 15,
   })
 end
-
 
 function Backend.pollPairingStatus(server_url, pairing_code)
   return Backend.requestJson({
@@ -902,7 +863,6 @@ function Backend.pollPairingStatus(server_url, pairing_code)
     timeout = 15,
   })
 end
-
 
 function Backend.syncCookies()
   return Backend.requestJson({
@@ -919,12 +879,9 @@ function Backend.unpairDevice()
   })
 end
 
-
 function Backend.listCookies()
   return get_json("/cookie-sync/cookies")
 end
-
-
 
 function Backend.startOAuthSession(service)
   return Backend.requestJson({
@@ -934,8 +891,6 @@ function Backend.startOAuthSession(service)
     timeout = 15,
   })
 end
-
-
 
 function Backend.pollOAuthStatus(session_id)
   local response = Backend.requestJson({

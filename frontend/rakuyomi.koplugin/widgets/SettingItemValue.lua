@@ -23,8 +23,6 @@ local Icons = require("Icons")
 
 local SETTING_ITEM_FONT_SIZE = 18
 
-
-
 local SettingItemValue = InputContainer:extend {
   show_parent = nil,
   max_width = nil,

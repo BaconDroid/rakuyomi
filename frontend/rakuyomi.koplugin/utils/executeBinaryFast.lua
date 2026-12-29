@@ -71,13 +71,11 @@ local function execute_binary_fast(cmd_path, json_payload, working_dir)
     end
   end
 
-
   local spawn_res = ffi.C.posix_spawnp(pid_ptr, cmd_path, actions, nil, argv, ffi.C.environ)
 
   if old_dir then
     ffi.C.chdir(old_dir)
   end
-
 
   ffi.C.posix_spawn_file_actions_destroy(actions)
 
