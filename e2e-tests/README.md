@@ -15,7 +15,8 @@ display.
   waits for the IPC socket, so `nix` and the devenv shell (for `dev` and
   `poetry`) need to be available.
 - **An X display.** `xvfb-run` works headless; in practice a manual Xvfb
-  wrapper was more reliable.
+  wrapper with openbox was more reliable (ensure `~/.Xauthority` exists for
+  pyautogui, an empty file is enough).
 
 ## Running
 
@@ -27,9 +28,22 @@ poetry install --no-root
 xvfb-run -a poetry run pytest
 ```
 
+Manual headless setup when `xvfb-run` has auth issues:
+
+```sh
+Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp &
+DISPLAY=:99 openbox &
+touch ~/.Xauthority
+DISPLAY=:99 poetry run pytest -s
+```
+
 `devenv.nix` wires the same thing up as `test-e2e`.
 
 Some tests use an LLM to drive the UI. They read `OPENAI_API_KEY`,
 `OPENAI_BASE_URL` and `OPENAI_MODEL`, so any OpenAI-compatible endpoint works.
 `RAKUYOMI_TEST_INITIALIZATION_TIMEOUT` raises the startup budget, because the
-first run builds the server from source.
+first run builds the server from source. To avoid rebuilding inside the first
+test, set `RAKUYOMI_SERVER_COMMAND_OVERRIDE` and
+`RAKUYOMI_CBZ_METADATA_READER_COMMAND_OVERRIDE` to prebuilt debug binaries.
+Failure screenshots and UI dumps are written to the ignored `screenshots/`
+directory.
