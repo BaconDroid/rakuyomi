@@ -1,10 +1,12 @@
 local UIManager = require("ui/uimanager")
 local ConfirmBox = require("ui/widget/confirmbox")
+local TextViewer = require("ui/widget/textviewer")
 local logger = require("logger")
 local _ = require("gettext+")
 
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
+local StartupErrors = require("StartupErrors")
 
 local START_CHECK_INTERVAL_SECONDS = 1
 local start_dialog = nil
@@ -29,15 +31,43 @@ local function startBackend()
 end
 
 function BackendStart.showStartErrorDialog(on_ready)
-  ErrorDialog:show(
-    _("Oops!") .. _("Rakuyomi encountered an issue while starting up!") .. "\n" ..
-    _("Here are some messages that might help identify the problem:") .. "\n\n" ..
-    Backend.getLogs(),
-    function()
-      Backend.cleanup()
-      BackendStart.whenReady(on_ready)
-    end
-  )
+  local logs = Backend.getLogs()
+  local message, can_retry = StartupErrors.explain(logs)
+
+  local show_details = {
+    text = _("Show details"),
+    callback = function()
+      UIManager:show(TextViewer:new {
+        title = _("Startup log"),
+        text = logs ~= "" and logs or _("No log messages were recorded."),
+      })
+    end,
+  }
+
+  local dialog
+  if can_retry then
+    dialog = ConfirmBox:new {
+      text = message,
+      icon = "notice-warning",
+      ok_text = _("Retry"),
+      ok_callback = function()
+        Backend.cleanup()
+        BackendStart.whenReady(on_ready)
+      end,
+      cancel_text = _("Close"),
+      other_buttons = { { show_details } },
+    }
+  else
+    dialog = ConfirmBox:new {
+      text = message,
+      icon = "notice-warning",
+      ok_text = show_details.text,
+      ok_callback = show_details.callback,
+      cancel_text = _("Close"),
+    }
+  end
+
+  UIManager:show(dialog)
 end
 
 function BackendStart.whenReady(on_ready)
