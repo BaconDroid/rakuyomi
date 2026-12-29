@@ -5,6 +5,11 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Run the release job even without feat commits"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -201,7 +206,11 @@ jobs:
         else
           range="HEAD"
         fi
-        if git log "$range" --format=%s | grep -Eq '^feat(\([^)]*\))?!?:'; then
+        if [ "${{ inputs.force_release || false }}" = "true" ]; then
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if git log "$range" --format=%s | grep -Eq '^(feat|fix|perf|refactor)(\([^)]*\))?!?:'; then
           echo "run=true" >> "$GITHUB_OUTPUT"
         else
           echo "run=false" >> "$GITHUB_OUTPUT"
