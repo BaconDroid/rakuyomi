@@ -22,6 +22,7 @@ class ReaderVisibleResponse(BaseModel):
 class ReaderNotVisibleResponse(BaseModel):
     type: Literal['reader_not_visible']
 
+
 ReaderResponse = TypeAdapter(Annotated[ReaderVisibleResponse | ReaderNotVisibleResponse, Field(discriminator='type')])
 
 async def test_open_chapter(koreader_driver: KOReaderDriver):
