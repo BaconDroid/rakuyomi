@@ -21,6 +21,19 @@ describe('formatLanguages', function()
     assert.equal('English, Japanese, Portuguese', formatLanguages(languages))
   end)
 
+  it('should fall back to ISO 639-3 aliases for known two-letter languages', function()
+    local languages = { 'eng', 'ger', 'deu', 'jpn', 'zho' }
+
+    assert.equal('Chinese, English, German, Japanese', formatLanguages(languages))
+    assert.equal('fil', formatLanguages({ 'fil' }))
+    assert.equal('Chinese, cmn', formatLanguages({ 'zho', 'cmn' }))
+  end)
+
+  it('should include macro languages and group special language codes as multi', function()
+    assert.equal('Baluchi, Serbo-Croatian', formatLanguages({ 'bal', 'hbs', 'Serbo-Croatian' }))
+    assert.equal('Multi', formatLanguages({ 'all', 'mis', 'mul', 'multi', 'other', 'und', 'zxx' }))
+  end)
+
   it('should sort the language names alphabetically', function()
     --- @type string[]
     local languages = { 'vi', 'de', 'fr' }

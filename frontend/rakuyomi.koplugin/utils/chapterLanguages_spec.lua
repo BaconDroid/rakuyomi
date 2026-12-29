@@ -38,8 +38,8 @@ describe('chapterLanguages', function()
     assert.are.equal('/settings/rakuyomi_lang.lua', state.path)
     assert.are.equal(1, state.opened)
     assert.are.same({
-      { id = 'en', name = 'en' },
-      { id = 'ja', name = 'ja' },
+      { id = 'en', name = 'English' },
+      { id = 'ja', name = 'Japanese' },
       { id = 'unknown', name = 'unknown' },
     }, langs)
     assert.are.same({ 'en', 'ja', 'unknown' }, selected)
