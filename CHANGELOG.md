@@ -1,3 +1,10 @@
+## [1.50.3](https://github.com/BaconDroid/rakuyomi/compare/v1.50.2...v1.50.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **frontend:** avoid shadowing gettext in cover sizing ([11b0bfc](https://github.com/BaconDroid/rakuyomi/commit/11b0bfc9d989a5e51486fd328d0215139805a92f))
+
 ## [1.50.2](https://github.com/BaconDroid/rakuyomi/compare/v1.50.1...v1.50.2) (2026-12-29)
 
 
