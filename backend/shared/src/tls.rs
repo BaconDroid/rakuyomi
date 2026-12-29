@@ -1,6 +1,10 @@
 use log::warn;
 use once_cell::sync::Lazy;
-use std::sync::{Arc, RwLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 /// Global proxy URL configuration. When set, all reqwest clients created
 /// through [`client_builder`] will route traffic through this proxy.
@@ -15,6 +19,16 @@ pub fn set_proxy_url(url: Option<String>) {
         Ok(mut guard) => *guard = url,
         Err(e) => warn!("PROXY_URL lock poisoned, cannot update proxy setting: {e}"),
     }
+    shared_clients()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+fn shared_clients() -> &'static RwLock<HashMap<ClientKey, reqwest::Client>> {
+    static CLIENTS: Lazy<RwLock<HashMap<ClientKey, reqwest::Client>>> =
+        Lazy::new(|| RwLock::new(HashMap::new()));
+    &CLIENTS
 }
 
 /// Read the currently configured proxy URL, if any.
@@ -28,23 +42,19 @@ pub fn proxy_url() -> Option<String> {
     }
 }
 
-fn configured_proxy() -> Option<reqwest::Proxy> {
-    let url = match PROXY_URL.read() {
-        Ok(guard) => guard.clone(),
-        Err(e) => {
-            warn!("PROXY_URL lock poisoned, skipping proxy configuration: {e}");
-            return None;
-        }
-    };
-    match url.as_ref() {
+fn client_builder_for_proxy(proxy_url: Option<&str>) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder()
+        .user_agent(concat!("rakuyomi/", env!("CARGO_PKG_VERSION")))
+        .use_preconfigured_tls(base_tls_config());
+    match proxy_url {
         Some(url) => match reqwest::Proxy::all(url) {
-            Ok(proxy) => Some(proxy),
+            Ok(proxy) => builder.proxy(proxy),
             Err(e) => {
                 warn!("invalid proxy URL: {e}");
-                None
+                builder
             }
         },
-        None => None,
+        None => builder,
     }
 }
 
@@ -70,23 +80,72 @@ fn base_config_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::
 /// Creates a reqwest ClientBuilder configured with the standard WebPKI root trust store
 /// and the currently configured global proxy.
 pub fn client_builder() -> reqwest::ClientBuilder {
-    let builder = reqwest::Client::builder()
-        .user_agent(concat!("rakuyomi/", env!("CARGO_PKG_VERSION")))
-        .use_preconfigured_tls(base_tls_config());
-    match configured_proxy() {
-        Some(proxy) => builder.proxy(proxy),
-        None => builder,
+    let proxy = proxy_url();
+    client_builder_for_proxy(proxy.as_deref())
+}
+
+pub(crate) fn client_builder_with_proxy(proxy: Option<&str>) -> reqwest::ClientBuilder {
+    client_builder_for_proxy(proxy)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ClientKey {
+    proxy: Option<String>,
+    timeout: Duration,
+    connect_timeout: Option<Duration>,
+    user_agent: Option<&'static str>,
+}
+
+pub(crate) fn shared_client(
+    timeout: Duration,
+    connect_timeout: Option<Duration>,
+    user_agent: Option<&'static str>,
+) -> reqwest::Result<reqwest::Client> {
+    let proxy = proxy_url();
+    let key = ClientKey {
+        proxy: proxy.clone(),
+        timeout,
+        connect_timeout,
+        user_agent,
+    };
+    if let Some(client) = shared_clients()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+    {
+        return Ok(client.clone());
     }
+
+    let mut builder = client_builder_for_proxy(proxy.as_deref()).timeout(timeout);
+    if let Some(connect_timeout) = connect_timeout {
+        builder = builder.connect_timeout(connect_timeout);
+    }
+    if let Some(user_agent) = user_agent {
+        builder = builder.user_agent(user_agent);
+    }
+    let client = builder.build()?;
+    shared_clients()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, client.clone());
+    Ok(client)
 }
 
 /// Creates a blocking reqwest ClientBuilder configured with the standard
 /// WebPKI root trust store and the currently configured global proxy.
 pub fn blocking_client_builder() -> reqwest::blocking::ClientBuilder {
+    let proxy = proxy_url();
     let builder = reqwest::blocking::Client::builder()
         .user_agent(concat!("rakuyomi/", env!("CARGO_PKG_VERSION")))
         .use_preconfigured_tls(base_tls_config());
-    match configured_proxy() {
-        Some(proxy) => builder.proxy(proxy),
+    match proxy.as_deref() {
+        Some(url) => match reqwest::Proxy::all(url) {
+            Ok(proxy) => builder.proxy(proxy),
+            Err(e) => {
+                warn!("invalid proxy URL: {e}");
+                builder
+            }
+        },
         None => builder,
     }
 }
@@ -237,6 +296,24 @@ mod tests {
             client.is_ok(),
             "client_builder should produce a valid client"
         );
+    }
+
+    #[test]
+    fn shared_client_caches_by_key_and_proxy() {
+        let _guard = PROXY_LOCK.lock().unwrap();
+        let build = || shared_client(Duration::from_millis(7), None, None).unwrap();
+        set_proxy_url(None);
+        build();
+        build();
+        set_proxy_url(Some("http://127.0.0.1:8080".to_string()));
+        build();
+        set_proxy_url(None);
+        assert!(shared_client(
+            Duration::from_secs(8),
+            Some(Duration::from_secs(1)),
+            Some("ua")
+        )
+        .is_ok());
     }
 
     #[test]

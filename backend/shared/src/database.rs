@@ -42,6 +42,16 @@ impl Clone for Database {
 }
 
 const BIND_LIMIT: usize = 32766;
+const RUNTIME_INDEXES: [(&str, &str); 2] = [
+    (
+        "idx_notifications_is_read_created_at",
+        "CREATE INDEX IF NOT EXISTS idx_notifications_is_read_created_at ON notifications (is_read, created_at DESC)",
+    ),
+    (
+        "idx_last_check_update_next_ts_arima",
+        "CREATE INDEX IF NOT EXISTS idx_last_check_update_next_ts_arima ON last_check_update (next_ts_arima, source_id, manga_id)",
+    ),
+];
 
 /// The write that marks a sibling's chapters read when the origin has the same
 /// chapter number marked read.
@@ -146,12 +156,28 @@ impl Database {
             .acquire_timeout(std::time::Duration::from_secs(5))
     }
 
+    async fn migrate(pool: &Pool<Sqlite>) -> Result<()> {
+        sqlx::migrate!().run(pool).await?;
+        for (name, statement) in RUNTIME_INDEXES {
+            const EXISTS: &str = "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1";
+            if sqlx::query_scalar::<_, i64>(EXISTS)
+                .bind(name)
+                .fetch_optional(pool)
+                .await?
+                .is_none()
+            {
+                sqlx::query(statement).execute(pool).await?;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn new(filename: &Path) -> Result<Self> {
         let pool = Self::pool_options()
             .connect_with(Self::connect_options(filename))
             .await?;
 
-        sqlx::migrate!().run(&pool).await?;
+        Self::migrate(&pool).await?;
 
         Ok(Self {
             pool: Arc::new(RwLock::new(pool)),
@@ -190,9 +216,9 @@ impl Database {
             let new_pool = Self::pool_options()
                 .connect_with(Self::connect_options(&self.filename))
                 .await?;
-            if let Err(e) = sqlx::migrate!().run(&new_pool).await {
+            if let Err(e) = Self::migrate(&new_pool).await {
                 new_pool.close().await;
-                return Err(e.into());
+                return Err(e);
             }
 
             Ok::<_, anyhow::Error>(new_pool)
@@ -1005,6 +1031,8 @@ impl Database {
         .fetch_all(&*self.pool.read().await)
         .await?;
 
+        let stored_chapters = chapter_storage.stored_chapter_index().await;
+
         Ok(rows
             .into_iter()
             .map(|row| {
@@ -1033,12 +1061,8 @@ impl Database {
                     last_read: row.last_read,
                 };
 
-                let mut downloaded = chapter_storage.get_stored_chapter(&id, false).is_some();
-                let on_tmpfs =
-                    ram_mode_enabled && chapter_storage.get_stored_chapter(&id, true).is_some();
-                if on_tmpfs {
-                    downloaded = true;
-                }
+                let on_tmpfs = ram_mode_enabled && stored_chapters.path_for_ram(&id).is_some();
+                let downloaded = on_tmpfs || stored_chapters.path_for(&id, false).is_some();
 
                 Chapter {
                     information,
@@ -2193,23 +2217,10 @@ impl Database {
     ) -> Result<()> {
         let Some(row) = sqlx::query!(
             r#"
-            SELECT
-                mrs.status_id AS "status_id: i64",
-                progress.known AS "known!: i64",
-                progress.started AS "started!: i64",
-                progress.read_known AS "read_known!: i64",
-                md.status AS "publishing_status: i64"
-            FROM manga_library lib
-            LEFT JOIN manga_reading_status mrs
-                ON mrs.source_id = lib.source_id
-                AND mrs.manga_id = lib.manga_id
-            LEFT JOIN (
+            WITH slice AS MATERIALIZED (
                 SELECT
-                    COUNT(DISTINCT CASE WHEN ci.chapter_number IS NOT NULL
-                        THEN ci.chapter_number END) AS known,
-                    COUNT(CASE WHEN cs.read = 1 THEN 1 END) AS started,
-                    COUNT(DISTINCT CASE WHEN cs.read = 1
-                        THEN ci.chapter_number END) AS read_known
+                    ci.chapter_number,
+                    cs.read AS is_read
                 FROM chapter_informations ci
                 LEFT JOIN chapter_state cs
                     ON cs.source_id = ci.source_id
@@ -2222,7 +2233,23 @@ impl Database {
                 AND (ms.preferred_scanlator IS NULL
                     OR ci.scanlator = ms.preferred_scanlator
                     OR ci.scanlator IS NULL)
-            ) progress ON 1
+            )
+            SELECT
+                mrs.status_id AS "status_id?: i64",
+                EXISTS (SELECT 1 FROM slice WHERE is_read = 1) AS "started!: bool",
+                EXISTS (SELECT 1 FROM slice WHERE chapter_number IS NOT NULL) AS "known!: bool",
+                NOT EXISTS (
+                    SELECT chapter_number FROM slice
+                    WHERE chapter_number IS NOT NULL
+                    EXCEPT
+                    SELECT chapter_number FROM slice
+                    WHERE is_read = 1 AND chapter_number IS NOT NULL
+                ) AS "read_all_known!: bool",
+                md.status AS "publishing_status?: i64"
+            FROM manga_library lib
+            LEFT JOIN manga_reading_status mrs
+                ON mrs.source_id = lib.source_id
+                AND mrs.manga_id = lib.manga_id
             LEFT JOIN manga_details md
                 ON md.source_id = lib.source_id AND md.id = lib.manga_id
             WHERE lib.source_id = ?1 AND lib.manga_id = ?2
@@ -2237,9 +2264,9 @@ impl Database {
         };
         let current = row.status_id.unwrap_or(0);
 
-        let target_id = if row.started == 0 {
+        let target_id = if !row.started {
             1
-        } else if row.known == 0 || row.read_known < row.known {
+        } else if !row.known || !row.read_all_known {
             2
         } else {
             match row.publishing_status {
@@ -2681,6 +2708,22 @@ mod tests {
             .await
             .unwrap();
         (directory, database)
+    }
+
+    #[tokio::test]
+    async fn runtime_indexes_exist_after_open() {
+        let (_directory, database) = test_database().await;
+        let pool = database.pool.read().await;
+        for (name, _) in RUNTIME_INDEXES {
+            let found: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
+            )
+            .bind(name)
+            .fetch_optional(&*pool)
+            .await
+            .unwrap();
+            assert_eq!(found, Some(1), "missing index {name}");
+        }
     }
 
     fn manga_information(id: MangaId, name: &str) -> MangaInformation {
@@ -3730,6 +3773,51 @@ mod tests {
                 (4, "Completed".to_string()),
                 (5, "Dropped".to_string()),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn notifications_filter_order_and_resolve_posters() {
+        let (directory, database) = test_database().await;
+        let downloads = directory.path().join("downloads");
+        let storage = crate::chapter_storage::ChapterStorage::new(
+            downloads,
+            size::Size::from_bytes(1),
+            false,
+        )
+        .unwrap();
+        let pool = database.pool.read().await;
+        sqlx::query("INSERT INTO manga_details (source_id, id, cover_url, status, nsfw, viewer) VALUES ('source','a','https://x/a.jpg',1,0,0),('source','b','https://x/b.jpg',1,0,0)")
+            .execute(&*pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO notifications (source_id, manga_id, chapter_id, created_at, is_read) VALUES ('source','a','ch1',100,1),('source','a','ch1',200,0),('source','b','ch1',300,0)")
+            .execute(&*pool)
+            .await
+            .unwrap();
+        drop(pool);
+        let poster = storage.path_for_poster(&MangaId::from_strings("source".into(), "a".into()));
+        std::fs::create_dir_all(poster.parent().unwrap()).unwrap();
+        std::fs::write(&poster, b"x").unwrap();
+
+        let notifications = crate::usecases::get_notifications(&database, &storage)
+            .await
+            .unwrap();
+        let order: Vec<_> = notifications
+            .iter()
+            .map(|n| n.chapter_id.manga_id().value().as_str())
+            .collect();
+        assert_eq!(order, ["b", "a"]);
+        assert_eq!(
+            notifications[0]
+                .manga_cover
+                .as_ref()
+                .map(|url| url.as_str()),
+            Some("https://x/b.jpg")
+        );
+        assert_eq!(
+            notifications[1].manga_cover,
+            crate::util::path_to_file_url(&poster)
         );
     }
 
