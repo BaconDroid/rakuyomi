@@ -633,7 +633,7 @@ function LibraryView:_handleContinueReading(manga)
       return
     end
 
-    local _, _, chapters = chapterLanguages.load(chapter_results, manga.source.id, manga.id)
+    local chapters = select(3, chapterLanguages.load(chapter_results, manga.source.id, manga.id))
 
     local chapter_to_open = findLastRead(chapters)
     if not chapter_to_open then
