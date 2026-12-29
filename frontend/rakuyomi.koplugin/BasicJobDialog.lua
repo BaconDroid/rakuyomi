@@ -64,6 +64,21 @@ local function overrideInfoMessageDismissHandler(widget, new_dismiss_handler)
     end
 end
 
+--- @param data any
+--- @return number|nil total The amount of work, or `nil` if it is not known (yet).
+local function getTotal(data)
+    local total = data and (data.total or data.progress_max)
+    if type(total) == 'number' and total > 0 then
+        return total
+    end
+end
+
+--- @param data any
+--- @return number|nil done Refresh jobs report `current`, chapter downloads report `downloaded`.
+local function getDone(data)
+    return data and (data.current or data.downloaded)
+end
+
 function BasicJobDialog:show()
     self:updateProgress()
 end
@@ -76,13 +91,11 @@ function BasicJobDialog:updateProgress()
 
     if state.type == 'PENDING' then
         local data = state.body
-        local wants_progress = data and (data.total or data.progress_max)
+        local wants_progress = getTotal(data) and not self.cancellation_requested
         local is_progress = self.widget_type == 'progress'
 
         if not self.widget or (wants_progress and not is_progress) then
-            if self.widget then
-                UIManager:close(self.widget)
-            end
+            self:closeWidget()
             self:createWidget(data)
         end
 
@@ -97,17 +110,46 @@ function BasicJobDialog:updateProgress()
     end
 end
 
+--- Closes the current widget ourselves, i.e., without it counting as a cancellation.
+--- @private
+function BasicJobDialog:closeWidget()
+    local widget = self.widget
+    if not widget then return end
+
+    self.widget = nil
+    if self.widget_type == 'progress' then
+        widget.dismiss_callback = nil
+    end
+    -- The progress dialog does not refresh the area it leaves by itself.
+    UIManager:close(widget, "ui")
+end
+
 function BasicJobDialog:createWidget(data)
-    if data and (data.total or data.progress_max) then
+    if self.cancellation_requested then
+        self.widget = InfoMessage:new {
+            modal = false,
+            text = _("Waiting until cancelled…"),
+        }
+        self.widget_type = 'info'
+        UIManager:show(self.widget)
+    elseif getTotal(data) then
         local ProgressbarDialog = require("ui/widget/progressbardialog")
         self.widget = ProgressbarDialog:new {
             title = self.title or _("Processing..."),
-            progress_max = data.total or data.progress_max or 100,
-            on_cancel = function()
+            subtitle = self:getProgressText(data),
+            progress_max = getTotal(data),
+            -- A tap anywhere dismisses this dialog: ask first, so a stray one doesn't cancel the job.
+            dismiss_text = _("Cancel this operation?"),
+            dismiss_callback = function()
+                -- Already being closed, and it does not refresh the area it leaves by itself.
+                self.widget = nil
+                UIManager:setDirty(nil, "ui")
                 self:onCancellationRequested()
             end
         }
         self.widget_type = 'progress'
+        -- NOTE: Not `UIManager:show(widget)`, which would not request any screen refresh for it.
+        self.widget:show()
     else
         self.widget = InfoMessage:new {
             modal = false,
@@ -115,36 +157,52 @@ function BasicJobDialog:createWidget(data)
             dismissable = true,
         }
         overrideInfoMessageDismissHandler(self.widget, function()
+            self.widget = nil
             self:onCancellationRequested()
         end)
         self.widget_type = 'info'
+        UIManager:show(self.widget)
     end
-
-    UIManager:show(self.widget)
 end
 
-local function setWidgetText(widget, text)
-    if not widget then return end
-    if widget.setText then
-        widget:setText(text)
-    elseif widget.setMessage then
-        widget:setMessage(text)
+--- @private
+--- @return string
+function BasicJobDialog:getProgressText(data)
+    return self.format_progress and self.format_progress(data)
+        or (getDone(data) or 0) .. " / " .. getTotal(data)
+end
+
+--- @private
+function BasicJobDialog:updateProgressbar(data)
+    local widget = self.widget
+    local done, total = getDone(data), getTotal(data)
+    if not done or not total then return end
+
+    local text = self:getProgressText(data)
+    local percentage = math.min(done / total, 1)
+    if widget.progress_bar.percentage == percentage and widget.subtitle == text then
+        return
     end
+
+    widget.progress_bar:setPercentage(percentage)
+    -- ProgressbarDialog can't change its subtitle, so reach for it: frame > group > { title, subtitle, bar }
+    local group = widget[1][1]
+    group[2]:setText(text)
+    group:resetLayout()
+    widget.subtitle = text
+
+    UIManager:setDirty(widget, function()
+        return "ui", widget[1].dimen
+    end)
 end
 
 function BasicJobDialog:updateWidget(data)
     if not self.widget then return end
 
-    if self.cancellation_requested then
-        setWidgetText(self.widget, _("Waiting until cancelled…"))
-        return
-    end
+    if self.cancellation_requested then return end
 
-    if data and data.current and self.widget.reportProgress then
-        self.widget:reportProgress(data.current)
-        if self.widget.redrawProgressbarIfNeeded then
-            self.widget:redrawProgressbarIfNeeded()
-        end
+    if self.widget_type == 'progress' then
+        self:updateProgressbar(data)
     end
 
     if data and data.errors then
@@ -161,20 +219,10 @@ function BasicJobDialog:updateWidget(data)
             end
         end
     end
-
-    if self.format_progress then
-        local progress_text = self.format_progress(data)
-        if progress_text then
-            setWidgetText(self.widget, (self.title or "") .. "\n\n" .. progress_text)
-        end
-    end
 end
 
 function BasicJobDialog:onJobFinished(state)
-    if self.widget then
-        UIManager:close(self.widget)
-        self.widget = nil
-    end
+    self:closeWidget()
 
     if state.type == 'SUCCESS' then
         if state.body and type(state.body) == 'table' then
