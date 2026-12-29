@@ -1,3 +1,10 @@
+## [1.50.2](https://github.com/BaconDroid/rakuyomi/compare/v1.50.1...v1.50.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **frontend:** restore the Continue Reading confirmation ([6a02881](https://github.com/BaconDroid/rakuyomi/commit/6a02881814472e8ccde41f774a5468ee9cceed6b))
+
 ## [1.50.1](https://github.com/BaconDroid/rakuyomi/compare/v1.50.0...v1.50.1) (2026-12-29)
 
 
