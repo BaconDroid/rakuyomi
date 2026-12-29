@@ -204,8 +204,8 @@ fn zip_comment(chapter_id: &ChapterId) -> String {
     .to_string()
 }
 
-/// `epub-builder` 0.8.3 has no hook to set a ZIP comment, and the frontend
-/// reads it back (`Shared:getOrigin`) to recognise the chapter exports it wrote.
+/// `epub-builder` 0.8.3 has no hook to set a ZIP comment, so write the
+/// chapter identity into the EOCD record directly.
 fn set_zip_comment(file: &mut std::fs::File, comment: &[u8]) -> anyhow::Result<()> {
     const EOCD_SIGNATURE: [u8; 4] = [b'P', b'K', 0x05, 0x06];
     const CENTRAL_DIR_SIGNATURE: [u8; 4] = [b'P', b'K', 0x01, 0x02];

@@ -80,7 +80,6 @@ local ChapterListPopup = FocusManager:extend {
   is_always_active = true,
 }
 
-
 function ChapterListPopup:create(opts)
   return ChapterListPopup:new {
     chapter = opts.chapter,

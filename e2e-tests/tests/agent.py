@@ -5,7 +5,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, TypeVar, overload
 from pydantic import BaseModel, TypeAdapter
 
 import requests
@@ -13,6 +13,8 @@ from requests.adapters import Retry, HTTPAdapter
 from requests.models import HTTPError
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
 
 SYSTEM_PROMPT = '''
 You are a software engineer specialized in UI testing. The UI contents are described in a Lua table format, inside `<ui_contents>` XML tags.
@@ -85,11 +87,11 @@ class Agent:
         self.model = os.environ['OPENAI_MODEL']
 
     @overload
-    def query[T: BaseModel](self, ui_contents: str, query: str, response_class: type[T]) -> T:
+    def query(self, ui_contents: str, query: str, response_class: type[T]) -> T:
         ...
 
     @overload
-    def query[T](self, ui_contents: str, query: str, response_class: TypeAdapter[T]) -> T:
+    def query(self, ui_contents: str, query: str, response_class: TypeAdapter[T]) -> T:
         ...
 
     def query(self, ui_contents: str, query: str, response_class: type[BaseModel] | TypeAdapter):
@@ -145,17 +147,17 @@ class Agent:
             response_json['choices'][0]['message']['content']
         )
 
-    def _json_schema[T](self, response_class: type[BaseModel] | TypeAdapter) -> dict[str, Any]:
+    def _json_schema(self, response_class: type[BaseModel] | TypeAdapter) -> dict[str, Any]:
         if isinstance(response_class, type) and issubclass(response_class, BaseModel):
             return response_class.model_json_schema()
 
         return response_class.json_schema()
 
-    def _validate_json[T](
+    def _validate_json(
         self,
         response_class: type[BaseModel] | TypeAdapter,
         json_data: str | bytes | bytearray
-    ):
+    ) -> Any:
         if isinstance(json_data, (bytes, bytearray)):
             json_data = bytes(json_data).decode()
         text = str(json_data)

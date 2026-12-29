@@ -71,7 +71,6 @@ function CustomDialog:init(sel)
     table.insert(body, check)
   end
 
-
   max_height = math.min(max_height + self.navbar_height, Screen:getHeight() - paddingx4)
 
   local scrollable = ScrollableContainer:new {

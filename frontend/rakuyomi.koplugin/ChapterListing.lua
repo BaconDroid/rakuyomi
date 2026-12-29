@@ -499,7 +499,6 @@ end
 function ChapterListing:onContextMenuChoice(item)
   local chapter = item.chapter
 
-
   local dialog_context_menu
 
   local context_menu_buttons = {
@@ -671,7 +670,6 @@ function ChapterListing:openMarkDialog(manga, read, callback)
           callback = function()
             UIManager:close(dialog)
             local text = dialog:getInputText()
-
 
             Trapper:wrap(function()
               local response = LoadingDialog:showAndRun(

@@ -52,7 +52,6 @@ local function parse_iso8601(str)
   })
 end
 
-
 local MangaInfoWidget = FocusManager:extend {
   padding = Size.padding.fullscreen,
   raw_manga = nil,

@@ -5,7 +5,6 @@ local Job = require('jobs/Job')
 
 local DownloadUnreadChapters = Job:extend()
 
-
 function DownloadUnreadChapters:new(params)
   return self:spawn({
     source_id = params.source_id,

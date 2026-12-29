@@ -24,5 +24,4 @@ local function filterChaptersByLang(raw_chapters, langs_selected)
   return result
 end
 
-
 return filterChaptersByLang

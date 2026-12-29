@@ -4,7 +4,6 @@ local Platform = {}
 function Platform:startServer()
 end
 
-
 local Server = {}
 
 function Server:request(request)

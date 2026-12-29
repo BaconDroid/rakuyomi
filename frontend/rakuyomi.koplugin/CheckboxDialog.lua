@@ -4,7 +4,6 @@ local CustomDialog = require("CustomDialog")
 local hasValue = require("utils/hasValue")
 local util = require("util")
 
-
 local CheckboxDialog = CustomDialog:extend {
 
 }

@@ -10,7 +10,6 @@ local CBZ_METADATA_READER_COMMAND_WORKING_DIRECTORY = os.getenv('RAKUYOMI_CBZ_ME
 
 local chapter_by_file_path = {}
 
-
 local function getString(metadata, key)
   local value = metadata[key]
   if type(value) == "string" then
