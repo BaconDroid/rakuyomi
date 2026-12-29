@@ -34,7 +34,6 @@ fn get(mut caller: Caller<'_, WasmStore>, key: Option<String>) -> Result<i32> {
 
     #[cfg(feature = "all")]
     {
-        // FIXME actually implement a defaults system
         if key == "languages" {
             return Ok(wasm_store
                 .store_std_value(Value::from(wasm_store.settings.languages.clone()).into())

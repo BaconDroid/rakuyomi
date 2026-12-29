@@ -1,7 +1,6 @@
 local logger = require("logger")
 local ffiutil = require("ffi/util")
 local rapidjson = require("rapidjson")
----@diagnostic disable-next-line: different-requires
 local util = require("util")
 
 local Device = require("device")
@@ -14,11 +13,6 @@ local function manga_path(source_id, manga_id, suffix)
   return "/mangas/" .. util.urlEncode(source_id) .. "/" .. util.urlEncode(manga_id) .. (suffix or "")
 end
 
--- How many consecutive failed backend restarts a socket error may trigger
--- before the plugin stops respawning the server. Without this cap a backend
--- that cannot boot (broken source file, missing binary, no memory) is
--- restarted on every request, which floods the device with doomed processes
--- until KOReader itself is killed.
 local MAX_BACKEND_RESTART_FAILURES = 3
 local backend_restart_failures = 0
 
@@ -28,19 +22,13 @@ local function invalidate_settings_cache()
   settings_cache:invalidate()
 end
 
--- Why the last start did not open Rakuyomi; see Backend.getStartProblem.
----@type "starting"|"unreachable"|nil
 local start_problem = nil
 
--- Seconds before we log a warning (slow devices) or kill the server (others)
 local SERVER_STARTUP_TIMEOUT_SECONDS = tonumber(os.getenv('RAKUYOMI_SERVER_STARTUP_TIMEOUT') or
   (device_is_slow and 10 or 5))
 
--- Hard cap for slow devices; only used when device_is_slow
 local SERVER_STARTUP_ABSOLUTE_TIMEOUT_SECONDS = tonumber(os.getenv('RAKUYOMI_SERVER_STARTUP_ABSOLUTE_TIMEOUT') or 180)
 
---- @class Backend
---- @field private server Server
 local Backend = {}
 
 local function replaceRapidJsonNullWithNilRecursively(maybeTable)
@@ -61,43 +49,26 @@ local function replaceRapidJsonNullWithNilRecursively(maybeTable)
   return t
 end
 
---- @class RequestParameters
---- @field path string The path of the request
---- @field method string? The request method to be used
---- @field body unknown? The request body to be sent. Must be encodable as JSON.
---- @field query_params table<string, string|number|nil>? The query parameters to be sent on request.
---- @field timeout number? The timeout used for this request. If unset, the default value for the platform will be used (usually 60 seconds).
---- @field skip_recovery boolean? When true, a socket-level failure is returned as-is instead of restarting the backend. Used by startup probes, which fail until the child binds its socket and are retried by their own deadline loop.
 
---- @class SuccessfulResponse<T>: { type: 'SUCCESS', body: T }
---- @class ErrorResponse: { type: 'ERROR', status: number, message: string }
 
---- State of the last `Backend.initialize()` call made through `Backend.getBackend()` or
---- request recovery, exposed by `Backend.getInitialized()` and `Backend.getLogs()`.
----@type boolean|nil, string|nil
 local backendInitialized, logs
 
 local is_worker_process = false
 local backend_recovery_required = false
 local backend_stop_incomplete = false
 
----@return nil
 function Backend.mark_as_worker_process()
   is_worker_process = true
 end
 
----@return nil
 function Backend.clear_recovery_request()
   backend_recovery_required = false
 end
 
----@return boolean
 function Backend.recovery_required()
   return backend_recovery_required
 end
 
---- Restarts the backend and records the outcome as the current initialization state.
---- @return boolean success
 function Backend.restart()
   Backend.cleanup()
   local called, ok, init_logs = pcall(Backend.initialize)
@@ -109,10 +80,6 @@ function Backend.restart()
   return ok
 end
 
---- Only safe methods are replayed, because replaying a request that changes
---- server state can duplicate the change.
----@param request RequestParameters
----@return boolean
 local function is_request_replayable(request)
   local method = request.method or "GET"
   return method == "GET" or method == "HEAD"
@@ -127,12 +94,6 @@ local function replay_request(request)
   return Backend.requestJson(retry_request)
 end
 
---- Performs a HTTP request, using JSON to encode the request body and to decode the response body.
---- @private
---- @param request RequestParameters The parameters used for this request.
---- @generic T: any
---- @nodiscard
---- @return SuccessfulResponse<T>|ErrorResponse # The parsed JSON response or nil, if there was an error.
 function Backend.requestJson(request)
   if Backend.server == nil then
     if is_worker_process then
@@ -155,7 +116,6 @@ function Backend.requestJson(request)
 
   local url = require("socket.url")
 
-  -- FIXME naming
   local query_params = request.query_params or {}
   local parts = {}
   for name, value in pairs(query_params) do
@@ -237,10 +197,6 @@ function Backend.requestJson(request)
     return response
   end
 
-  -- Under normal conditions, we should always have a request body, even when the status code
-  -- is not 2xx. Should that ever change (e.g. a rejection body produced by the HTTP
-  -- framework itself), surface it as an ERROR response instead of raising and crashing
-  -- KOReader.
   local parsed_body, err = rapidjson.decode(response.body)
   if err then
     if not request.skip_recovery and not request._backend_retried then
@@ -291,8 +247,6 @@ local function put_json(path, body) return request_json("PUT", path, body) end
 local function patch_json(path, body) return request_json("PATCH", path, body) end
 local function delete_json(path) return request_json("DELETE", path) end
 
----@return boolean ready
----@return table|nil health The health-check answer; nil from servers that send none.
 local function waitUntilHttpServerIsReady()
   local start_time = os.time()
   local patience_warned = false
@@ -330,8 +284,6 @@ local function waitUntilHttpServerIsReady()
   end
 end
 
----@return boolean success Whether the backend was initialized successfully.
----@return string|nil logs On error, the last logs written by the server.
 function Backend.initialize()
   start_problem = nil
 
@@ -343,9 +295,6 @@ function Backend.initialize()
   end
 
   if not Backend.running() then
-    -- Starting the server forks the binary: a missing / broken binary or a
-    -- failed spawn raises, and letting that escape would take KOReader down
-    -- with it. Surface it as a normal startup failure instead.
     local spawn_ok, server, problem = pcall(Platform.startServer, Platform)
     if not spawn_ok then
       logger.err("failed to start the rakuyomi backend:", server)
@@ -357,8 +306,6 @@ function Backend.initialize()
     Backend.server = server
 
     if server == nil then
-      -- The server runs on its own (Android: the Bridge app) and does not
-      -- answer yet. Waiting for it here would block KOReader.
       start_problem = problem or "unreachable"
       logger.warn("the rakuyomi server does not answer (" .. start_problem .. "), not opening Rakuyomi")
 
@@ -391,7 +338,6 @@ function Backend.initialize()
   return true, nil
 end
 
----@return boolean, string|nil
 function Backend.getBackend()
   if backendInitialized and Backend.running() then return true, nil end
   backendInitialized, logs = Backend.initialize()
@@ -416,29 +362,21 @@ function Backend.getInitialized()
   return backendInitialized
 end
 
---- Why the last start did not open Rakuyomi, when the server runs on its own
---- (Android: the Bridge app): "starting" while it starts or loads its
---- sources, "unreachable" when it does not answer at all. nil otherwise.
----@return "starting"|"unreachable"|nil
 function Backend.getStartProblem()
   return start_problem
 end
 
---- Drain any startup warnings from the server.
----@return string[] messages
 function Backend.drainStartupLog()
   local response = Backend.requestJson({
     path = '/system/startup-log',
     timeout = 5,
   })
   if response.type == 'SUCCESS' then
-    ---@diagnostic disable-next-line: undefined-field
     return response.body.messages or {}
   end
   return {}
 end
 
----@return boolean
 function Backend.running()
   if backend_stop_incomplete then
     return false
@@ -456,165 +394,55 @@ function Backend.running()
   return server:is_alive()
 end
 
---- @class SourceInformation
---- @field id string The ID of the source.
---- @field name string The name of the source.
---- @field version string|number The version of the source, as published by the source: a number for Aidoku sources, a string for LNReader sources.
---- @field languages string[] The languages of the source: language codes for Aidoku sources, language names for LNReader sources. Empty when the source list publishes no language information.
---- @field source_of_source string|nil The domain source load source.
 
---- @class Manga
---- @field id string The ID of the manga.
---- @field source SourceInformation The source information for this manga.
---- @field title string The title of this manga.
---- @field manga_cover string|nil The cover of this manga.
---- @field unread_chapters_count number|nil The number of unread chapters for this manga, or `nil` if we do not know how many chapters this manga has.
---- @field last_read number|nil The timestamp (in seconds since epoch) of when this manga was last read, or `nil` if we don't know.
---- @field in_library boolean Whether this manga is in the user's library.
---- @field viewer MangaViewer The preferred viewer mode from the source ("DefaultViewer", "Rtl", "Ltr", "Vertical", "Scroll").
---- @field state_viewer boolean The viewer mode set by user?
 
---- @class Chapter
---- @field id string The ID of this chapter.
---- @field source_id string The ID of the source for this chapter.
---- @field manga_id string The ID of the manga that this chapter belongs to.
---- @field scanlator string? The scanlation group that worked on this chapter.
---- @field chapter_num number? The chapter number.
---- @field volume_num number? The volume that this chapter belongs to, if known.
---- @field last_updated number? The timestamp (in seconds since epoch) of when this chapter was published by the source, if known.
---- @field read boolean If this chapter was read to its end.
---- @field last_read number? The timestamp (in seconds since epoch) of when this chapter was last read to its end.
---- @field downloaded boolean If this chapter was already downloaded to the storage.
---- @field title string? The title of this chapter, if any.
---- @field locked boolean The locked
---- @field lang string? The language code
---- @field on_tmpfs boolean? The chapter is stored in tmpfs.
---- @field file string? The file path of the chapter (only use in frontend).
 
---- @class SourceMangaSearchResults
---- @field source_information SourceInformation Information about the source that generated those results.
---- @field mangas Manga[] Found mangas.
 
---- @class FileSummary
---- @field filenames string[] The names
---- @field total_size number The total size
---- @field total_text string The total size text format kb, mb...
 
---- @class CpuInfo
---- @field model string CPU model name.
---- @field cores number Number of CPU cores.
---- @field usage_percent number Overall CPU usage percentage.
 
---- @class MemoryInfo
---- @field total_bytes number Total physical memory in bytes.
---- @field available_bytes number Available memory in bytes.
---- @field used_bytes number Used memory in bytes.
 
---- @class FilesystemInfo
---- @field path string Mount point path.
---- @field total_bytes number Total size in bytes.
---- @field used_bytes number Used size in bytes.
---- @field free_bytes number Free size in bytes.
 
---- @class ProcessInfo
---- @field memory_rss_bytes number Resident set size of the server process in bytes.
---- @field memory_virtual_bytes number Virtual memory size of the server process in bytes.
 
---- @class SystemStats
---- @field cpu CpuInfo CPU information.
---- @field memory MemoryInfo System memory information.
---- @field tmpfs FilesystemInfo|nil Tmpfs filesystem information, if available.
---- @field tmpfs_mount_error string|nil Error message if tmpfs mount failed.
---- @field storage FilesystemInfo Data storage filesystem information.
---- @field process ProcessInfo Server process memory usage.
 
---- Publishing status of a manga.
----
---- @enum PublishingStatus
 PublishingStatus = {
-  Unknown      = 'Unknown',       -- Status cannot be determined from the source
-  Ongoing      = 'Ongoing',       -- Still releasing new chapters
-  Completed    = 'Completed',     -- Fully published and finished
-  Cancelled    = 'Cancelled',     -- Publication ended prematurely
-  Hiatus       = 'Hiatus',        -- Temporarily stopped by author/publisher
-  NotPublished = 'Not Published', -- Announced but not yet started
+  Unknown      = 'Unknown',
+  Ongoing      = 'Ongoing',
+  Completed    = 'Completed',
+  Cancelled    = 'Cancelled',
+  Hiatus       = 'Hiatus',
+  NotPublished = 'Not Published',
 }
 
---- Content rating for a manga, used to decide filtering and NSFW handling.
----
---- @enum MangaContentRating
 MangaContentRating = {
-  Safe       = 'Safe',       -- No adult content
-  Suggestive = 'Suggestive', -- Mildly sexual themes or suggestive content
-  Nsfw       = 'NSFW',       -- Explicit adult content
+  Safe       = 'Safe',
+  Suggestive = 'Suggestive',
+  Nsfw       = 'NSFW',
 }
 
---- Preferred reading mode for a manga.
---- This determines how pages should be displayed in the reader UI.
----
---- @enum MangaViewer
 MangaViewer = {
-  DefaultViewer = 0, -- Use the source's default or the app's default setting
-  Rtl           = 1, -- Right-to-left page navigation (typical for Japanese manga)
-  Ltr           = 2, -- Left-to-right navigation (Western comics / manhwa translations)
-  Vertical      = 3, -- Vertical strip reading (webtoons, long-strip manga)
-  Scroll        = 4, -- Free scrolling mode (continuous scroll)
+  DefaultViewer = 0,
+  Rtl           = 1,
+  Ltr           = 2,
+  Vertical      = 3,
+  Scroll        = 4,
 }
---- Reverse map: numeric viewer id -> name string.
 local MangaViewerName = {}
 for name, id in pairs(MangaViewer) do
   MangaViewerName[id] = name
 end
 Backend.MangaViewerName = MangaViewerName
 
---- Represents a manga entry returned by a source or stored locally.
---- This table contains all metadata used to describe a manga.
----
---- @class MManga
---- @field source_id string                -- Unique ID of the source (e.g. "mangadex", "asurascans")
---- @field id string                       -- Manga ID inside the source. Usually short.
---- @field title string|nil                -- Manga title, may be missing if source doesn't provide it
---- @field author string|nil               -- Name of the author
---- @field artist string|nil               -- Name of the artist
---- @field description string|nil          -- Summary or description text
---- @field tags string[]|nil               -- List of genre / tags (e.g. {"Action", "Romance"})
---- @field cover_url string|nil            -- URL to the cover image
---- @field url string|nil                  -- URL to the manga page on the source website
----
---- @field status PublishingStatus         -- Current publication status (e.g. ONGOING, COMPLETED)
---- @field nsfw MangaContentRating         -- NSFW rating (e.g. SAFE, SUGGESTIVE, EXPLICIT)
---- @field viewer MangaViewer              -- Suggested reading mode (e.g. paged, long-strip)
----
---- @field last_updated string|nil         -- Timestamp of latest metadata update (ISO8601)
---- @field last_opened string|nil          -- When the user last opened this manga
---- @field last_read string|nil            -- When the user last read a chapter
---- @field date_added string|nil           -- When this manga was added to the library
----
---- Notes:
---- - Some fields are optional because many sources do not provide full metadata.
---- - All timestamps are expected to be ISO8601 strings.
---- - `status`, `nsfw`, and `viewer` are enums defined elsewhere in the system.
 
 
---- Lists mangas added to the user's library.
---- @return SuccessfulResponse<Manga[]>|ErrorResponse
 function Backend.getMangasInLibrary()
   return get_json("/library")
 end
 
---- @class StorageStats
---- @field total_bytes number The total number of bytes used by downloaded chapters.
 
---- Gets the total size of downloaded chapters. Served from an in-memory
---- counter on the backend, so this is cheap to call.
---- @return SuccessfulResponse<StorageStats>|ErrorResponse
 function Backend.getStorageStats()
   return get_json("/storage-stats")
 end
 
---- Lists path files invalidate
---- @param modeInvalid boolean
---- @return SuccessfulResponse<FileSummary>|ErrorResponse
 function Backend.findOrphanOrReadFiles(modeInvalid)
   return Backend.requestJson({
     path = "/find-orphan-or-read-files",
@@ -623,49 +451,27 @@ function Backend.findOrphanOrReadFiles(modeInvalid)
   })
 end
 
---- Delete file
---- @param filename string The name of the file to delete.
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeFile(filename)
   return post_json("/delete-file", filename)
 end
 
---- Get system resource statistics.
---- @return SuccessfulResponse<SystemStats>|ErrorResponse
 function Backend.getSystemStats()
   return get_json("/system/stats")
 end
 
---- Sync database
---- @param accept_migrate_local boolean Flag if true allow migrate database local from WebDAV
---- @param accept_replace_remote boolean Flag if true allow replace database remote from local
---- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.syncDatabase(accept_migrate_local, accept_replace_remote)
   return post_json("/sync-database", { accept_migrate_local, accept_replace_remote })
 end
 
---- Adds a manga to the user's library.
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.addMangaToLibrary(source_id, manga_id)
   return post_json(manga_path(source_id, manga_id, "/add-to-library"))
 end
 
---- Removes a manga from the user's library.
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeMangaFromLibrary(source_id, manga_id)
   return post_json(manga_path(source_id, manga_id, "/remove-from-library"))
 end
 
---- @class SearchError
---- @field source_id string
---- @field reason string
 
---- Searches manga from the manga sources.
---- @param cancel_id number
---- @search_text string
---- @param exclude string[]|nil
---- @param page number|nil
---- @return SuccessfulResponse<[Manga[], SearchError[], boolean]>|ErrorResponse
 function Backend.searchMangas(cancel_id, search_text, exclude, page)
   return Backend.requestJson({
     path = "/mangas",
@@ -678,23 +484,14 @@ function Backend.searchMangas(cancel_id, search_text, exclude, page)
   })
 end
 
---- Lists chapters from a given manga that are already cached into the database.
---- @return SuccessfulResponse<Chapter[]>|ErrorResponse
 function Backend.listCachedChapters(source_id, manga_id)
   return get_json(manga_path(source_id, manga_id, "/chapters"))
 end
 
---- Refreshes the chapters of a given manga on the database.
---- @param cancel_id number
---- @param source_id string
---- @param manga_id string
---- @return SuccessfulResponse<{}>|ErrorResponse
 function Backend.refreshChapters(cancel_id, source_id, manga_id)
   return post_json(manga_path(source_id, manga_id, "/refresh-chapters"), cancel_id)
 end
 
---- Gets the cached details of a given manga from the database.
---- @return SuccessfulResponse<[MManga, number]>|ErrorResponse
 function Backend.cachedMangaDetails(cancel_id, source_id, manga_id)
   return Backend.requestJson({
     path = manga_path(source_id, manga_id, "/details"),
@@ -702,17 +499,10 @@ function Backend.cachedMangaDetails(cancel_id, source_id, manga_id)
   })
 end
 
---- Refreshes the details of a given manga on the database.
---- @param cancel_id number
---- @param source_id string
---- @param manga_id string
---- @return SuccessfulResponse<{}>|ErrorResponse
 function Backend.refreshMangaDetails(cancel_id, source_id, manga_id)
   return post_json(manga_path(source_id, manga_id, "/refresh-details"), cancel_id)
 end
 
---- Refreshes the details of a given manga on the database.
---- @return SuccessfulResponse<number|nil>|ErrorResponse
 function Backend.markChaptersAsRead(source_id, manga_id, range, state)
   return post_json(manga_path(source_id, manga_id, "/mark-as-read"), {
     range = range,
@@ -720,24 +510,11 @@ function Backend.markChaptersAsRead(source_id, manga_id, range, state)
   })
 end
 
---- Synchronises the read state of this manga with the other library entries
---- that share its title, in both directions.
---- @return SuccessfulResponse<number>|ErrorResponse
 function Backend.syncReadState(source_id, manga_id)
   return post_json(manga_path(source_id, manga_id, "/sync-read-state"))
 end
 
---- @class DownloadError
---- @field page_index number
---- @field url string
---- @field reason string
---- @field attempts number
 
---- @param source_id string
---- @param manga_id string
---- @param chapter_id string
---- @param use_ram boolean|nil
---- @return SuccessfulResponse<boolean>|ErrorResponse
 function Backend.revokeChapter(source_id, manga_id, chapter_id, use_ram)
   local query_params = {}
 
@@ -752,51 +529,27 @@ function Backend.revokeChapter(source_id, manga_id, chapter_id, use_ram)
   })
 end
 
---- Updates the last read position for the chapter.
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.updateLastReadChapter(source_id, manga_id, chapter_id)
   return post_json(manga_path(source_id, manga_id, "/chapters/" .. util.urlEncode(chapter_id) .. "/update-last-read"))
 end
 
---- Gets the ComicInfo metadata of a downloaded chapter.
----@param source_id string
----@param manga_id string
----@param chapter_id string
----@return SuccessfulResponse<ChapterMetadata>|ErrorResponse
 function Backend.getChapterMetadata(source_id, manga_id, chapter_id)
   return get_json(manga_path(source_id, manga_id, "/chapters/" .. util.urlEncode(chapter_id) .. "/metadata"))
 end
 
---- Marks the chapter as read.
---- @param value boolean|nil
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.markChapterAsRead(source_id, manga_id, chapter_id, value)
   return post_json(manga_path(source_id, manga_id, "/chapters/" .. util.urlEncode(chapter_id) .. "/mark-as-read"), { state = value })
 end
 
---- Lists information about the installed sources.
---- @return SuccessfulResponse<SourceInformation[]>|ErrorResponse
 function Backend.listInstalledSources()
   return get_json("/installed-sources")
 end
 
---- Lists information about sources available via our source lists.
---- @return SuccessfulResponse<SourceInformation[]>|ErrorResponse
 function Backend.listAvailableSources()
   return get_json("/available-sources")
 end
 
---- @class InstallOutcomeInstalled: { type: 'installed' }
---- @class InstallOutcomeSelectionRequired: { type: 'selection_required', name: string, languages: string[] }
---- @alias InstallOutcome InstallOutcomeInstalled|InstallOutcomeSelectionRequired
 
---- Installs a source. `languages` (keiyoushi multi-source APKs) restricts
---- which bundled languages are installed; when omitted, a multi-source APK
---- answers `selection_required` instead of installing.
---- @param source_id string
---- @param source_of_source string
---- @param languages string[]|nil
---- @return SuccessfulResponse<InstallOutcome>|ErrorResponse
 function Backend.installSource(source_id, source_of_source, languages)
   local body = {
     source_of_source = source_of_source,
@@ -811,32 +564,16 @@ function Backend.installSource(source_id, source_of_source, languages)
   })
 end
 
---- Uninstalls a source.
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.uninstallSource(source_id)
   return delete_json("/installed-sources/" .. util.urlEncode(source_id))
 end
 
---- @class GroupSettingDefinition: { type: 'group', title: string|nil, items: SettingDefinition[], footer: string|nil }
---- @class SwitchSettingDefinition: { type: 'switch', title: string, key: string, default: boolean }
---- @class SelectSettingDefinition: { type: 'select', title: string, key: string, values: string[], titles: string[]|nil, default: string  }
---- @class MultiSelectSettingDefinition: { type: 'multi-select', title: string, key: string, values: string[], titles: string[]|nil, default: string[]  }
---- @class LoginSettingDefinition: { type: 'login', title: string, key: string, values: string[], titles: string[]|nil, default: string[]  }
---- @class ButtonSettingDefinition: { type: 'button', title: string, key: string, confirmTitle: string|nil, confirmMessage: string|nil  }
---- @class EditableListSettingDefinition: { type: 'editable-list', title: string, key: string, values: string[], titles: string[]|nil, default: string[]  }
---- @class TextSettingDefinition: { type: 'text', placeholder: string|nil, key: string, default: string|nil }
---- @class LinkSettingDefinition: { type: 'link', title: string, url: string }
 
---- @alias SettingDefinition GroupSettingDefinition|SwitchSettingDefinition|SelectSettingDefinition|MultiSelectSettingDefinition|LoginSettingDefinition|ButtonSettingDefinition|EditableListSettingDefinition|TextSettingDefinition|LinkSettingDefinition
 
---- Lists the setting definitions for a given source.
---- @return SuccessfulResponse<SettingDefinition[]>|ErrorResponse
 function Backend.getSourceSettingDefinitions(source_id)
   return get_json("/installed-sources/" .. util.urlEncode(source_id) .. "/setting-definitions")
 end
 
---- Finds the stored settings for a given source.
---- @return SuccessfulResponse<table<string, string|boolean>>|ErrorResponse
 function Backend.getSourceStoredSettings(source_id)
   return get_json("/installed-sources/" .. util.urlEncode(source_id) .. "/stored-settings")
 end
@@ -845,59 +582,28 @@ function Backend.setSourceStoredSettings(source_id, stored_settings)
   return post_json("/installed-sources/" .. util.urlEncode(source_id) .. "/stored-settings", stored_settings)
 end
 
---- @class SourceUsage: { invokes: integer, total_duration_ms: integer, last_duration_ms: integer, peak_wasm_memory_bytes: integer, last_error: string|nil, disk_bytes: integer }
 
---- Gets the runtime resource usage of every installed source, keyed by source id.
---- @return SuccessfulResponse<table<string, SourceUsage>>|ErrorResponse
 function Backend.getSourceUsages()
   return get_json("/installed-sources/usage")
 end
 
---- Gets the preferred scanlator for a manga.
---- @return SuccessfulResponse<string|nil>|ErrorResponse
 function Backend.getPreferredScanlator(source_id, manga_id)
   return get_json(manga_path(source_id, manga_id, "/preferred-scanlator"))
 end
 
---- Sets the preferred scanlator for a manga.
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setPreferredScanlator(source_id, manga_id, preferred_scanlator)
   return post_json(manga_path(source_id, manga_id, "/preferred-scanlator"), {
     preferred_scanlator = preferred_scanlator
   })
 end
 
---- @class TrackingBinding
---- @field service string
---- @field remote_media_id number
---- @field remote_title string
---- @field remote_url string|nil
---- @field total_chapters number|nil
---- @field total_volumes number|nil
---- @field last_synced_progress number|nil
---- @field last_synced_at number|nil
 
---- @class TrackingCandidate
---- @field service string
---- @field remote_media_id number
---- @field title string
---- @field url string|nil
---- @field total_chapters number|nil
---- @field total_volumes number|nil
 
---- @class TrackingSyncResult
---- @field service string
---- @field direction string
---- @field local_progress number|nil
---- @field remote_progress number|nil
---- @field message string
 
---- @return SuccessfulResponse<TrackingBinding[]>|ErrorResponse
 function Backend.getTrackingBindings(source_id, manga_id)
   return get_json(manga_path(source_id, manga_id, "/tracking"))
 end
 
---- @return SuccessfulResponse<TrackingCandidate[]>|ErrorResponse
 function Backend.searchTrackingCandidates(source_id, manga_id, service, query)
   return post_json(manga_path(source_id, manga_id, "/tracking/search"), {
     service = service,
@@ -905,12 +611,10 @@ function Backend.searchTrackingCandidates(source_id, manga_id, service, query)
   })
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.linkTrackingBinding(source_id, manga_id, candidate)
   return post_json(manga_path(source_id, manga_id, "/tracking/link"), candidate)
 end
 
---- @return SuccessfulResponse<TrackingSyncResult[]>|ErrorResponse
 function Backend.syncTrackingBindings(source_id, manga_id, service, direction)
   return post_json(manga_path(source_id, manga_id, "/tracking/sync"), {
     service = service,
@@ -918,20 +622,16 @@ function Backend.syncTrackingBindings(source_id, manga_id, service, direction)
   })
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.unlinkTrackingBinding(source_id, manga_id, service)
   return delete_json(manga_path(source_id, manga_id, "/tracking/" .. service))
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.validateTrackingSettings(service)
   return post_json("/settings/tracking/validate", {
     service = service,
   })
 end
 
---- @param service string
---- @return SuccessfulResponse<{username: string?}>|ErrorResponse
 function Backend.getTrackingUser(service)
   local response = Backend.requestJson({
     path = "/settings/tracking/user/" .. service,
@@ -941,13 +641,6 @@ function Backend.getTrackingUser(service)
   return response
 end
 
---- Sets reading start/completion dates for a tracking binding.
----@param source_id string
----@param manga_id string
----@param service string
----@param started_at number|nil Unix timestamp in seconds
----@param completed_at number|nil Unix timestamp in seconds
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setTrackingDates(source_id, manga_id, service, started_at, completed_at)
   return patch_json(manga_path(source_id, manga_id, "/tracking/" .. service .. "/dates"), {
     started_at = started_at,
@@ -955,64 +648,15 @@ function Backend.setTrackingDates(source_id, manga_id, service, started_at, comp
   })
 end
 
---- Sets the viewer override for a manga.
----@param source_id string
----@param manga_id string
----@param viewer MangaViewer
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setViewer(source_id, manga_id, viewer)
   return post_json(manga_path(source_id, manga_id, "/viewer"), {
     viewer = viewer
   })
 end
 
---- @alias ChapterSortingMode 'chapter_ascending'|'chapter_descending'
---- @alias LibraryViewMode 'base' | 'cover' | 'grid'
---- @alias SearchViewMode 'base' | 'cover' | 'grid'
---- @alias ChapterTitleFormat 'title' | 'series_title' | 'series_chapter_number'
---- @class TrackingServiceSettings
---- @field client_id string|nil
---- @field client_secret string|nil
---- @field access_token string|nil
---- @field refresh_token string|nil
---- @field api_key string|nil
---- @field url string|nil
---- @field username string|nil
 
---- @class SourceList
---- @field url string The URL of the list.
---- @field type ("aidoku"|"lnreader"|"mangayomi"|"keiyoushi") The kind of index the URL points to. Defaults to "aidoku".
 
---- @class Settings
---- @field chapter_sorting_mode ChapterSortingMode
---- @field preload_chapters number
---- @field library_view_mode LibraryViewMode
---- @field search_view_mode SearchViewMode
---- @field chapter_title_format ChapterTitleFormat
---- @field source_lists SourceList[]
---- @field languages string[]
---- @field storage_size_limit string
---- @field storage_path string|nil
---- @field source_settings table
---- @field library_sorting_mode string
---- @field tracking_auto_sync boolean
---- @field anilist TrackingServiceSettings
---- @field myanimelist TrackingServiceSettings
---- @field shikimori TrackingServiceSettings
---- @field kavita TrackingServiceSettings
---- @field bangumi TrackingServiceSettings
---- @field mangabaka TrackingServiceSettings
---- @field komga TrackingServiceSettings
---- @field suwayomi TrackingServiceSettings
---- @field optimize_image boolean
---- @field ram_storage_enabled boolean
---- @field ram_storage_size_mb number
---- @field cookie_sync_server_url string|nil
---- @field cookie_sync_device_name string|nil
---- @field cookie_sync_chat_id number|nil
 
---- Reads the application settings.
---- @return SuccessfulResponse<Settings>|ErrorResponse
 function Backend.getSettings()
   local cached = settings_cache:get()
   if cached ~= nil then
@@ -1029,16 +673,10 @@ function Backend.getSettings()
   return response
 end
 
---- Updates the application settings.
---- @return SuccessfulResponse<Settings>|ErrorResponse
 function Backend.setSettings(settings)
   return put_json("/settings", settings)
 end
 
---- @class TestProxyResponse: { ok: boolean, message: string }
---- Tests whether a proxy URL is reachable.
---- @param proxy_url string
---- @return SuccessfulResponse<TestProxyResponse>|ErrorResponse
 function Backend.testProxy(proxy_url)
   return Backend.requestJson({
     path = "/settings/test-proxy",
@@ -1048,17 +686,10 @@ function Backend.testProxy(proxy_url)
   })
 end
 
---- @class MountTmpFSConfig
---- @field enabled boolean
---- @field ram_storage_size_mb number
---- @param config MountTmpFSConfig
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.mountFS(config)
   return post_json("/settings/mount-tmpfs", config)
 end
 
---- Creates a new download chapter job. Returns the job's UUID.
---- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.createDownloadChapterJob(source_id, manga_id, chapter_id, chapter_num, current_chapter_id)
   return post_json("/jobs/download-chapter", {
     source_id = source_id,
@@ -1069,8 +700,6 @@ function Backend.createDownloadChapterJob(source_id, manga_id, chapter_id, chapt
   })
 end
 
---- Creates a new download unread chapters job. Returns the job's UUID.
---- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.createDownloadUnreadChaptersJob(source_id, manga_id, amount, langs)
   return post_json("/jobs/download-unread-chapters", {
     source_id = source_id,
@@ -1080,12 +709,6 @@ function Backend.createDownloadUnreadChaptersJob(source_id, manga_id, amount, la
   })
 end
 
---- Creates a new download specific chapters job (chapter ranges like "1-4, 10, 12").
---- @param source_id string The ID of the source.
---- @param manga_id string The ID of the manga.
---- @param chapter_ranges string The chapter selector, e.g. "1-4, 10, 12".
---- @param langs string[] The languages to download. Empty selects all languages.
---- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.createDownloadSpecificChaptersJob(source_id, manga_id, chapter_ranges, langs)
   return post_json("/jobs/download-specific-chapters", {
     source_id = source_id,
@@ -1095,8 +718,6 @@ function Backend.createDownloadSpecificChaptersJob(source_id, manga_id, chapter_
   })
 end
 
---- Creates a new download scanlator chapters job. Returns the job's UUID.
---- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.createDownloadScanlatorChaptersJob(source_id, manga_id, scanlator, amount, langs)
   local body = {
     source_id = source_id,
@@ -1109,29 +730,17 @@ function Backend.createDownloadScanlatorChaptersJob(source_id, manga_id, scanlat
   return post_json("/jobs/download-scanlator-chapters", body)
 end
 
---- Creates a new refresh library chapters job. Returns the job's UUID.
---- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.refreshLibraryChaptersJob()
   return post_json("/jobs/refresh-library-chapters")
 end
 
---- Creates a new refresh library details job. Returns the job's UUID.
---- @return SuccessfulResponse<string>|ErrorResponse
 function Backend.refreshLibraryDetailsJob()
   return post_json("/jobs/refresh-library-details")
 end
 
---- @class DownloadProgress: { type: 'INITIALIZING' }|{ type: 'DOWNLOADING', processed: number, total: number }
 
---- @class PendingJob<T>: { type: 'PENDING', data: T }
---- @class CompletedJob<T>: { type: 'COMPLETED', data: T }
---- @class ErroredJob: { type: 'ERROR', data: ErrorResponse }
 
---- @alias DownloadChapterJobCompleted [string, DownloadError[], boolean]
---- @alias DownloadChapterJobDetails PendingJob<DownloadProgress|nil>|CompletedJob<DownloadChapterJobCompleted> |ErroredJob
 
---- Gets details about a job.
---- @return SuccessfulResponse<DownloadChapterJobDetails>|ErrorResponse
 function Backend.getJobDetails(id)
   if id == nil then
     return { type = 'ERROR', message = 'job id is nil' }
@@ -1139,27 +748,15 @@ function Backend.getJobDetails(id)
   return get_json("/jobs/" .. id)
 end
 
---- Requests for a job to be cancelled.
---- @return SuccessfulResponse<DownloadChapterJobDetails>|ErrorResponse
 function Backend.requestJobCancellation(id)
   return delete_json("/jobs/" .. id)
 end
 
---- @class UpdateInfo
---- @field public available boolean Whether an update is available
---- @field public current_version string The current version of rakuyomi
---- @field public latest_version string The latest available version
---- @field public release_url string URL to the release page
---- @field public auto_installable boolean Whether the update can be automatically installed
 
---- Checks if there is an update available for rakuyomi
---- @return SuccessfulResponse<UpdateInfo>|ErrorResponse
 function Backend.checkForUpdates()
   return get_json("/update/check")
 end
 
---- Updates the plugin to the given version.
---- @param version string
 function Backend.installUpdate(version)
   return Backend.requestJson({
     path = "/update/install",
@@ -1174,8 +771,6 @@ end
 function Backend.cleanup()
   invalidate_settings_cache()
   if Backend.server ~= nil then
-    -- The process may already be gone (OOM-killed, crashed); stopping a dead
-    -- child raises, so never let it escape into the caller.
     local stop_ok, stop_result = pcall(Backend.server.stop, Backend.server)
     if not stop_ok then
       logger.warn("stopping the backend raised:", stop_result)
@@ -1191,40 +786,21 @@ function Backend.cleanup()
   end
 end
 
---- @return SuccessfulResponse<number>|ErrorResponse
 function Backend.getCountNotification()
   return get_json("/count-notifications")
 end
 
---- @class MangaId
---- @field source_id string
---- @field manga_id string
 
---- @class ChapterId
---- @field manga_id MangaId
---- @field chapter_id string
 
---- @class Notification
---- @field id number
---- @field chapter_id ChapterId
---- @field manga_title string
---- @field manga_cover string|nil
---- @field manga_status number|nil
---- @field chapter_title string|nil
---- @field chapter_number number
---- @field created_at number
 
---- @return SuccessfulResponse<Notification[]>|ErrorResponse
 function Backend.getNotifications()
   return get_json("/notifications")
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeNotification(id)
   return delete_json("/notifications/" .. id)
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.clearNotifications()
   return post_json("/clear-notifications")
 end
@@ -1235,16 +811,10 @@ function Backend.createCancelId()
   return idx
 end
 
---- @param cancel_id number
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.cancel(cancel_id)
   return post_json("/cancel-request", cancel_id)
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
---- @param cancel_id number
---- @param source_id string
----@param key string
 function Backend.handleSourceNotification(cancel_id, source_id, key)
   return Backend.requestJson({
     path         = "/" .. util.urlEncode(source_id) .. "/handle-source-notification/" .. key,
@@ -1253,36 +823,27 @@ function Backend.handleSourceNotification(cancel_id, source_id, key)
   })
 end
 
---- @class Playlist
---- @field id number
---- @field name string
 
---- @return SuccessfulResponse<Playlist[]>|ErrorResponse
 function Backend.getPlaylists()
   return get_json("/playlists")
 end
 
---- @return SuccessfulResponse<Playlist>|ErrorResponse
 function Backend.createPlaylist(name)
   return post_json("/playlists", { name = name })
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.deletePlaylist(id)
   return delete_json("/playlists/" .. id)
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.renamePlaylist(id, name)
   return put_json("/playlists/" .. id, { name = name })
 end
 
---- @return SuccessfulResponse<Manga[]>|ErrorResponse
 function Backend.getMangasInPlaylist(id)
   return get_json("/playlists/" .. id .. "/mangas")
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.addMangaToPlaylist(playlist_id, source_id, manga_id)
   return post_json("/playlists/" .. playlist_id .. "/mangas", {
     source_id = source_id,
@@ -1290,30 +851,19 @@ function Backend.addMangaToPlaylist(playlist_id, source_id, manga_id)
   })
 end
 
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.removeMangaFromPlaylist(playlist_id, source_id, manga_id)
   return delete_json("/playlists/" .. playlist_id .. "/mangas/" .. util.urlEncode(source_id) .. "/" .. util.urlEncode(manga_id))
 end
 
---- @class ReadingStatus
---- @field id number
---- @field name string
 
---- @return SuccessfulResponse<ReadingStatus[]>|ErrorResponse
 function Backend.getReadingStatuses()
   return get_json("/reading-statuses")
 end
 
---- @param source_id string
---- @param manga_id string
---- @param status_id number
---- @return SuccessfulResponse<nil>|ErrorResponse
 function Backend.setMangaStatus(source_id, manga_id, status_id)
   return put_json(manga_path(source_id, manga_id, "/status"), { status_id = status_id })
 end
 
---- @param status_ids number[]
---- @return SuccessfulResponse<Manga[]>|ErrorResponse
 function Backend.getMangasByStatus(status_ids)
   local query_parts = {}
   for _, id in ipairs(status_ids) do
@@ -1325,22 +875,12 @@ function Backend.getMangasByStatus(status_ids)
   })
 end
 
---- @class CookieSyncStatus
---- @field paired boolean
---- @field server_url string|nil
---- @field device_name string|nil
---- @field chat_id number|nil
---- @field cookie_count number
 
---- @return SuccessfulResponse<CookieSyncStatus>|ErrorResponse
 function Backend.getCookieSyncStatus()
   return get_json("/cookie-sync/status")
 end
 
---- @class GenerateCodeResponse
---- @field pairing_code string
 
---- @return SuccessfulResponse<GenerateCodeResponse>|ErrorResponse
 function Backend.generatePairingCode(server_url)
   return Backend.requestJson({
     path = "/cookie-sync/generate-code",
@@ -1350,12 +890,7 @@ function Backend.generatePairingCode(server_url)
   })
 end
 
---- @class PollPairingResponse
---- @field paired boolean
---- @field chat_id number|nil
---- @field device_name string|nil
 
---- @return SuccessfulResponse<PollPairingResponse>|ErrorResponse
 function Backend.pollPairingStatus(server_url, pairing_code)
   return Backend.requestJson({
     path = "/cookie-sync/poll-pairing",
@@ -1368,11 +903,7 @@ function Backend.pollPairingStatus(server_url, pairing_code)
   })
 end
 
---- @class SyncResponse
---- @field status string
---- @field domains string[]
 
---- @return SuccessfulResponse<SyncResponse>|ErrorResponse
 function Backend.syncCookies()
   return Backend.requestJson({
     path = "/cookie-sync/sync",
@@ -1381,7 +912,6 @@ function Backend.syncCookies()
   })
 end
 
---- @return SuccessfulResponse<{status: string}>|ErrorResponse
 function Backend.unpairDevice()
   return Backend.requestJson({
     path = "/cookie-sync/unpair",
@@ -1389,22 +919,13 @@ function Backend.unpairDevice()
   })
 end
 
---- @class ListCookiesResponse
---- @field domains table
 
---- @return SuccessfulResponse<ListCookiesResponse>|ErrorResponse
 function Backend.listCookies()
   return get_json("/cookie-sync/cookies")
 end
 
---- @alias OAuthServiceName 'anilist' | 'myanimelist' | 'shikimori' | 'bangumi' | 'mangabaka'
 
---- @class StartOAuthSessionResponse
---- @field session_id string
---- @field bridge_url string
 
---- @param service OAuthServiceName
---- @return SuccessfulResponse<StartOAuthSessionResponse>|ErrorResponse
 function Backend.startOAuthSession(service)
   return Backend.requestJson({
     path = "/settings/oauth/start",
@@ -1414,18 +935,8 @@ function Backend.startOAuthSession(service)
   })
 end
 
---- @class OAuthTokens
---- @field access_token string|nil
---- @field refresh_token string|nil
---- @field client_id string|nil
 
---- @alias OAuthPollResponse
---- | { status: 'pending', service: OAuthServiceName }
---- | { status: 'completed', service: OAuthServiceName, tokens: OAuthTokens|nil }
---- | { status: 'error', service: OAuthServiceName, message: string }
 
---- @param session_id string
---- @return SuccessfulResponse<OAuthPollResponse>|ErrorResponse
 function Backend.pollOAuthStatus(session_id)
   local response = Backend.requestJson({
     path = "/settings/oauth/status/" .. session_id,
@@ -1436,12 +947,8 @@ function Backend.pollOAuthStatus(session_id)
   return response
 end
 
--- we can't really rely upon Koreader informing us it has terminated because
--- the plugin lifecycle is really obscure, so use the garbage collector to
--- detect we're done and cleanup
 if _VERSION == "Lua 5.1" then
   logger.info("setting up __gc proxy")
-  ---@diagnostic disable-next-line: deprecated
   local proxy = newproxy(true)
   local proxyMeta = getmetatable(proxy)
 

@@ -10,12 +10,6 @@ local Size = require("ui/size")
 local Geom = require("ui/geometry")
 local Blitbuffer = require("ffi/blitbuffer")
 
---- @class DialogMenuItem: MenuItem
---- @field on_tap fun(): nil|nil
---- @field on_hold fun(): nil|nil
---- @field text string
---- @field trailing_table table|nil Widget shown on the right of the row
---- @field trailing_width number|nil Width reserved for trailing_table
 local DialogMenuItem = MenuItem:extend {
   on_tap = nil,
   on_hold = nil,
@@ -90,9 +84,6 @@ function DialogMenuItem:onHoldSelect()
   return true
 end
 
---- Placeholder text for an empty options list.
---- @param text string
---- @return table
 function DialogMenuItem.emptyText(text)
   local widget = TextWidget:new {
     text = text,

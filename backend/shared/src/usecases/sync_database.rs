@@ -41,13 +41,10 @@ pub async fn sync_database(
     let mut t = std::time::Instant::now();
     ensure_webdav_dir(&client, &dav_base, &user, &password).await?;
     println!("WebDAV directory ensured in {:?}", t.elapsed());
-    // --- 現在のローカル DB の SHA256 を計算する ---
     let db_filename = db.filename.clone();
     let local_sha = tokio::task::spawn_blocking(move || sha256_file(&db_filename))
         .await
         .context("spawn_blocking panicked in sha256 computation")??;
-
-    // --- DAV から database.sha256 を読む ---
 
     t = std::time::Instant::now();
     let remote_sha_opt = dav_read(&client, &dav_base, &user, &password, "database.sha256").await?;
@@ -57,7 +54,6 @@ pub async fn sync_database(
             .to_string();
 
         println!("SHA256 checked in {:?}", t.elapsed());
-        // --- SHA256 が同じなら → 最新 ---
         if remote_sha == local_sha {
             return Ok(SyncResult::UpToDate);
         }
@@ -74,9 +70,7 @@ pub async fn sync_database(
             .to_string();
         if let Ok(remote_time) = remote_time_str.parse::<i64>() {
             if accept_replace_remote {
-                // continue
             } else if accept_migrate_local {
-                // --- ローカルの DB が新しい場合 ---
                 let buf = dav_read(&client, &dav_base, &user, &password, "database.db").await?;
 
                 if let Some(buf) = buf {
@@ -86,16 +80,13 @@ pub async fn sync_database(
                 } else {
                     bail!("Remote database file not found");
                 }
-            }
-            // --- サーバーの DB が新しい場合 ---
-            else if remote_time > now {
+            } else if remote_time > now {
                 return Ok(SyncResult::UpdateRequired);
             }
         }
     }
 
     t = std::time::Instant::now();
-    // --- ローカルの DB の方が新しい → アップロード ---
     let local_data = tokio::fs::read(&db.filename).await?;
     dav_write(
         &client,
@@ -109,7 +100,6 @@ pub async fn sync_database(
     println!("Database uploaded in {:?}", t.elapsed());
 
     t = std::time::Instant::now();
-    // --- update timez ---
     dav_write(
         &client,
         &dav_base,
@@ -121,7 +111,6 @@ pub async fn sync_database(
     .await?;
     println!("Timez updated in {:?}", t.elapsed());
 
-    // --- update sha256 ---
     t = std::time::Instant::now();
     dav_write(
         &client,
@@ -263,7 +252,6 @@ async fn ensure_webdav_dir(
     user: &str,
     pass: &str,
 ) -> anyhow::Result<()> {
-    // 必ず末尾にスラッシュが必要
     let url = base.trim_end_matches('/').to_owned() + "/";
 
     let res = client
@@ -272,7 +260,6 @@ async fn ensure_webdav_dir(
         .send()
         .await?;
 
-    // 既に存在 → 405 / 301 / 200 の場合が多い
     if res.status().is_success() || res.status().as_u16() == 301 || res.status().as_u16() == 405 {
         return Ok(());
     }

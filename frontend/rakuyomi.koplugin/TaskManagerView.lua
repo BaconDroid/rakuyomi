@@ -26,10 +26,6 @@ local TopZoneHandler = require("widgets/TopZoneHandler")
 local formatBytes = require("utils/formatBytes")
 local rootFrame = require("utils/rootFrame")
 
---- The columns of the table, left to right. The `weight` fields are used to
---- split the available width; the name column takes whatever is left. The
---- display order and visibility are user-configurable (task manager
---- settings), persisted in `G_reader_settings`.
 local COLUMNS = {
   { key = "name",    label = _("Name"),       align = "left",  weight = 0.30 },
   { key = "invokes", label = _("Calls"),      align = "right", weight = 0.14 },
@@ -52,23 +48,13 @@ local KEY_REFRESH_INTERVAL = SETTINGS_PREFIX .. "refresh_interval"
 local KEY_SORT_COLUMN = SETTINGS_PREFIX .. "sort_column"
 local KEY_SORT_ASCENDING = SETTINGS_PREFIX .. "sort_ascending"
 
---- @class TaskManagerView: { [any]: any }
---- @field installed_sources SourceInformation[]
---- @field usages table<string, SourceUsage>
---- @field on_return_callback fun(): nil
---- @field sort_column string
---- @field sort_ascending boolean
---- @field column_order string[]
---- @field hidden_columns table<string, boolean>
---- @field parent any
 local TaskManagerView = InputContainer:extend {
   name = "task_manager_view",
-  covers_fullscreen = true, -- hint for UIManager:_repaint()
+  covers_fullscreen = true,
   title = _("Task manager"),
 
   installed_sources = nil,
   usages = nil,
-  -- callback to be called when pressing the back button
   on_return_callback = nil,
   sort_column = "memory",
   sort_ascending = false,
@@ -80,7 +66,6 @@ local TaskManagerView = InputContainer:extend {
   },
 }
 
---- @private
 local function humanizeDuration(ms)
   if ms < 1000 then
     return ms .. " ms"
@@ -91,15 +76,10 @@ local function humanizeDuration(ms)
   end
 end
 
---- Line height of a font face in pixels, matching the formula
---- TextBoxWidget uses (`(1 + line_height) * face.size` with the default
---- line height of 0.3 em).
---- @private
 local function lineHeightPx(face)
   return math.floor((1 + 0.3) * face.size + 0.5)
 end
 
---- @private
 local function columnByKey(key)
   for __, column in ipairs(COLUMNS) do
     if column.key == key then
@@ -116,7 +96,6 @@ function TaskManagerView:init()
   self:loadColumnPrefs()
   self.auto_refresh = G_reader_settings:readSetting(KEY_AUTO_REFRESH, true)
   self.refresh_interval_s = G_reader_settings:readSetting(KEY_REFRESH_INTERVAL, 5)
-  -- Persisted sort, defaulting to memory descending (heaviest first).
   local sort_column = G_reader_settings:readSetting(KEY_SORT_COLUMN, "memory")
   if columnByKey(sort_column) then
     self.sort_column = sort_column
@@ -130,9 +109,6 @@ function TaskManagerView:init()
     h = Screen:getHeight(),
   }
 
-  -- The sortable header sits right below the title bar, so the tap zone
-  -- must not cover it (0.06 * screen height stays above the header on every
-  -- device; the header taps are consumed by the header cells anyway).
   TopZoneHandler.enableTopZoneHandler(self, 0.06)
 
   local border_size = Size.border.window
@@ -195,12 +171,10 @@ function TaskManagerView:init()
   UIManager:setDirty(self, "ui")
 end
 
---- @private
 function TaskManagerView:onClose()
   UIManager:close(self)
 end
 
---- @private
 function TaskManagerView:onCloseWidget()
   self:unscheduleRefresh()
   if not self._return_called then
@@ -213,20 +187,14 @@ function TaskManagerView:onCloseWidget()
   return true
 end
 
---- @private
 function TaskManagerView:onReturn()
   self:onClose()
 end
 
---- @private
 function TaskManagerView:onExit()
   self:onClose()
 end
 
---- Loads the persisted column order and visibility. Unknown keys are
---- dropped and missing ones appended, so the saved prefs survive column
---- list changes across versions.
---- @private
 function TaskManagerView:loadColumnPrefs()
   local order = G_reader_settings:readSetting(KEY_COLUMN_ORDER)
   local hidden = G_reader_settings:readSetting(KEY_HIDDEN_COLUMNS) or {}
@@ -251,7 +219,6 @@ function TaskManagerView:loadColumnPrefs()
   end
 end
 
---- @private
 function TaskManagerView:saveColumnPrefs()
   G_reader_settings:saveSetting(KEY_COLUMN_ORDER, self.column_order)
   local hidden = {}
@@ -263,8 +230,6 @@ function TaskManagerView:saveColumnPrefs()
   G_reader_settings:saveSetting(KEY_HIDDEN_COLUMNS, hidden)
 end
 
---- The columns currently displayed, in display order.
---- @private
 function TaskManagerView:visibleColumns()
   local visible = {}
   for __, key in ipairs(self.column_order) do
@@ -276,9 +241,6 @@ function TaskManagerView:visibleColumns()
   return visible
 end
 
---- Splits the available width between the visible columns, the name column
---- getting whatever the others leave behind.
---- @private
 function TaskManagerView:computeColumnWidths()
   self.column_widths = {}
   local used = 0
@@ -292,7 +254,6 @@ function TaskManagerView:computeColumnWidths()
   self.column_widths.name = self.content_width - used
 end
 
---- @private
 function TaskManagerView:getItems()
   local items = {}
   for __, source_information in ipairs(self.installed_sources) do
@@ -305,7 +266,6 @@ function TaskManagerView:getItems()
   return items
 end
 
---- @private
 function TaskManagerView:sortValue(item, column_key)
   local usage = item.usage
   if column_key == "name" then
@@ -329,13 +289,11 @@ function TaskManagerView:sortValue(item, column_key)
   return 0
 end
 
---- @private
 function TaskManagerView:getSortedItems()
   local items = self:getItems()
   local column_key = self.sort_column
   local ascending = self.sort_ascending
   table.sort(items, function(a, b)
-    -- keep sources without usage at the bottom of numeric sorts
     if column_key ~= "name" and (a.usage == nil) ~= (b.usage == nil) then
       return a.usage ~= nil
     end
@@ -354,7 +312,6 @@ function TaskManagerView:getSortedItems()
   return items
 end
 
---- @private
 function TaskManagerView:cellText(item, column)
   local source_information = item.source_information
   local usage = item.usage
@@ -387,7 +344,6 @@ function TaskManagerView:cellText(item, column)
   return ""
 end
 
---- @private
 function TaskManagerView:buildCell(text, width, height, face, align, on_tap)
   local cell = InputContainer:new {
     dimen = Geom:new { w = width, h = height },
@@ -402,8 +358,6 @@ function TaskManagerView:buildCell(text, width, height, face, align, on_tap)
     },
   }
   if on_tap then
-    -- The tap range references `cell.dimen`: InputContainer:paintTo keeps it
-    -- in sync with the widget's absolute position on screen.
     cell.ges_events = {
       TapTap = {
         GestureRange:new {
@@ -418,7 +372,6 @@ function TaskManagerView:buildCell(text, width, height, face, align, on_tap)
   return cell
 end
 
---- @private
 function TaskManagerView:buildHeaderRow()
   local cells = {}
   for __, column in ipairs(self:visibleColumns()) do
@@ -441,12 +394,10 @@ function TaskManagerView:buildHeaderRow()
 
   return HorizontalGroup:new {
     align = "top",
-    ---@diagnostic disable-next-line: deprecated
     unpack(cells),
   }
 end
 
---- @private
 function TaskManagerView:onHeaderTap(column_key)
   if column_key == self.sort_column then
     self.sort_ascending = not self.sort_ascending
@@ -463,7 +414,6 @@ function TaskManagerView:onHeaderTap(column_key)
   return true
 end
 
---- @private
 function TaskManagerView:onRowTap(item)
   if not item.usage then
     return true
@@ -493,7 +443,6 @@ function TaskManagerView:onRowTap(item)
   return true
 end
 
---- @private
 function TaskManagerView:buildRow(item)
   local cells = {}
   for __, column in ipairs(self:visibleColumns()) do
@@ -509,7 +458,6 @@ function TaskManagerView:buildRow(item)
 
   local row = HorizontalGroup:new {
     align = "top",
-    ---@diagnostic disable-next-line: deprecated
     unpack(cells),
   }
 
@@ -533,7 +481,6 @@ function TaskManagerView:buildRow(item)
   return wrapper
 end
 
---- @private
 function TaskManagerView:rebuildTable()
   local rows = VerticalGroup:new {
     align = "left",
@@ -558,14 +505,11 @@ function TaskManagerView:rebuildTable()
   self.scrollable[1] = rows
   self.scrollable:reset()
 
-  -- The header stays fixed above the scrollable, Windows task manager
-  -- style; only the rows scroll away.
   self.table_group[1] = self:buildHeaderRow()
   self.table_group[2] = VerticalSpan:new { width = Size.span.vertical_small }
   self.table_group[3] = self.scrollable
 end
 
---- @private
 function TaskManagerView:onToggleColumnVisibility(column_key)
   if self.hidden_columns[column_key] then
     self.hidden_columns[column_key] = nil
@@ -585,7 +529,6 @@ function TaskManagerView:onToggleColumnVisibility(column_key)
   UIManager:setDirty(self, "ui")
 end
 
---- @private
 function TaskManagerView:onToggleAutoRefresh()
   self.auto_refresh = not self.auto_refresh
   G_reader_settings:saveSetting(KEY_AUTO_REFRESH, self.auto_refresh)
@@ -596,7 +539,6 @@ function TaskManagerView:onToggleAutoRefresh()
   end
 end
 
---- @private
 function TaskManagerView:onSetRefreshInterval(interval)
   self.refresh_interval_s = interval
   G_reader_settings:saveSetting(KEY_REFRESH_INTERVAL, interval)
@@ -604,7 +546,6 @@ function TaskManagerView:onSetRefreshInterval(interval)
   self:scheduleRefresh()
 end
 
---- @private
 function TaskManagerView:onResetColumns()
   self.column_order = {}
   for __, column in ipairs(COLUMNS) do
@@ -618,11 +559,6 @@ function TaskManagerView:onResetColumns()
   UIManager:setDirty(self, "ui")
 end
 
---- Settings screen of the task manager: column visibility/order, auto
---- refresh, refresh interval and column reset. A dedicated view instead of
---- a popup menu, following the rakuyomi view conventions.
---- @class TaskManagerSettingsView: { [any]: any }
---- @field parent TaskManagerView
 local TaskManagerSettingsView = InputContainer:extend {
   name = "task_manager_settings_view",
   covers_fullscreen = true,
@@ -660,8 +596,6 @@ function TaskManagerSettingsView:init()
     fullscreen = true,
     with_bottom_line = true,
     left_icon = "chevron.left",
-    -- No flash: like the close button, this chevron closes its container,
-    -- and the highlight repaint would delay onClose by a full cycle.
     left_icon_allow_flash = false,
     left_icon_tap_callback = function()
       self:onClose()
@@ -692,22 +626,18 @@ function TaskManagerSettingsView:init()
   UIManager:setDirty(self, "ui")
 end
 
---- @private
 function TaskManagerSettingsView:onClose()
   UIManager:close(self)
 end
 
---- @private
 function TaskManagerSettingsView:onCloseWidget()
   return true
 end
 
---- @private
 function TaskManagerSettingsView:onExit()
   self:onClose()
 end
 
---- @private
 function TaskManagerSettingsView:sectionLabel(text, top_gap)
   return VerticalGroup:new {
     align = "left",
@@ -723,7 +653,6 @@ function TaskManagerSettingsView:sectionLabel(text, top_gap)
   }
 end
 
---- @private
 function TaskManagerSettingsView:buildTapCell(text, width, align, callback)
   local row_pad = Size.padding.small
   local cell = InputContainer:new {
@@ -760,17 +689,11 @@ function TaskManagerSettingsView:buildTapCell(text, width, align, callback)
   return cell
 end
 
---- @private
 function TaskManagerSettingsView:buildRow(text, callback)
   return self:buildTapCell(text, self.content_width, "left", callback)
 end
 
---- Opens KOReader's SortWidget for reordering the columns. The checkmark
---- on each item toggles the column visibility, the buttons on the footer
---- move the marked column around; Cancel restores the previous order.
---- @private
 function TaskManagerSettingsView:onColumnOrder()
-  ---@type any
   local parent = self.parent
   local item_table = {}
   for __, key in ipairs(parent.column_order) do
@@ -807,9 +730,7 @@ function TaskManagerSettingsView:onColumnOrder()
   UIManager:show(sort_widget)
 end
 
---- @private
 function TaskManagerSettingsView:rebuildRows()
-  ---@type any
   local parent = self.parent
   local rows = VerticalGroup:new {
     align = "left",
@@ -853,7 +774,6 @@ function TaskManagerSettingsView:rebuildRows()
   self.scrollable:reset()
 end
 
---- @private
 function TaskManagerView:scheduleRefresh()
   if not self.auto_refresh or self.refresh_timer then
     return
@@ -862,13 +782,10 @@ function TaskManagerView:scheduleRefresh()
     self.refresh_timer = nil
     self:onRefreshTick()
   end
-  -- UIManager:scheduleIn expects seconds and does not return a handle, so
-  -- keep the callback itself and unschedule with the same reference.
   self.refresh_timer = on_refresh
   UIManager:scheduleIn(self.refresh_interval_s, on_refresh)
 end
 
---- @private
 function TaskManagerView:unscheduleRefresh()
   if self.refresh_timer then
     UIManager:unschedule(self.refresh_timer)
@@ -876,7 +793,6 @@ function TaskManagerView:unscheduleRefresh()
   end
 end
 
---- @private
 function TaskManagerView:onRefreshTick()
   if not self.auto_refresh then
     return
@@ -890,8 +806,6 @@ function TaskManagerView:onRefreshTick()
   self:scheduleRefresh()
 end
 
---- Fetches the usage of every installed source and shows the task manager.
---- @param onReturnCallback fun(): nil
 function TaskManagerView:fetchAndShow(onReturnCallback)
   Trapper:wrap(function()
     local response = Backend.listInstalledSources()

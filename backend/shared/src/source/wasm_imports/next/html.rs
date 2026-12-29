@@ -11,16 +11,16 @@ use crate::source::{
 };
 
 pub fn register_html_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
-    register_wasm_function!(linker, "html", "parse", parse)?; // OK
-    register_wasm_function!(linker, "html", "parse_fragment", parse_fragment)?; // OK
+    register_wasm_function!(linker, "html", "parse", parse)?;
+    register_wasm_function!(linker, "html", "parse_fragment", parse_fragment)?;
     register_wasm_function!(linker, "html", "escape", escape)?;
     register_wasm_function!(linker, "html", "unescape", unescape)?;
-    register_wasm_function!(linker, "html", "select", select)?; // OK
-    register_wasm_function!(linker, "html", "select_first", select_first)?; // OK
-    register_wasm_function!(linker, "html", "attr", attr)?; // OK
-    register_wasm_function!(linker, "html", "text", text)?; // OK
+    register_wasm_function!(linker, "html", "select", select)?;
+    register_wasm_function!(linker, "html", "select_first", select_first)?;
+    register_wasm_function!(linker, "html", "attr", attr)?;
+    register_wasm_function!(linker, "html", "text", text)?;
     register_wasm_function!(linker, "html", "untrimmed_text", untrimmed_text)?;
-    register_wasm_function!(linker, "html", "html", html)?; // OK
+    register_wasm_function!(linker, "html", "html", html)?;
     register_wasm_function!(linker, "html", "outer_html", outer_html)?;
     register_wasm_function!(linker, "html", "remove", remove)?;
     register_wasm_function!(linker, "html", "set_text", set_text)?;
@@ -30,13 +30,13 @@ pub fn register_html_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
     register_wasm_function!(linker, "html", "parent", parent)?;
     register_wasm_function!(linker, "html", "kind", kind)?;
     register_wasm_function!(linker, "html", "child_nodes", child_nodes)?;
-    register_wasm_function!(linker, "html", "children", children)?; // OK
+    register_wasm_function!(linker, "html", "children", children)?;
     register_wasm_function!(linker, "html", "siblings", siblings)?;
     register_wasm_function!(linker, "html", "next", next)?;
     register_wasm_function!(linker, "html", "previous", previous)?;
     register_wasm_function!(linker, "html", "base_uri", base_uri)?;
     register_wasm_function!(linker, "html", "own_text", own_text)?;
-    register_wasm_function!(linker, "html", "data", data)?; // OK
+    register_wasm_function!(linker, "html", "data", data)?;
     register_wasm_function!(linker, "html", "id", id)?;
     register_wasm_function!(linker, "html", "tag_name", tag_name)?;
     register_wasm_function!(linker, "html", "class_name", class_name)?;
@@ -48,8 +48,8 @@ pub fn register_html_imports(linker: &mut Linker<WasmStore>) -> Result<()> {
     register_wasm_function!(linker, "html", "remove_attr", remove_attr)?;
     register_wasm_function!(linker, "html", "first", first)?;
     register_wasm_function!(linker, "html", "last", last)?;
-    register_wasm_function!(linker, "html", "get", get)?; // OK: fixed
-    register_wasm_function!(linker, "html", "size", size)?; // OK
+    register_wasm_function!(linker, "html", "get", get)?;
+    register_wasm_function!(linker, "html", "size", size)?;
 
     Ok(())
 }

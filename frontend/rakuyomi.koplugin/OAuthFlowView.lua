@@ -75,7 +75,6 @@ function OAuthFlowView:init()
 
   local widgets = VerticalGroup:new { align = "left" }
 
-  -- Instruction text
   table.insert(widgets, TextBoxWidget:new {
     text = _("Scan this QR code on your phone to sign in."),
     face = Font:getFace("cfont", 24),
@@ -84,7 +83,6 @@ function OAuthFlowView:init()
   })
   table.insert(widgets, VerticalSpan:new { width = Size.padding.large })
 
-  -- QR code — use QRWidget directly (QRMessage is modal and captures all taps)
   if self.bridge_url then
     local frame_padding = Size.padding.large
     local max_qr = Screen:scaleBySize(200)
@@ -111,7 +109,6 @@ function OAuthFlowView:init()
 
   table.insert(widgets, VerticalSpan:new { width = Size.padding.large })
 
-  -- Status text
   self.status_widget = TextBoxWidget:new {
     text = _("Scan the QR code, then check sign-in status."),
     face = Font:getFace("cfont", 20),
@@ -122,7 +119,6 @@ function OAuthFlowView:init()
 
   table.insert(widgets, VerticalSpan:new { width = Size.span.vertical_default })
 
-  -- Manual check button
   table.insert(widgets, Button:new {
     text = _("Check sign-in status"),
     callback = function()
@@ -241,9 +237,6 @@ function OAuthFlowView:saveTokens(body)
   return true
 end
 
---- Start the OAuth flow for a given service.
---- @param service string "anilist" | "myanimelist" | "shikimori" | "bangumi" | "mangabaka"
---- @param on_return_callback function|nil
 function OAuthFlowView:startFlow(service, on_return_callback)
   local resp = uiDialogs.withLoading(_("Creating sign-in session..."), function()
     return Backend.startOAuthSession(service)

@@ -66,9 +66,6 @@ impl Tracker for ShikimoriTracker {
         let token = require_access_token(settings)?;
         let client = build_client();
 
-        // We need to find the user rate for this manga.
-        // Unfortunately, Shikimori doesn't have a direct "get my rate for this media" by media_id alone without user_id or listing all rates.
-        // Actually, we can use /api/v2/user_rates with target_id and target_type.
         let target_id_str = media_id.to_string();
         let request = client
             .get(format!("{SHIKIMORI_API_URL}/v2/user_rates"))
@@ -108,7 +105,6 @@ impl Tracker for ShikimoriTracker {
         let token = require_access_token(settings)?;
         let client = build_client();
 
-        // Check if rate exists
         let target_id_str = media_id.to_string();
         let check_request = client
             .get(format!("{SHIKIMORI_API_URL}/v2/user_rates"))
@@ -123,7 +119,6 @@ impl Tracker for ShikimoriTracker {
         let status_str = snapshot.status.map(format_status);
 
         if let Some(rate) = existing.into_iter().next() {
-            // PATCH
             let mut body = serde_json::json!({});
             if let Some(s) = status_str {
                 body["user_rate"]["status"] = serde_json::json!(s);
@@ -142,7 +137,6 @@ impl Tracker for ShikimoriTracker {
 
             patch_request.send().await?.error_for_status()?;
         } else {
-            // POST
             let mut body = serde_json::json!({
                 "target_id": media_id,
                 "target_type": "Manga",

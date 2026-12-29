@@ -17,8 +17,6 @@ local Screen = Device.screen
 
 local MenuItemGrid = MenuItemRaw:extend {}
 
---- Height reserved under each cover for the title/metadata text.
---- @return number
 function MenuItemGrid.getTextHeight()
   local show_title = G_reader_settings:readSetting("rakuyomi_grid_show_title", true)
   local show_metadata = G_reader_settings:readSetting("rakuyomi_grid_show_metadata", true)
@@ -54,9 +52,8 @@ function MenuItemGrid:init()
   local text_height = MenuItemGrid.getTextHeight()
 
   local img_width = self.dimen.w - 6
-  local img_height = self.dimen.h - text_height - 12 - 6 -- padding y = 3
+  local img_height = self.dimen.h - text_height - 12 - 6
 
-  -- Main text (Title)
   local title_widget
   if show_title then
     self.face = Font:getFace(self.font, self.font_size)
@@ -72,7 +69,6 @@ function MenuItemGrid:init()
     title_widget = VerticalSpan:new { width = 0 }
   end
 
-  -- Unread count / Mandatory info
   local mandatory_widget
   if show_metadata then
     local mandatory = self.mandatory_func and self.mandatory_func() or self.mandatory
@@ -83,7 +79,6 @@ function MenuItemGrid:init()
         bold = self.bold,
         fgcolor = Blitbuffer.COLOR_BLACK,
       }
-      -- Wrap mandatory in a small frame for better visibility over covers
       mandatory_widget = FrameContainer:new {
         padding = 0,
         bordersize = 0,
@@ -136,7 +131,7 @@ function MenuItemGrid:init()
     width = self.dimen.w,
     height = self.dimen.h,
     padding = 0,
-    margin = 0, -- remove margin to ensure full 1/3 width
+    margin = 0,
     color = Blitbuffer.TRANSPARENT,
     bordersize = 0,
     self._underline_container,

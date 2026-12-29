@@ -203,10 +203,7 @@ impl Tracker for SuwayomiTracker {
         let api_key = require_api_key(settings)?;
         let client = build_client();
 
-        // Suwayomi has no series-level status concept.
-        // When status is COMPLETED, mark all chapters as read.
         if matches!(snapshot.status, Some(TrackingStatus::Completed)) {
-            // Fetch all chapter IDs first
             let chapters = self
                 .fetch_all_chapter_ids(base_url, api_key, &client, media_id)
                 .await?;

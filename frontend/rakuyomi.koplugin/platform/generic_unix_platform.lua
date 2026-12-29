@@ -7,7 +7,6 @@ local bit = require('bit')
 local Paths = require('Paths')
 local util = require('frontend/util')
 local time = require('ui/time')
----@diagnostic disable-next-line: different-requires
 local platformUtil = require('platform/util')
 local must0 = platformUtil.must0
 local SubprocessOutputCapturer = platformUtil.SubprocessOutputCapturer
@@ -68,12 +67,6 @@ local t_sockaddr = ffi.typeof("struct sockaddr_un")
 local t_readbuf = ffi.typeof("char[?]")
 local t_charptr = ffi.typeof("const char *")
 
---- Write all bytes to a file descriptor, handling partial writes.
----@param fd number
----@param data string
----@param len number
----@return boolean ok
----@return string|nil err
 local function write_all(fd, data, len)
   local ptr = ffi.cast(t_charptr, data)
   local total = 0
@@ -92,19 +85,13 @@ local function write_all(fd, data, len)
   return true, nil
 end
 
---- Read from fd until EOF (server closes connection via Connection: close).
---- Uses a pre-allocated buffer to minimize GC pressure during the read loop.
----@param fd number
----@param timeout_secs number
----@return string|nil data
----@return string|nil err
 local function read_until_eof(fd, timeout_secs)
   local timeout_ms = math.floor(timeout_secs * 1000)
   local chunks = {}
   local buf = t_readbuf(READ_BUF_SIZE)
   local pfd = ffi.new("struct pollfd")
   pfd.fd = fd
-  pfd.events = 1 -- POLLIN
+  pfd.events = 1
 
   while true do
     local ret = C.poll(pfd, 1, timeout_ms)
@@ -119,7 +106,7 @@ local function read_until_eof(fd, timeout_secs)
       if n > 0 then
         chunks[#chunks + 1] = ffi.string(buf, n)
       elseif n == 0 then
-        break -- EOF
+        break
       else
         if ffi.errno() ~= EINTR then
           return nil, ffi.string(C.strerror(ffi.errno()))
@@ -131,10 +118,6 @@ local function read_until_eof(fd, timeout_secs)
   return table.concat(chunks), nil
 end
 
---- Extract status code and body from a raw HTTP response string.
----@param raw string
----@return number|nil status
----@return string|nil body
 local function parse_http_response(raw)
   local sep = string.find(raw, "\r\n\r\n", 1, true)
   if not sep then
@@ -149,24 +132,12 @@ local function parse_http_response(raw)
   return status, body
 end
 
---- Sanitize HTTP header value by removing CR/LF characters
----@param value string
----@return string
 local function sanitize_http_value(value)
-  -- Remove \r and \n to prevent header injection
   local stripped = string.gsub(value, "\r", "")
   local result = string.gsub(stripped, "\n", "")
   return result
 end
 
----@class UnixServer: Server
----@field private pid number
----@field private outputCapturer SubprocessOutputCapturer
----@field private logBuffer string[]
----@field private disable_logging boolean
----@field private dead boolean
----@field private reaped boolean
----@field private owner_pid number
 local UnixServer = {}
 
 function UnixServer:new(pid, outputCapturer)
@@ -188,9 +159,6 @@ function UnixServer:new(pid, outputCapturer)
   return server
 end
 
----@param pid number
----@param previous_alive boolean Liveness to keep when the probe is interrupted.
----@return boolean alive
 local function probe_process_alive(pid, previous_alive)
   if C.kill(pid, 0) == 0 then
     return true
@@ -207,13 +175,6 @@ local function probe_process_alive(pid, previous_alive)
   return false
 end
 
---- Returns true if the backend subprocess is still running.
----
---- Probes with `waitid(WEXITED | WNOHANG | WNOWAIT)`, which reports an exited
---- child without reaping it: a crashed backend lingers as a zombie, which
---- `kill(pid, 0)` would still report as present, and reaping is left to
---- `stop()` so the PID is never released for reuse while we might act on it.
----@return boolean
 function UnixServer:is_alive()
   if self.dead or self.pid == nil then
     return false
@@ -266,12 +227,10 @@ function UnixServer:request(request)
   local headers = request.headers or {}
   local timeout = request.timeout_seconds or 60
 
-  -- Validate path is present
   if not path or path == "" then
     return { type = 'ERROR', message = "request path is required" }
   end
 
-  -- Sanitize path to prevent header injection
   path = sanitize_http_value(path)
 
   local fd = C.socket(AF_UNIX, SOCK_STREAM, 0)
@@ -289,10 +248,8 @@ function UnixServer:request(request)
     return { type = 'ERROR', message = "connect(): " .. err }
   end
 
-  -- Build raw HTTP/1.1 request
   local req = method .. " " .. path .. " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
 
-  -- Check if Content-Length header already exists (to avoid duplication)
   local has_content_length = false
   for k, _ in pairs(headers) do
     if string.lower(k) == "content-length" then
@@ -301,12 +258,10 @@ function UnixServer:request(request)
     end
   end
 
-  -- Only add Content-Length if not already present and body exists
   if #body > 0 and not has_content_length then
     req = req .. "Content-Length: " .. #body .. "\r\n"
   end
 
-  -- Add other headers with sanitization
   for k, v in pairs(headers) do
     req = req .. sanitize_http_value(k) .. ": " .. sanitize_http_value(tostring(v)) .. "\r\n"
   end
@@ -337,9 +292,6 @@ function UnixServer:request(request)
   }
 end
 
---- Stops the backend process, then releases the output capture: cancels the
---- pending poll and closes any pipe descriptor still open.
----@return boolean success Whether the child exited before the shutdown deadline.
 function UnixServer:stop()
   local terminated = self:terminate_process()
 
@@ -351,7 +303,6 @@ function UnixServer:stop()
   return terminated
 end
 
----@return boolean success Whether the child exited before the shutdown deadline.
 function UnixServer:terminate_process()
   local SIGTERM = 15
   local SIGKILL = 9
@@ -359,9 +310,6 @@ function UnixServer:terminate_process()
   local TERM_TIMEOUT_SECONDS = 2
   local KILL_TIMEOUT_SECONDS = 2
 
-  --- Wait for the child without blocking indefinitely.
-  ---@param timeout number
-  ---@return boolean
   local function waitForExit(timeout)
     local start = time.now()
     repeat
@@ -454,20 +402,17 @@ function UnixServer:handleLogOutput(contents)
     table.insert(self.logBuffer, line)
   end
 
-  -- Keep only last 100 lines
   while #self.logBuffer > 100 do
     table.remove(self.logBuffer, 1)
   end
 end
 
----@class GenericUnixPlatform: Platform
 local GenericUnixPlatform = {}
 
 
 local t_int_array = ffi.typeof("int[1]")
 local t_file_actions = ffi.typeof("posix_spawn_file_actions_t")
 
--- O_WRONLY | O_CREAT | O_TRUNC for /dev/null redirection
 local O_WRONLY = 1
 local O_CREAT = 64
 local O_TRUNC = 512
@@ -513,8 +458,6 @@ function GenericUnixPlatform:startServer()
   local old_dir = nil
   local ok, pid_or_error = pcall(function()
     if disable_logging then
-      -- OS-level redirection: stdout and stderr go to /dev/null.
-      -- No pipes created, no SubprocessOutputCapturer, zero overhead.
       must0("addopen stdout", C.posix_spawn_file_actions_addopen(actions, 1, "/dev/null", bit.bor(O_WRONLY, O_CREAT, O_TRUNC), 0))
       must0("addopen stderr", C.posix_spawn_file_actions_addopen(actions, 2, "/dev/null", bit.bor(O_WRONLY, O_CREAT, O_TRUNC), 0))
     else

@@ -48,7 +48,7 @@ impl Tracker for KavitaTracker {
                 remote_media_id: series.id,
                 title: series.name,
                 url: Url::parse(&format!("{}/Series/{}", base_url, series.id)).ok(),
-                total_chapters: None, // Kavita tracks pages/volumes mostly
+                total_chapters: None,
                 total_volumes: None,
             })
             .collect())
@@ -66,7 +66,7 @@ impl Tracker for KavitaTracker {
 
         #[derive(Deserialize)]
         struct UserReview {
-            status: i64, // 0: Want to Read, 1: Reading, 2: Read, 3: On Hold, 4: Dropped
+            status: i64,
         }
 
         let base_url = require_url(settings)?;

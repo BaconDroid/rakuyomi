@@ -16,7 +16,6 @@ local titleBarTextButtonHeight = require("widgets/TitleBarButtonHeight")
 local formatSourceInformation = require("utils/formatSourceInformation")
 local langNames = require("utils/languageNames")
 local retryOnOffline = require("utils/retryOnOffline")
----@diagnostic disable-next-line: different-requires
 local util = require("util")
 
 local DGENERIC_ICON_SIZE = G_defaults:readSetting("DGENERIC_ICON_SIZE")
@@ -24,13 +23,6 @@ local DGENERIC_ICON_SIZE = G_defaults:readSetting("DGENERIC_ICON_SIZE")
 local Font = require("ui/font")
 local SMALL_FONT_FACE = Font:getFace("smallffont")
 
---- Compares two source versions. Versions may be numbers (Aidoku) or
---- strings (LNReader). When both sides are numeric the comparison is
---- numeric; otherwise the numeric parts are compared segment by segment,
---- so that e.g. "2.10.0" sorts after "2.9.0".
---- @param a string|number
---- @param b string|number
---- @return boolean true when `a` is older than `b`
 local function version_less(a, b)
   local na, nb = tonumber(a), tonumber(b)
   if na ~= nil and nb ~= nil then
@@ -55,11 +47,6 @@ local function version_less(a, b)
   return false
 end
 
---- Computes the key of a source list from its URL, mirroring the backend's
---- `source_list_key`. For GitHub URLs the key is `owner/repo`; for any other
---- host it is the domain (with the port stripped).
---- @param url string
---- @return string
 local function source_list_key(url)
   local scheme, host, path = url:match("^([%w+.-]+)://([^/]+)(.*)$")
   if not scheme then
@@ -78,14 +65,6 @@ local function source_list_key(url)
   return host
 end
 
---- Drops entries from a persisted filter selection that no longer exist in
---- the current options (e.g. a source list was removed since the selection
---- was made). Keeping them would count them in the filter badge while being
---- impossible to uncheck in the dialog.
---- @param current string[]
---- @param options { id: string }[]
---- @param transform fun(id: string): string
---- @return string[]
 local function sanitize_selection(current, options, transform)
   local valid = {}
   for __, option in ipairs(options) do
@@ -104,29 +83,18 @@ local function sanitize_selection(current, options, transform)
   return cleaned
 end
 
---- @class AvailableSourcesListing: { [any]: any }
---- @field installed_sources SourceInformation[]
---- @field available_sources SourceInformation[]
---- @field on_return_callback fun(): nil
 local AvailableSourcesListing = Listing:extend {
   name = "available_sources_listing",
   title = _("Available sources"),
 
   available_sources = nil,
   installed_sources = nil,
-  -- the application settings, used to persist the language filter
   settings = nil,
-  -- selectable languages, built from `available_sources`
   langs = {},
-  -- languages selected by the user; empty means no language filter
   langs_selected = {},
-  -- selectable repositories, built from `settings.source_lists`
   repos = {},
-  -- repositories selected by the user; empty means no repository filter
   repos_selected = {},
-  -- the filter button group inserted in the title bar, replaced on refresh
   filter_group = nil,
-  -- callback to be called when pressing the back button
   on_return_callback = nil,
 }
 
@@ -146,8 +114,6 @@ function AvailableSourcesListing:init()
   self:updateItems()
 end
 
---- Updates the menu item contents with the sources information.
---- @private
 function AvailableSourcesListing:updateItems()
   local available_sources = self:filterAvailableSources()
   self:updateListingItems(
@@ -156,16 +122,6 @@ function AvailableSourcesListing:updateItems()
   )
 end
 
---- Builds the list of selectable languages from the user-configured
---- languages in the settings (managed in the plugin's Settings screen)
---- plus the languages found in the available sources.
----
---- The dialog displays each entry's `name` (e.g. "English", "Chinese"), so
---- the list is sorted by displayed label, with the normalised `id` as a
---- deterministic tie-breaker for any two entries that share a name. Sorting
---- by the underlying code alone would order e.g. "Arabic", "English",
---- "French", "Chinese" - which is not alphabetical by what users see.
---- @private
 function AvailableSourcesListing:extractAvailableLangs()
   local langs_set = {}
   local langs_list = {}
@@ -187,10 +143,6 @@ function AvailableSourcesListing:extractAvailableLangs()
     end
   end
 
-  -- Build the id+name pairs first so we can sort by the displayed label.
-  -- The `id` is the canonical key the dialog stores, the filter compares
-  -- against, and `sanitize_selection` validates; ordering is purely a
-  -- display concern, so changing it cannot break selection/normalisation.
   self.langs = {}
   for __, lang in ipairs(langs_list) do
     table.insert(self.langs, { id = lang, name = langNames.nameFor(lang) })
@@ -203,9 +155,6 @@ function AvailableSourcesListing:extractAvailableLangs()
   end)
 end
 
---- Builds the list of selectable repositories (source list keys) from the
---- configured source lists in the settings.
---- @private
 function AvailableSourcesListing:extractAvailableRepos()
   local repos_list = {}
   for __, list in ipairs(self.settings.source_lists or {}) do
@@ -223,12 +172,6 @@ function AvailableSourcesListing:extractAvailableRepos()
   end
 end
 
---- Filters the available sources by the selected languages and repositories.
---- When no language is selected, all sources are shown; sources without any
---- language information are always shown. Repositories work the same way:
---- an empty selection keeps every source.
---- @private
---- @return SourceInformation[]
 function AvailableSourcesListing:filterAvailableSources()
   local langs_set = {}
   for __, lang in ipairs(self.langs_selected) do
@@ -259,7 +202,6 @@ function AvailableSourcesListing:filterAvailableSources()
 end
 
 function AvailableSourcesListing:_showFilterDialog(setting_key, title, options, selected, field)
-  ---@diagnostic disable-next-line: redundant-parameter
   local dialog = CheckboxDialog:new {
     title = title,
     current = selected,
@@ -276,24 +218,14 @@ function AvailableSourcesListing:_showFilterDialog(setting_key, title, options, 
   UIManager:show(dialog)
 end
 
---- Opens the language selection dialog and applies the filter. The
---- selection is persisted in the reader settings under the
---- `rakuyomi_langs_selected` key.
---- @private
 function AvailableSourcesListing:showSelectLanguage()
   self:_showFilterDialog("rakuyomi_langs_selected", _("Languages"), self.langs, self.langs_selected, "langs_selected")
 end
 
---- Opens the repository selection dialog and applies the filter. The
---- selection is persisted in the reader settings under the
---- `rakuyomi_repos_selected` key.
---- @private
 function AvailableSourcesListing:showSelectRepos()
   self:_showFilterDialog("rakuyomi_repos_selected", _("Repositories"), self.repos, self.repos_selected, "repos_selected")
 end
 
---- Adds the language and repository filter buttons to the title bar.
---- @private
 function AvailableSourcesListing:patchTitleBar()
   if #self.langs == 0 and #self.repos == 0 then
     return
@@ -321,13 +253,8 @@ function AvailableSourcesListing:patchTitleBar()
   addFilterButton(Icons.LANG, #self.langs_selected, #self.langs > 0, function() self:showSelectLanguage() end)
   addFilterButton(Icons.REPO, #self.repos_selected, #self.repos > 0, function() self:showSelectRepos() end)
 
-  -- HorizontalGroup centres its children, which would push the shorter ones
-  -- down into the margin above the bottom line.
   buttons.align = "top"
   local filter_group = HorizontalGroup:new(buttons)
-  -- KOReader puts the close button at [3] and this menu sets no left icon, so
-  -- insert before it. Checking the slot first keeps a rebuilt title bar's own
-  -- close button intact, since patchTitleBar runs again on every filter change.
   if self.filter_group and self.title_bar[3] == self.filter_group then
     self.title_bar[3] = filter_group
   else
@@ -337,15 +264,11 @@ function AvailableSourcesListing:patchTitleBar()
   self.filter_group = filter_group
 end
 
----@private
----@param source_information SourceInformation
----@param installed_info SourceInformation
 function AvailableSourcesListing:makeItem(source_information, installed_info)
   local mandatory
   local callback = nil
 
   if installed_info then
-    -- Installed
     if version_less(installed_info.version, source_information.version) then
       mandatory = Icons.FA_ARROW_UP .. " " .. _("Update available!")
       callback = function() self:installSource(source_information) end
@@ -353,7 +276,6 @@ function AvailableSourcesListing:makeItem(source_information, installed_info)
       mandatory = Icons.FA_CHECK .. " " .. _("Latest version installed")
     end
   else
-    -- Not installed
     mandatory = Icons.FA_DOWNLOAD .. " " .. _("Installable")
     callback = function() self:installSource(source_information) end
   end
@@ -369,13 +291,7 @@ function AvailableSourcesListing:makeItem(source_information, installed_info)
   }
 end
 
---- Generates the item table for displaying the search results.
---- @private
---- @param installed_sources SourceInformation[]
---- @param available_sources SourceInformation[]
---- @return table
 function AvailableSourcesListing:generateItemTableFromInstalledAndAvailableSources(installed_sources, available_sources)
-  --- Map installed by unique key (id@source)
   local installed_sources_by_key = {}
   for __, src in ipairs(installed_sources) do
     local key = src.id .. "@" .. (src.source_of_source or "")
@@ -385,7 +301,6 @@ function AvailableSourcesListing:generateItemTableFromInstalledAndAvailableSourc
   local items_installed = {}
   local items_available = {}
 
-  --- Generate two lists: installed-first & available-after
   for __, source_information in ipairs(available_sources) do
     local key = source_information.id .. "@" .. (source_information.source_of_source or "")
     local installed_info = installed_sources_by_key[key]
@@ -399,7 +314,6 @@ function AvailableSourcesListing:generateItemTableFromInstalledAndAvailableSourc
     end
   end
 
-  --- Merge: installed first, available later
   local final = {}
   for __, v in ipairs(items_installed) do table.insert(final, v) end
   for __, v in ipairs(items_available) do table.insert(final, v) end
@@ -407,22 +321,16 @@ function AvailableSourcesListing:generateItemTableFromInstalledAndAvailableSourc
   return final
 end
 
---- @private
 function AvailableSourcesListing:generateEmptyViewItemTable()
   return Listing.emptyItemTable(
     _("No available sources found.") .. " " .. _("Try adding some source lists by looking at our README!")
   )
 end
 
---- @private
---- @param source_information SourceInformation
 function AvailableSourcesListing:installSource(source_information)
   self:installSourceWithLanguages(source_information, nil)
 end
 
---- @private
---- @param source_information SourceInformation
---- @param languages string[]|nil
 function AvailableSourcesListing:installSourceWithLanguages(source_information, languages)
   Trapper:wrap(function()
     local response = LoadingDialog:showAndRun(
@@ -442,24 +350,6 @@ function AvailableSourcesListing:installSourceWithLanguages(source_information, 
   end)
 end
 
---- Asks which languages of a multi-source keiyoushi APK to install, then
---- installs the selection.
----
---- `outcome.languages` carries the raw identifiers the keiyoushi probe
---- bundled (see `install_source.rs` `bundled_languages` and the
---- `bundled.contains(lang.as_str())` validation). Those exact strings are
---- what the backend expects when we call `Backend.installSource`, so we
---- must keep `id = lang` unchanged — normalising here would have the
---- backend reject e.g. `"en-US"` as not bundled.
----
---- The dialog label, however, is `langNames.nameFor(lang)` which strips
---- BCP-47 subtags. When an APK bundles variants like `en` and `en-US`,
---- both rows would display as `"English"` and become indistinguishable.
---- When two or more raw IDs share a displayed name, we append the raw
---- code in parentheses to disambiguate; unique labels stay clean.
---- @private
---- @param source_information SourceInformation
---- @param outcome InstallOutcomeSelectionRequired
 function AvailableSourcesListing:showLanguageSelection(source_information, outcome)
   local name_counts = {}
   for __, lang in ipairs(outcome.languages) do
@@ -479,13 +369,6 @@ function AvailableSourcesListing:showLanguageSelection(source_information, outco
     })
   end
 
-  -- Pre-check the language of the tapped entry; fall back to checking
-  -- every language when the entry carries none.
-  -- Build a normalized lookup of outcome languages so that equivalent
-  -- codes from the source metadata (e.g. "en") match raw outcome IDs
-  -- with subtags (e.g. "en-US"). We store the raw outcome IDs (not the
-  -- source metadata IDs) in `current` because the backend validates
-  -- languages by exact string against `bundled.contains()`.
   local outcome_ids = {}
   for __, lang in ipairs(outcome.languages) do
     local key = langNames.normalize(lang)
@@ -510,7 +393,6 @@ function AvailableSourcesListing:showLanguageSelection(source_information, outco
   end
 
   local selected = current
-  ---@diagnostic disable-next-line: redundant-parameter
   local dialog = CheckboxDialog:new {
     title = _("Select languages to install") .. ": " .. outcome.name,
     current = current,
@@ -531,8 +413,6 @@ function AvailableSourcesListing:showLanguageSelection(source_information, outco
   UIManager:show(dialog)
 end
 
---- @private
---- @param source_information SourceInformation
 function AvailableSourcesListing:refreshAfterInstall(source_information)
   local installed_sources_response = Backend.listInstalledSources()
   if ErrorDialog:showIfError(installed_sources_response) then return end
@@ -546,22 +426,7 @@ function AvailableSourcesListing:refreshAfterInstall(source_information)
   self:updateItems()
 end
 
---- Fetches and shows the available sources. Must be called from a function wrapped with `Trapper:wrap()`.
----
---- When the fetch fails while the device is offline, the WiFi-reconnect
---- dance from `ChapterListing:downloadChapter` (issue #277) is replayed:
---- `NetworkMgr:beforeWifiAction` (which honors the "action when Wi-Fi is
---- off" setting) brings the device back online and the fetch is retried
---- once; the error is only shown when reconnecting fails or the device is
---- already online.
---- @param onReturnCallback any
---- @param retried boolean? whether this call is a retry after a WiFi reconnect
---- @return nil
 function AvailableSourcesListing:fetchAndShow(onReturnCallback, retried)
-  -- Establish our own Trapper context (mirroring `ChapterListing:downloadChapter`)
-  -- so the retry callback from `NetworkMgr:beforeWifiAction` /
-  -- `scheduleConnectivityCheck` can re-enter this function asynchronously:
-  -- `LoadingDialog:showAndRun` requires a `Trapper:wrap()` context.
   Trapper:wrap(function()
     local installed_sources_response = Backend.listInstalledSources()
     if ErrorDialog:showIfError(installed_sources_response) then return end
@@ -593,7 +458,7 @@ function AvailableSourcesListing:fetchAndShow(onReturnCallback, retried)
       langs_selected = G_reader_settings:readSetting("rakuyomi_langs_selected", {}),
       repos_selected = G_reader_settings:readSetting("rakuyomi_repos_selected", {}),
       on_return_callback = onReturnCallback,
-      covers_fullscreen = true, -- hint for UIManager:_repaint()
+      covers_fullscreen = true,
     }
     UIManager:show(ui)
 

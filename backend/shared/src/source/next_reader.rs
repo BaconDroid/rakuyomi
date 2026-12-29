@@ -7,7 +7,6 @@ pub fn read_next_raw(memory: &Memory, store: &impl AsContext, ptr: i32) -> Resul
     if ptr < 0 {
         eprintln!("pointer = {ptr}");
 
-        // Handle fixed error codes
         match ptr {
             -2 => bail!("Unimplemented"),
             -3 => bail!("RequestError"),

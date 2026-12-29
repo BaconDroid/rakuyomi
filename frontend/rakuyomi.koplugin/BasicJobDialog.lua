@@ -6,36 +6,18 @@ local _ = require("gettext+")
 -- KOReader's own translations, for the buttons its dialogs have as well.
 local koreader_gettext = require("gettext")
 
---- @class BasicJobDialog
---- @field job Job|nil
---- @field show_parent unknown|nil
---- @field cancellation_requested boolean
---- @field dismiss_callback fun()|nil
---- @field title string|nil
---- @field success_message string|nil
---- @field error_prefix string|nil
---- @field cancel_message string|nil Asked before cancelling.
---- @field format_progress nil|fun(data: any):string|nil
---- @field extend any
---- @field new any
---- @field widget any
 local BasicJobDialog = {
     show_parent = nil,
-    -- The job.
     job = nil,
-    -- If cancellation was requested.
     cancellation_requested = false,
-    -- A callback to be called when dismissed.
     dismiss_callback = nil,
     title = nil,
     success_message = nil,
     error_prefix = nil,
     cancel_message = nil,
     format_progress = nil,
-    -- Current active widget (InfoMessage or ProgressbarDialog)
     widget = nil,
-    widget_type = nil, -- 'info' or 'progress'
-    -- The confirmation asked by the InfoMessage, if open (ProgressbarDialog handles its own).
+    widget_type = nil,
     confirm_box = nil,
     is_finished = false,
     errors = {},
@@ -54,8 +36,6 @@ function BasicJobDialog:extend(o)
     return o
 end
 
---- @param data any
---- @return number|nil total The amount of work, or `nil` if it is not known (yet).
 local function get_total(data)
     local total = data and (data.total or data.progress_max)
     if type(total) == 'number' and total > 0 then
@@ -63,8 +43,6 @@ local function get_total(data)
     end
 end
 
---- @param data any
---- @return number|nil done Refresh jobs report `current`, chapter downloads report `downloaded`.
 local function get_done(data)
     return data and (data.current or data.downloaded)
 end
@@ -74,7 +52,6 @@ function BasicJobDialog:show()
 end
 
 function BasicJobDialog:updateProgress()
-    -- Unschedule any remaining update calls we might have.
     UIManager:unschedule(self.updateProgress)
 
     local state = self.job:poll()
@@ -101,8 +78,6 @@ function BasicJobDialog:updateProgress()
     end
 end
 
---- Closes the current widget ourselves, i.e., without it counting as a cancellation.
---- @private
 function BasicJobDialog:closeWidget()
     local widget = self.widget
     if not widget then return end
@@ -147,7 +122,6 @@ function BasicJobDialog:createWidget(data)
             text = self.title or _("Processing..."),
             dismissable = true,
         }
-        -- Ask first here as well, instead of closing right away.
         local function confirm_cancellation()
             self:confirmCancellation()
             return true
@@ -159,14 +133,10 @@ function BasicJobDialog:createWidget(data)
     end
 end
 
---- @private
---- @return string
 function BasicJobDialog:getCancelMessage()
     return self.cancel_message or _("Cancel this operation?")
 end
 
---- Same question and buttons as the ones of ProgressbarDialog.
---- @private
 function BasicJobDialog:confirmCancellation()
     if self.confirm_box then return end
 
@@ -187,14 +157,11 @@ function BasicJobDialog:confirmCancellation()
     UIManager:show(self.confirm_box)
 end
 
---- @private
---- @return string
 function BasicJobDialog:getProgressText(data)
     return self.format_progress and self.format_progress(data)
         or (get_done(data) or 0) .. " / " .. get_total(data)
 end
 
---- @private
 function BasicJobDialog:updateProgressbar(data)
     local widget = self.widget
     local done, total = get_done(data), get_total(data)
@@ -252,7 +219,6 @@ function BasicJobDialog:onJobFinished(state)
 
     if state.type == 'SUCCESS' then
         if state.body and type(state.body) == 'table' then
-            -- Collect final errors if any
             for __, err in ipairs(state.body) do
                 table.insert(self.errors, err)
             end
@@ -290,7 +256,6 @@ function BasicJobDialog:onCancellationRequested()
     end)
 end
 
---- @private
 function BasicJobDialog:onDismiss()
     if self.dismiss_callback ~= nil then
         self.dismiss_callback()

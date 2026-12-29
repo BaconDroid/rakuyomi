@@ -21,11 +21,8 @@ local Screen = Device.screen
 
 local BUTTON_FONT = Font:getFace("smallffont")
 
---- @class PlaylistDialog: CustomDialog
----@diagnostic disable-next-line: redundant-parameter
 local PlaylistDialog = CustomDialog:extend {}
 
---- @private rename dialog
 local function openRenameDialog(playlist, on_done)
   local dialog
   dialog = InputDialog:new {
@@ -50,7 +47,6 @@ local function openRenameDialog(playlist, on_done)
   dialog:onShowKeyboard()
 end
 
---- @private delete confirm
 local function openDeleteConfirm(playlist, on_done)
   UIManager:show(ConfirmBox:new {
     text = _("Delete playlist") .. " \"" .. playlist.name .. "\"?",
@@ -63,8 +59,6 @@ local function openDeleteConfirm(playlist, on_done)
   })
 end
 
---- Shows the playlist dialog.
---- @param on_select fun(playlist: Playlist)|nil Optional. If provided, tapping a playlist calls this instead of opening LibraryView.
 function PlaylistDialog:fetchAndShow(on_select)
   Trapper:wrap(function()
     local response = Backend.getPlaylists()
@@ -73,7 +67,6 @@ function PlaylistDialog:fetchAndShow(on_select)
   end)
 end
 
---- @private
 function PlaylistDialog:_buildAndShow(playlists, on_select_override)
   local current_dialog
 
@@ -168,7 +161,6 @@ function PlaylistDialog:_buildAndShow(playlists, on_select_override)
     input:onShowKeyboard()
   end
 
-  -- Build options list
   local options = {}
   table.insert(options, { _type = "new_playlist" })
 
@@ -182,13 +174,11 @@ function PlaylistDialog:_buildAndShow(playlists, on_select_override)
 
   local item_height = Screen:scaleBySize(50)
 
-  ---@diagnostic disable-next-line: undefined-field
   current_dialog = PlaylistDialog:new {
     title = _("Playlists"),
     options = options,
     generate = function(option, max_width, _index)
       if option._type == "new_playlist" then
-        -- "New playlist" create button at the top
         local btn = ButtonWidget:new {
           text = Icons.FA_PLUS .. "  " .. _("New Playlist"),
           face = Font:getFace("smallffont"),
@@ -203,7 +193,6 @@ function PlaylistDialog:_buildAndShow(playlists, on_select_override)
       elseif option._type == "empty" then
         return DialogMenuItem.emptyText(_("No playlists yet."))
       else
-        -- Proper MenuItem-style row with tap (open) and hold (context menu)
         local p = option.playlist
         local button_w = Screen:scaleBySize(30)
         local button_p = Screen:scaleBySize(4)

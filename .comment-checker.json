@@ -1,0 +1,17 @@
+{
+  "remove": [
+    {
+      "glob": "**/*",
+      "reasons": [
+        "commented-out-code",
+        "vacuous-todo",
+        "unnecessary-comment",
+        "duplicate-comment",
+        "near-duplicate-comment",
+        "allow-added",
+        "allow-invalid"
+      ],
+      "reason": "approved by owner: strip low-confidence comment findings across the repository"
+    }
+  ]
+}

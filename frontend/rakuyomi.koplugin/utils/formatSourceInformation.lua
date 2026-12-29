@@ -1,9 +1,6 @@
 local _ = require("gettext+")
 local format_languages = require("utils/formatLanguages")
 
---- @param source_information SourceInformation
---- @return string text
---- @return string post_text
 local function formatSourceInformation(source_information)
   local languages_text = format_languages(source_information.languages)
   local post_text = source_information.source_of_source

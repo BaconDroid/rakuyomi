@@ -1,6 +1,5 @@
 local _ = require("gettext+")
 
----@param chapter Chapter
 local function getChapterDisplayName(chapter)
   local parts = {}
   if chapter.volume_num then

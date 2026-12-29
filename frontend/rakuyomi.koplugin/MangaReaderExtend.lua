@@ -13,25 +13,11 @@ local getChapterDisplayName = require("utils/getChapterDisplayName")
 local DGENERIC_ICON_SIZE = G_defaults:readSetting("DGENERIC_ICON_SIZE")
 local Screen = Device.screen
 
---- @class MangaReaderExtend
---- @field new any
---- @field chapter Chapter
---- @field position "top"|"bottom" Where to render the toolbar.
---- @field on_prev_callback fun(): nil
---- @field on_next_callback fun(): nil
---- @field on_chapter_name_callback fun(): nil
 local MangaReaderExtend = FrameContainer:extend {
   bordersize = 0,
   padding = 0,
 }
 
---- @class MangaReaderExtendOpenOptions OpenOptions
---- @field chapter Chapter
---- @field position "top"|"bottom"
---- @field on_prev_callback fun(): nil
---- @field on_next_callback fun(): nil
---- @field on_chapter_name_callback fun(): nil
---- @param opts MangaReaderExtendOpenOptions
 function MangaReaderExtend:create(opts)
   return MangaReaderExtend:new {
     chapter = opts.chapter,

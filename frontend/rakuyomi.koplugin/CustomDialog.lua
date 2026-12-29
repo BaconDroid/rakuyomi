@@ -17,16 +17,6 @@ local Screen = require("device").screen
 
 local Input = Device.input
 
---- @class CustomDialog
---- @field navbar_height number
---- @field title string
---- @field options any[]
---- @field padding number
---- @field generate fun(option: any, max_width: number, index: number): any
---- @field unmovable boolean|nil
---- @field key_events any
---- @field ges_events any
---- @field extend fun(any): CustomDialog
 local CustomDialog = InfoMessage:extend {
   navbar_height = Screen:scaleBySize(1),
   title = nil,

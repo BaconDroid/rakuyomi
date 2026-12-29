@@ -40,8 +40,6 @@ function BackendStart.showStartErrorDialog(on_ready)
   )
 end
 
---- @param on_ready fun()
---- @return boolean
 function BackendStart.whenReady(on_ready)
   if start_dialog ~= nil then
     return false

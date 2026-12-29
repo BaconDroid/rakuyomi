@@ -51,18 +51,7 @@ local function parse_iso8601(str)
   })
 end
 
---- @class FocusManager
---- @field key_events table<string, any>
---- @field ges_events table<string, any>
---- @field dimen boolean
---- @field new fun(self: FocusManager): FocusManager
 
---- @class MangaInfoWidget : FocusManager
---- @field padding any
---- @field raw_manga Manga
---- @field manga MManga|nil
---- @field per_read number|nil
---- @field on_return_callback fun()|nil
 local MangaInfoWidget = FocusManager:extend {
   padding = Size.padding.fullscreen,
   raw_manga = nil,
@@ -98,7 +87,7 @@ function MangaInfoWidget:init()
   end
 
   local screen_size = Screen:getSize()
-  self.covers_fullscreen = true -- hint for UIManager:_repaint()
+  self.covers_fullscreen = true
   self[1] = FrameContainer:new {
     width = screen_size.w,
     height = screen_size.h,
@@ -136,7 +125,6 @@ local function decode_cover_path(path)
   return path:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
 end
 
---- @param manga MManga
 function MangaInfoWidget:getStatusContent(width, manga)
   local title_bar = TitleBar:new {
     width = width,
@@ -330,7 +318,6 @@ function MangaInfoWidget:appendBookInfoContent(book_info_group, book_meta_info_g
   table.insert(book_info_group, scrollable)
 end
 
---- @param manga MManga
 function MangaInfoWidget:genBookInfoGroup(manga, max_height)
   local layout = self:genBookInfoLayout(manga, max_height)
   local book_meta_info_group = VerticalGroup:new {
@@ -373,7 +360,6 @@ function MangaInfoWidget:genBookInfoGroup(manga, max_height)
   }
 end
 
---- @param manga MManga
 function MangaInfoWidget:genStatisticsGroup(width, manga)
   local height = Screen:scaleBySize(60)
   local statistics_container = CenterContainer:new {
@@ -418,7 +404,6 @@ function MangaInfoWidget:genStatisticsGroup(width, manga)
   return statistics_container
 end
 
---- @param manga MManga
 function MangaInfoWidget:getStatus(manga)
   if manga.status == PublishingStatus.Ongoing then
     return _("Ongoing")
@@ -434,7 +419,6 @@ function MangaInfoWidget:getStatus(manga)
   return _("Unknown")
 end
 
---- @param manga MManga
 function MangaInfoWidget:getNSFW(manga)
   if manga.nsfw == MangaContentRating.Safe then
     return _("Safe")
@@ -447,7 +431,6 @@ function MangaInfoWidget:getNSFW(manga)
   return "N/A"
 end
 
---- @param manga MManga
 function MangaInfoWidget:genSummaryGroup(width, manga, max_height)
   local height
   if Screen:getScreenMode() == "landscape" then
@@ -488,25 +471,18 @@ function MangaInfoWidget:onSwipe(__, ges_ev)
     self:onClose()
   elseif ges_ev.direction == "east" or ges_ev.direction == "west" or ges_ev.direction == "north" then
     return
-  else     -- diagonal swipe
-    -- trigger full refresh
+  else
     UIManager:setDirty(nil, "full", nil, true)
-    -- a long diagonal swipe may also be used for taking a screenshot,
-    -- so let it propagate
     return false
   end
 end
 
 function MangaInfoWidget:onMultiSwipe(__, _)
-  -- For consistency with other fullscreen widgets where swipe south can't be
-  -- used to close and where we then allow any multiswipe to close, allow any
-  -- multiswipe to close this widget too.
   self:onClose()
   return true
 end
 
 function MangaInfoWidget:onClose(run_return_callback)
-  -- NOTE: Flash on close to avoid ghosting, since we show an image.
   UIManager:close(self, "flashpartial")
   if self.on_return_callback and run_return_callback ~= false then
     self.on_return_callback()
@@ -514,10 +490,6 @@ function MangaInfoWidget:onClose(run_return_callback)
   return true
 end
 
---- @param source_id string
---- @param manga_id string
---- @param allow_partial boolean|nil
---- @return SuccessfulResponse<[MManga, number]>|ErrorResponse|nil
 function MangaInfoWidget:refreshDetails(source_id, manga_id, allow_partial)
   if not NetworkMgr:isConnected() then
     local cancel_id = Backend.createCancelId()
@@ -557,9 +529,6 @@ function MangaInfoWidget:refreshDetails(source_id, manga_id, allow_partial)
   return responses[2]
 end
 
---- @param raw_manga Manga
---- @param on_return_callback fun()|nil
---- @param allow_partial boolean|nil
 function MangaInfoWidget:fetchAndShow(raw_manga, on_return_callback, allow_partial)
   local response = self:refreshDetails(raw_manga.source.id, raw_manga.id, allow_partial)
   if response == nil then
@@ -572,7 +541,6 @@ function MangaInfoWidget:fetchAndShow(raw_manga, on_return_callback, allow_parti
     return false
   end
 
-  ---@diagnostic disable-next-line: redundant-parameter
   local widget = MangaInfoWidget:new {
     raw_manga = raw_manga,
     manga = failed and {} or response.body[1],

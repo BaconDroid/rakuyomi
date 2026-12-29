@@ -40,7 +40,6 @@ function MenuItemCover:init()
     self.content_width = self.content_width - shortcut_icon_dimen.w - Size.span.horizontal_default
   end
 
-  -- we need this table per-instance, so we declare it here
   self.ges_events = {
     TapSelect = {
       GestureRange:new {
@@ -58,7 +57,6 @@ function MenuItemCover:init()
 
   local max_item_height = self.dimen.h - 2 * self.linesize
 
-  --- @patch
   local img_width, img_height
   if Screen:getScreenMode() == "landscape" then
     img_height = math.min(Screen:scaleBySize(184), max_item_height) - 4
@@ -66,11 +64,9 @@ function MenuItemCover:init()
     img_height = math.min(Screen:scaleBySize(184 * 1.5), max_item_height) - 4
   end
   img_width = 132 / 184 * img_height
-  --- @end patch
 
   self.content_width = self.dimen.w - 2 * Size.padding.fullscreen
 
-  -- We want to show at least one line, so cap the provided font sizes
   local max_font_size = TextBoxWidget:getFontSizeToFitHeight(max_item_height, 1)
   if self.font_size > max_font_size then
     self.font_size = max_font_size
@@ -80,21 +76,12 @@ function MenuItemCover:init()
   end
   if not self.single_line and not self.multilines_forced
       and not self.multilines_show_more_text and not self.items_max_lines then
-    -- For non single line menus (File browser, Bookmarks), if the
-    -- user provided font size is large and would not allow showing
-    -- more than one line in our item height, just switch to single
-    -- line mode. This allows, when truncating, to take the full
-    -- width and cut inside a word to add the ellipsis - while in
-    -- multilines modes, with TextBoxWidget, words are wrapped to
-    -- follow line breaking rules, and the ellipsis might be placed
-    -- way earlier than the full width.
     local min_font_size_2_lines = TextBoxWidget:getFontSizeToFitHeight(max_item_height, 2)
     if self.font_size > min_font_size_2_lines then
       self.single_line = true
     end
   end
 
-  -- State button and indentation for tree expand/collapse (for TOC)
   local state_button = self.entry.state or HorizontalSpan:new {}
   local state_indent = self.entry.indent or 0
   local state_width = state_indent + (self.state_w or 0)
@@ -108,26 +95,18 @@ function MenuItemCover:init()
     }
   }
 
-  -- Font for main text (may have its size decreased to make text fit)
   self.face = Font:getFace(self.font, self.font_size)
-  -- Font for "mandatory" on the right
   self.info_face = Font:getFace(self.infont, self.infont_size)
-  -- Font for post_text if any: for now, this is only used with TOC, showing
-  -- the chapter length: if feels best to use the face of the main text, but
-  -- with the size of the mandatory font (which shows some number too).
   if self.post_text then
     self.post_text_face = Font:getFace(self.font, self.infont_size)
   end
 
-  -- "mandatory" is the text on the right: file size, page number...
-  -- Padding before mandatory
   local text_mandatory_padding = 0
   local text_ellipsis_mandatory_padding = 0
   local mandatory = self.mandatory_func and self.mandatory_func() or self.mandatory
   local mandatory_dim = self.mandatory_dim_func and self.mandatory_dim_func() or self.mandatory_dim
   if mandatory then
     text_mandatory_padding = Size.span.horizontal_default
-    -- Smaller padding when ellipsis for better visual feeling
     text_ellipsis_mandatory_padding = Size.span.horizontal_small
   end
   local mandatory_widget = TextWidget:new {
@@ -143,26 +122,18 @@ function MenuItemCover:init()
   local text_bgcolor = self.text_bgcolor
   local item_name
 
-  -- Whether we show text on a single or multiple lines, we don't want it shortened
-  -- because of some \n that would push the following text on another line that would
-  -- overflow and not be displayed, or show a tofu char when displayed by TextWidget:
-  -- get rid of any \n (which could be found in highlighted text in bookmarks).
   local text = self.text:gsub("\n", " ")
 
-  -- Wrap text with provided bidi_wrap_func (only provided by FileChooser,
-  -- to correctly display filenames and directories)
   if self.bidi_wrap_func then
     text = self.bidi_wrap_func(text)
   end
 
-  -- Note: support for post_text is currently implemented only when single_line=true
   local post_text_widget
   local dots_widget
   local dots_left_padding = Size.padding.small
   local dots_right_padding = Size.padding.small
 
   if self.single_line then
-    -- Items only in single line
     if self.post_text then
       post_text_widget = TextWidget:new {
         text = self.post_text,
@@ -172,7 +143,6 @@ function MenuItemCover:init()
         padding = 0,
       }
     end
-    -- No font size change: text will be truncated if it overflows
     item_name = TextWidget:new {
       text = text,
       face = self.face,
@@ -183,8 +153,6 @@ function MenuItemCover:init()
     local w = item_name:getWidth()
     if w > available_width then
       local text_max_width_if_ellipsis = available_width
-      -- We give it a little more room if truncated at the right for better visual
-      -- feeling (which might make it no more truncated, but well...)
       if not self.truncate_left then
         text_max_width_if_ellipsis = text_max_width_if_ellipsis + text_mandatory_padding -
             text_ellipsis_mandatory_padding
@@ -195,11 +163,10 @@ function MenuItemCover:init()
         local dots_width = available_width + text_mandatory_padding - w - dots_left_padding - dots_right_padding
         if dots_width > 0 then
           local dots_text, dots_min_width = self:getDotsText(self.info_face)
-          -- Don't show any dots if there would be less than 3
           if dots_width >= dots_min_width then
             dots_widget = TextWidget:new {
               text = dots_text,
-              face = self.info_face, -- same as mandatory widget, to keep their baseline adjusted
+              face = self.info_face,
               max_width = dots_width,
               truncate_with_ellipsis = false,
             }
@@ -212,22 +179,15 @@ function MenuItemCover:init()
       post_text_widget,
       align = "left",
     }
-    if self.align_baselines then -- Align baselines of text and mandatory
-      -- The container widgets would additionally center these widgets,
-      -- so make sure they all get a height=self.dimen.h so they don't
-      -- risk being shifted later and becoming misaligned
+    if self.align_baselines then
       local name_baseline = item_name[1]:getBaseline()
       local mdtr_baseline = mandatory_widget:getBaseline()
       local mdtr_height = mandatory_widget:getSize().h
-      -- Make all the TextWidgets be self.dimen.h
       item_name.forced_height = self.dimen.h
       mandatory_widget.forced_height = self.dimen.h
       if dots_widget then
         dots_widget.forced_height = self.dimen.h
       end
-      -- And adjust their baselines for proper centering and alignment
-      -- (We made sure the font sizes wouldn't exceed self.dimen.h, so we
-      -- get only non-negative pad_top here, and we're moving them down.)
       local mdtr_missing_pad_top = math.floor((self.dimen.h - mdtr_height) / 2)
       mdtr_baseline = mdtr_baseline + mdtr_missing_pad_top
       local baselines_diff = Math.round(name_baseline - mdtr_baseline)
@@ -241,7 +201,7 @@ function MenuItemCover:init()
     end
     if text_bgcolor then
       item_name = FrameContainer:new {
-        width = math.max(item_name[1]:getWidth(), available_width), -- if the ellipsis doesn't fit
+        width = math.max(item_name[1]:getWidth(), available_width),
         background = text_bgcolor,
         bordersize = 0,
         padding = 0,
@@ -250,10 +210,6 @@ function MenuItemCover:init()
       }
     end
   elseif self.multilines_show_more_text then
-    -- Multi-lines, with font size decrease if needed to show more of the text.
-    -- It would be costly/slow with use_xtext if we were to try all
-    -- font sizes from self.font_size to min_font_size.
-    -- So, we try to optimize the search of the best font size.
     logger.dbg("multilines_show_more_text menu item font sizing start")
     local function make_item_name(font_size)
       if item_name then
@@ -269,33 +225,23 @@ function MenuItemCover:init()
         fgcolor = text_fgcolor,
         bgcolor = text_bgcolor,
       }
-      -- return true if we fit
       return item_name:getSize().h <= max_item_height
     end
-    -- To keep item readable, do not decrease font size by more than 8 points
-    -- relative to the specified font size, being not smaller than 12 absolute points.
     local min_font_size = math.max(12, self.font_size - 8)
-    -- First, try with specified font size: short text might fit
     if not make_item_name(self.font_size) then
-      -- It doesn't, try with min font size: very long text might not fit
       if not make_item_name(min_font_size) then
-        -- Does not fit with min font size: keep widget with min_font_size, but
-        -- impose a max height to show only the first lines up to where it fits
         item_name:free()
         item_name.height = max_item_height
         item_name.height_adjust = true
         item_name.height_overflow_show_ellipsis = true
         item_name:init()
       else
-        -- Text fits with min font size: try to find some larger
-        -- font size in between that make text fit, with some
-        -- binary search to limit the number of checks.
         local bad_font_size = self.font_size
         local good_font_size = min_font_size
         local item_name_is_good = true
         while true do
           local test_font_size = math.floor((good_font_size + bad_font_size) / 2)
-          if test_font_size == good_font_size then -- +1 would be bad_font_size
+          if test_font_size == good_font_size then
             if not item_name_is_good then
               make_item_name(good_font_size)
             end
@@ -312,7 +258,6 @@ function MenuItemCover:init()
       end
     end
   else
-    -- Multi-lines, with fixed user provided font size
     item_name = TextBoxWidget:new {
       text = text,
       face = self.face,
@@ -333,7 +278,6 @@ function MenuItemCover:init()
       HorizontalSpan:new {
         width = state_width,
       },
-      --- @patch
       VerticalGroup:new {
         VerticalSpan:new { width = 2 },
 
@@ -344,7 +288,6 @@ function MenuItemCover:init()
       HorizontalSpan:new {
         width = 12,
       },
-      --- @end patch
       item_name,
     }
   }
@@ -416,7 +359,6 @@ local function getCachedCoverSize(img_w, img_h, max_img_w, max_img_h)
   return max_img_w, max_img_h, scale_factor
 end
 
---- the bishop!!
 local scale_by_size = Screen:scaleBySize(1000000) * (1 / 1000000)
 function MenuItemCover:genCover(wleft_width, wleft_height)
   local border_size = Size.border.thin
@@ -431,7 +373,7 @@ function MenuItemCover:genCover(wleft_width, wleft_height)
       file_do_cache = false,
     }
     wimage:_loadfile()
-    local image_size = wimage:getSize() -- get final widget size
+    local image_size = wimage:getSize()
     local _, _, scale_factor = getCachedCoverSize(image_size.w, image_size.h, wleft_width, wleft_height)
     wimage:free()
 
@@ -457,7 +399,6 @@ function MenuItemCover:genCover(wleft_width, wleft_height)
         wimage,
       }
     }
-    -- Let menu know it has some item with images
     self.menu._has_cover_images = true
     self._has_cover_image = true
   else
@@ -465,8 +406,6 @@ function MenuItemCover:genCover(wleft_width, wleft_height)
       -- The nominal font size is based on 64px ListMenuItem height.
       -- Keep ratio of font size to item height
       local font_size = math.floor(nominal * self.dimen.h * (1 / 64) / scale_by_size)
-      -- But limit it to the provided max, to avoid huge font size when
-      -- only 4-6 items per page
       if max and font_size >= max then
         return max
       end
@@ -476,7 +415,7 @@ function MenuItemCover:genCover(wleft_width, wleft_height)
     local max_w = wleft_width - border_size * 2
     local max_h = wleft_height - border_size * 2
 
-    local aspect = 2 / 3 -- width / height
+    local aspect = 2 / 3
 
     local w_by_height = max_h * aspect
     local h_by_width = max_w / aspect
@@ -503,7 +442,7 @@ function MenuItemCover:genCover(wleft_width, wleft_height)
         CenterContainer:new {
           dimen = Geom:new { w = fake_cover_w, h = fake_cover_h },
           TextWidget:new {
-            text = "⛶", -- U+26F6 Square four corners
+            text = "⛶",
             face = Font:getFace("cfont", _fontSize(20)),
           },
         },

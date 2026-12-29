@@ -14,14 +14,12 @@ local closeThen = require("utils/closeThen")
 
 local TrackingMenu = {}
 
---- Format a UTC Unix timestamp as DD/MM/YYYY, or nil if nil.
 local function formatDate(timestamp)
   if timestamp == nil or timestamp == 0 then return nil end
   local date = os.date("!*t", timestamp)
   return string.format("%02d/%02d/%04d", date.day, date.month, date.year)
 end
 
---- Parse a DD/MM/YYYY string to UTC Unix timestamp, or nil on failure/empty.
 local function parseDate(str)
   if str == nil or str == "" then return nil end
   local day, month, year = str:match("^(%d+)/(%d+)/(%d+)$")
@@ -33,7 +31,6 @@ local function parseDate(str)
   if day < 1 or day > 31 then return nil end
   local local_ts = os.time({ year = year, month = month, day = day, hour = 0, min = 0, sec = 0 })
   local utc_date = os.date("!*t", local_ts)
-  ---@diagnostic disable-next-line: param-type-mismatch
   return os.time(utc_date)
 end
 
@@ -81,7 +78,6 @@ local function showTrackingServiceActions(manga, service, on_pull_completed, bin
   local dialog
   local buttons = {}
 
-  -- Link / Relink
   table.insert(buttons, {
     {
       text = Icons.SYNC .. " " .. (binding and _("Relink") or _("Link")),
@@ -90,7 +86,6 @@ local function showTrackingServiceActions(manga, service, on_pull_completed, bin
   })
 
   if binding then
-    -- Pull & Push
     table.insert(buttons, {
       {
         text = Icons.INFO .. " " .. _("Pull progress"),
@@ -102,7 +97,6 @@ local function showTrackingServiceActions(manga, service, on_pull_completed, bin
       }
     })
 
-    -- Start / End dates
     table.insert(buttons, {
       {
         text = Icons.INFO .. " " .. _("Start") .. ": " .. (formatDate(binding.started_at) or _("Not set")),
@@ -114,7 +108,6 @@ local function showTrackingServiceActions(manga, service, on_pull_completed, bin
       }
     })
 
-    -- Unlink
     table.insert(buttons, {
       {
         text = Icons.FA_TRASH .. " " .. _("Unlink") .. " (" .. binding.remote_title .. ")",
@@ -123,7 +116,6 @@ local function showTrackingServiceActions(manga, service, on_pull_completed, bin
     })
   end
 
-  -- Other services
   table.insert(buttons, {
     {
       text = Icons.SYNC .. " " .. _("Other services"),
@@ -139,9 +131,6 @@ local function showTrackingServiceActions(manga, service, on_pull_completed, bin
   UIManager:show(dialog)
 end
 
---- Main entry point: shows tracking actions if bound, or service picker if not.
----@param manga Manga
----@param on_pull_completed? fun() called after a successful pull to refresh the chapter list
 function TrackingMenu.openTrackingMenu(manga, on_pull_completed)
   Trapper:wrap(function()
     local bindings = fetchTrackingBindings(manga)
@@ -272,7 +261,6 @@ function TrackingMenu.showTrackingCandidates(manga, service, candidates, on_pull
     buttons = buttons,
   }
 
-  -- because after linked rust call pull
   if on_pull_completed ~= nil then on_pull_completed() end
 
   UIManager:show(dialog)

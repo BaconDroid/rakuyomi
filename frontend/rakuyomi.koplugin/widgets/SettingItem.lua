@@ -10,8 +10,6 @@ local SpacedBetweenHorizontalGroup = require("widgets/SpacedBetweenHorizontalGro
 
 local SETTING_ITEM_FONT_SIZE = 18
 
---- @class SettingItem: { [any]: any }
---- @field value_definition ValueDefinition
 local SettingItem = InputContainer:extend {
   show_parent = nil,
   width = nil,
@@ -48,7 +46,6 @@ function SettingItem:init()
     self.value_widget,
   }
 
-  -- Make the whole row tappable, forwarding taps to the value widget.
   self.ges_events = {
     Tap = {
       GestureRange:new {
@@ -61,14 +58,11 @@ function SettingItem:init()
   }
 end
 
---- @private
 function SettingItem:onTap()
   return self.value_widget:onTap()
 end
 
---- @private
 function SettingItem:onValueChanged(new_value)
-  -- The SpacedBetweenHorizontalGroup layout is cached, so we clear it
   self[1]:resetLayout()
 
   UIManager:setDirty(self.show_parent, "ui")

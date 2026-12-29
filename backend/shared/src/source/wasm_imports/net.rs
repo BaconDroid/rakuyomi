@@ -114,8 +114,6 @@ fn init(mut caller: Caller<'_, WasmStore>, method: i32) -> Result<i32> {
         .unwrap_or_default();
     let wasm_store = caller.data_mut();
 
-    // TODO maybe also return a mut reference in create_request to building state?
-    // should help with type safety down below. or maybe not idk ig its fine
     let request_descriptor = wasm_store.create_request();
     let request = get_building_request(wasm_store, request_descriptor)?;
     request.method = Some(method.into());
@@ -204,7 +202,6 @@ pub(crate) fn execute_request(
     wasm_store: &mut WasmStore,
     request_descriptor: usize,
 ) -> Result<ResponseData> {
-    // Clone cookie sync settings before mutable borrow via request_builder
     #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
     let cookie_sync_server_url = wasm_store.settings.cookie_sync_server_url.clone();
     #[cfg(not(any(feature = "ffi", not(feature = "all"))))]
@@ -247,7 +244,6 @@ pub(crate) fn execute_request(
             }
         };
 
-        // Auto-retry on 403: refresh cookies from the Telegram bot
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             let has_all_cookie_settings = cookie_sync_server_url.is_some()
                 && cookie_sync_device_name.is_some()
@@ -265,7 +261,6 @@ pub(crate) fn execute_request(
                     ),
                 )) {
                     crate::cookie_store::apply_synced_cookies(&data);
-                    // Rebuild and retry the request with fresh cookies
                     let retry_client = client.clone();
                     let mut retry_request = reqwest::Request::try_from(&*request_builder)
                         .context("failed to build retry request")?;
@@ -298,9 +293,6 @@ pub(crate) fn execute_request(
             }
         }
 
-        // `Set-Cookie` headers land in the shared RakuYomi store (the
-        // single cookie source, like reqwest's cookie jar), so sessions
-        // established by one backend are reused by all of them.
         crate::cookie_store::record_response_cookies(&response);
 
         ResponseData {
@@ -344,11 +336,6 @@ pub fn send(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> R
 
     let cancellation_token = wasm_store.context.cancellation_token.clone();
 
-    // HACK Before everything, we want to fail fast if no internet connection is available.
-    // In theory, it would be easier to just let things fail naturally and move on
-    // with our lives; but DNS resolution takes forever (~5s or so) when we have no connection
-    // available - due to musl's `getaddrinfo()` call not realizing we have no connection and
-    // timing out (EAI_AGAIN). The overhead of checking for a connection here seems worth it.
     let has_internet_connection =
         executor::block_on(cancellation_token.run_until_cancelled(has_internet_connection()))
             .context("failed to check internet connection")?;
@@ -486,9 +473,6 @@ fn json(mut caller: Caller<'_, WasmStore>, request_descriptor_i32: i32) -> Resul
 
     let body = response.body.as_ref().context("no body")?;
 
-    // PERF If we remove the response from the state, we can parse this with ownership of the body,
-    // which might enable some optimizations to be done by serde.
-    // Check if Aidoku's source allows us to read from the response _after_ we have read it.
     let value: Value = serde_json::from_slice(body).context("failed to parse json")?;
 
     Ok(wasm_store.store_std_value(value.into()) as i32)

@@ -98,7 +98,6 @@ pub struct ComicPageInfo {
     pub image_height: i32,
 }
 
-// Helper functions for default values
 fn default_negative_one() -> i32 {
     -1
 }
@@ -131,7 +130,6 @@ impl ComicInfo {
     ) -> Self {
         let series_title = manga_info.title.unwrap_or_default();
 
-        // Basic mapping from our data model to ComicInfo
         let mut comic_info = ComicInfo {
             title: match chapter_title_format {
                 ChapterTitleFormat::Title => chapter_info.title.clone().unwrap_or_default(),
@@ -151,19 +149,16 @@ impl ComicInfo {
             ..Default::default()
         };
 
-        // Fallback: if title is empty, generate one from chapter number
         if comic_info.title.is_empty() {
             if let Some(chapter_number) = chapter_info.chapter_number {
                 comic_info.title = format!("Ch.{}", chapter_number);
             }
         }
 
-        // Chapter number
         if let Some(chapter) = chapter_info.chapter_number {
             comic_info.number = chapter.to_string();
         }
 
-        // Volume
         if let Some(volume) = chapter_info.volume_number {
             comic_info.volume = volume.trunc();
         }
@@ -182,10 +177,8 @@ impl ComicInfo {
             comic_info.scan_information = format!("Scanlated by {}", scanlator);
         }
 
-        // Set manga flag for Japanese comics
         comic_info.manga = "YesAndRightToLeft".to_string();
 
-        // Set page count
         comic_info.page_count = page_list.len() as i32;
 
         comic_info
@@ -204,7 +197,6 @@ impl ComicInfo {
         let mut archive = ZipArchive::new(file)
             .with_context(|| format!("Failed to read zip archive '{}'", file_path.display()))?;
 
-        // ComicInfo.xml should be at the root level of the CBZ file
         let mut xml_file = archive
             .by_name("ComicInfo.xml")
             .context("Couldn't find ComicInfo.xml in archive")?;
@@ -213,7 +205,6 @@ impl ComicInfo {
             .read_to_string(&mut contents)
             .context("Couldn't read ComicInfo.xml")?;
 
-        // Parse XML to ComicInfo struct
         let comic_info: ComicInfo = from_str(&contents).with_context(|| {
             format!("Failed to parse ComicInfo.xml in '{}'", file_path.display())
         })?;
@@ -222,7 +213,6 @@ impl ComicInfo {
     }
 }
 
-// Helper to convert empty strings to None, useful for consumers of this module
 pub fn non_empty_string(s: String) -> Option<String> {
     if s.trim().is_empty() {
         None

@@ -39,9 +39,6 @@ fn abort(
     line: i32,
     column: i32,
 ) -> core::result::Result<(), wasmi::Error> {
-    // For some stupid reason, unlike _all_ of the Aidoku WASM function exports, this
-    // specifically receives the offsets of the beginning of the stream, and the length comes
-    // before the offset (?)
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
         None => {

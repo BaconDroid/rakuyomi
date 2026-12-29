@@ -70,7 +70,6 @@ local function validate_proxy_url(value)
   return lower_value:match("^https?://") ~= nil or lower_value:match("^socks5://") ~= nil
 end
 
--- REFACT This is duplicated from `SourceSettings` (pretty much all of it actually)
 local Settings = FocusManager:extend {
   settings = {},
   on_return_callback = nil,
@@ -79,7 +78,6 @@ local Settings = FocusManager:extend {
 
 local ram_info = get_ram_via_ffi()
 
---- @type [string, ValueDefinition][]
 Settings.setting_value_definitions = {
   {
     nil,
@@ -582,7 +580,6 @@ Settings.setting_value_definitions = {
 }
 
 
---- @private
 function Settings:init()
   self.dimen = Geom:new {
     x = 0,
@@ -591,7 +588,7 @@ function Settings:init()
     h = self.height or Screen:getHeight(),
   }
 
-  self.covers_fullscreen = true -- hint for UIManager:_repaint()
+  self.covers_fullscreen = true
 
   local border_size = Size.border.window
   local padding = Size.padding.large
@@ -641,7 +638,6 @@ function Settings:init()
         end
       })
     else
-      -- FIXME shouldn't the backend return the default value when unset?
       local value = self.settings[key]
       if key == 'storage_path' and value == nil then
         value = Paths.getHomeDirectory() .. '/downloads'
@@ -706,7 +702,6 @@ function Settings:init()
   UIManager:setDirty(self, "ui")
 end
 
---- @private
 function Settings:onClose()
   UIManager:close(self)
   if self.on_return_callback then
@@ -714,14 +709,11 @@ function Settings:onClose()
   end
 end
 
---- @private
 function Settings:onReturn()
   self:onClose()
 end
 
---- @private
 function Settings:updateSetting(key, value)
-  -- fallback control ram_storage_enabled, ram_storage_size_mb
   if key == 'ram_storage_enabled' or key == 'ram_storage_size_mb' then
     local enabled
     local ram_storage_size_mb
@@ -751,7 +743,6 @@ function Settings:updateSetting(key, value)
     return
   end
 
-  -- Test proxy before saving
   if key == 'proxy_url' and value ~= nil and value ~= '' then
     local test_response = Backend.testProxy(value)
     if test_response.type == 'ERROR' then
