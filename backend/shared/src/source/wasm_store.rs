@@ -601,6 +601,8 @@ impl WasmStore {
     pub fn get_mut_canvas(&mut self, descriptor: usize) -> Option<&mut Canvas> {
         self.canvass.get_mut(&descriptor)
     }
+    /// Returns the canvas and image data for the given descriptors, or `None`
+    /// when either descriptor is missing.
     pub fn get_mut_canvas_with_image(
         &mut self,
         canvas_descriptor: usize,
