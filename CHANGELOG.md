@@ -1,3 +1,10 @@
+## [1.50.5](https://github.com/BaconDroid/rakuyomi/compare/v1.50.4...v1.50.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* **frontend:** normalize mark chapters response count ([08eade5](https://github.com/BaconDroid/rakuyomi/commit/08eade553eb9f1291a9edf32b62816ee7e793af4))
+
 ## [1.50.4](https://github.com/BaconDroid/rakuyomi/compare/v1.50.3...v1.50.4) (2026-12-30)
 
 
