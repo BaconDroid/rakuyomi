@@ -221,7 +221,10 @@ def top_window(tree: Any) -> dict[str, Any] | None:
 def _pick(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
     best: dict[str, Any] | None = None
     best_area = -1
+    fallback: dict[str, Any] | None = None
     for node in nodes:
+        if fallback is None:
+            fallback = node
         rect = bounds(node)
         if rect is None:
             continue
@@ -229,7 +232,7 @@ def _pick(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
         if area > best_area:
             best = node
             best_area = area
-    return best
+    return best if best is not None else fallback
 
 
 def find_text(tree: Any, text: str, exact: bool = False) -> dict[str, Any] | None:
@@ -254,7 +257,17 @@ def list_items(tree: Any) -> list[dict[str, Any]]:
     items: list[tuple[int, int, dict[str, Any]]] = []
     for node in walk(tree):
         rect = bounds(node)
-        if isinstance(node.get("text"), str) and "post_text" in node and rect is not None:
+        entry = node.get("entry")
+        if (
+            isinstance(node.get("text"), str)
+            and "idx" in node
+            and isinstance(entry, dict)
+            and entry.get("select_enabled") is not False
+            and rect is not None
+        ):
+            manga = entry.get("manga")
+            if isinstance(manga, dict) and set(manga) == {"callback"}:
+                continue
             items.append((rect.y, rect.x, node))
     items.sort(key=lambda entry: (entry[0], entry[1]))
     return [node for _, _, node in items]

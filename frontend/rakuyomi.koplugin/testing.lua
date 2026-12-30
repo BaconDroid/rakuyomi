@@ -27,13 +27,21 @@ end
 
 local function describeCurrentUI()
   local visible_windows = {}
-  for i = #UIManager._window_stack, 0, -1 do
-    local window = UIManager._window_stack[i]
+  local stack_indices = {}
+  for index in pairs(UIManager._window_stack) do
+    if type(index) == "number" then
+      stack_indices[#stack_indices + 1] = index
+    end
+  end
+  table.sort(stack_indices, function(a, b) return a > b end)
+  for _, index in ipairs(stack_indices) do
+    local window = UIManager._window_stack[index]
+    if window and window.widget then
+      visible_windows[#visible_windows + 1] = window
 
-    visible_windows[#visible_windows + 1] = window
-
-    if window.widget.covers_fullscreen then
-      break
+      if window.widget.covers_fullscreen then
+        break
+      end
     end
   end
 
@@ -236,6 +244,7 @@ end
 
 function Testing:dumpVisibleUI()
   logger.info("Dumping visible UI")
+  UIManager:forceRePaint()
 
   local ui_contents = describeCurrentUI()
 

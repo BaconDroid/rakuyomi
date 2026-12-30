@@ -19,9 +19,20 @@ async def items_on_top(driver: KOReaderDriver) -> list[dict[str, Any]]:
     return ui.list_items(top)
 
 
+def items_per_row(items: list[dict[str, Any]]) -> list[int]:
+    rows: dict[int, int] = {}
+    for item in items:
+        rect = ui.bounds(item)
+        assert rect is not None
+        rows[rect.y] = rows.get(rect.y, 0) + 1
+    return list(rows.values())
+
+
 async def test_continue_reading_flow(koreader_driver: KOReaderDriver):
     await koreader_driver.install_source("en.mangapill")
     await koreader_driver.open_library_view()
+    contents = await wait_for_text(koreader_driver, "No mangas found in library", timeout=30)
+    assert "No mangas found in library" in contents
     await open_search(koreader_driver, "houseki no kuni")
 
     results = await items_on_top(koreader_driver)
@@ -41,11 +52,16 @@ async def test_continue_reading_flow(koreader_driver: KOReaderDriver):
 
     await click_node(koreader_driver, item)
     await koreader_driver.wait_for_event("chapter_listing_shown", timeout=60)
+    chapters = await items_on_top(koreader_driver)
+    assert chapters, "expected chapters in listing"
     await click_icon(koreader_driver, "close")
     await koreader_driver.wait_for_event("library_view_shown", timeout=30)
 
     library_items = await items_on_top(koreader_driver)
     item = next(it for it in library_items if it.get("text") == manga_title)
+    status_text = (item.get("mandatory") or "") + " " + (item.get("post_text") or "")
+    assert "\uf0f3" in status_text, f"expected unread count in {status_text!r}"
+    assert any(ch.isdigit() for ch in status_text.split("\uf0f3", 1)[1]), status_text
     await click_node(koreader_driver, item, hold=2.5)
     await click_text(koreader_driver, "Continue Reading")
 
@@ -75,12 +91,17 @@ async def test_search_view_modes_toggle(koreader_driver: KOReaderDriver):
     event = await koreader_driver.wait_for_event("search_view_mode_changed", timeout=15)
     assert event["params"]["mode"] == "grid"
     grid_items = await items_on_top(koreader_driver)
-    rows: dict[int, int] = {}
-    for item in grid_items:
-        rect = ui.bounds(item)
-        assert rect is not None
-        rows[rect.y] = rows.get(rect.y, 0) + 1
-    assert max(rows.values()) > 1
+    assert len(grid_items) > 1
+    assert all(item.get("manga_cover") for item in grid_items)
+    assert max(items_per_row(grid_items)) > 1
+
+    await click_icon(koreader_driver, "close")
+    await koreader_driver.wait_for_event("library_view_shown", timeout=30)
+    await open_search(koreader_driver, "houseki no kuni")
+    reopened_items = await items_on_top(koreader_driver)
+    assert len(reopened_items) > 1
+    assert all(item.get("manga_cover") for item in reopened_items)
+    assert max(items_per_row(reopened_items)) > 1
 
 
 async def test_manga_details_from_search(koreader_driver: KOReaderDriver):
@@ -96,4 +117,5 @@ async def test_manga_details_from_search(koreader_driver: KOReaderDriver):
     contents = await wait_for_text(koreader_driver, "Source: ", timeout=60)
     assert "Source: MangaDex" in contents
     assert "Languages:" in contents
+    assert "English" in contents
     assert "Repository:" not in contents

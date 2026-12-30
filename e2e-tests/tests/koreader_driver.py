@@ -87,9 +87,11 @@ class KOReaderDriver:
         with open(self.rakuyomi_home / "settings.json", "w") as f:
             json.dump(settings, f, indent=2)
 
+        self.log_lines: list[str] = []
         self.process = await asyncio.create_subprocess_exec(
             'dev',
-            stdout=sys.stderr,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
             env={
                 **os.environ,
                 'RAKUYOMI_IS_TESTING': '1',
@@ -97,6 +99,10 @@ class KOReaderDriver:
             },
             process_group=0
         )
+        self._log_tasks = [
+            asyncio.create_task(self._drain_log(self.process.stdout)),
+            asyncio.create_task(self._drain_log(self.process.stderr)),
+        ]
 
         # Wait for KOReader to connect via IPC
         try:
@@ -145,18 +151,54 @@ class KOReaderDriver:
 
         await self._stop_process()
 
+    async def _drain_log(self, stream):
+        while True:
+            line = await stream.readline()
+            if not line:
+                break
+            text = line.decode(errors='replace').rstrip('\n')
+            self.log_lines.append(text)
+            sys.stderr.write(text + '\n')
+            sys.stderr.flush()
+
+    def lua_errors(self) -> list[str]:
+        errors: list[str] = []
+        seen: set[int] = set()
+        for index, line in enumerate(self.log_lines):
+            if (
+                'error in wrapped function' in line
+                or 'Error handling command' in line
+                or 'stack traceback:' in line
+            ):
+                end = min(len(self.log_lines), index + 12)
+                for context_index in range(max(0, index - 1), end):
+                    if context_index not in seen:
+                        seen.add(context_index)
+                        errors.append(self.log_lines[context_index])
+        return errors
+
+    def assert_no_lua_errors(self) -> None:
+        errors = self.lua_errors()
+        assert not errors, 'Lua errors logged:\n' + '\n'.join(errors[-40:])
+
     async def _stop_process(self):
         if hasattr(self, 'process') and self.process:
             try:
                 os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
             except ProcessLookupError:
                 pass
-            await self.process.communicate()
         for pid in pids_for_home(self.koreader_home):
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        if hasattr(self, 'process') and self.process:
+            try:
+                await asyncio.wait_for(self.process.wait(), 5)
+            except TimeoutError:
+                logger.warning('Timed out waiting for KOReader process to exit')
+        for task in getattr(self, '_log_tasks', []):
+            task.cancel()
 
     async def _handle_ipc_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         """Handles new IPC connections."""

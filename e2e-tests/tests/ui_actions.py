@@ -27,12 +27,16 @@ async def wait_for_dump(
         remaining = deadline - loop.time()
         if remaining <= 0:
             raise TimeoutError(f"timed out waiting for {description}")
-        contents = await driver.request_ui_contents(timeout=remaining)
-        if loop.time() > deadline:
-            raise TimeoutError(f"timed out waiting for {description}")
+        try:
+            contents = await driver.request_ui_contents(timeout=remaining)
+        except TimeoutError:
+            raise TimeoutError(f"timed out waiting for {description}") from None
         if predicate(contents):
             return contents
-        await asyncio.sleep(min(0.25, max(0.0, deadline - loop.time())))
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError(f"timed out waiting for {description}")
+        await asyncio.sleep(min(0.25, remaining))
 
 
 async def wait_for_node(
@@ -47,14 +51,18 @@ async def wait_for_node(
         remaining = deadline - loop.time()
         if remaining <= 0:
             raise TimeoutError(f"timed out waiting for {description}")
-        contents = await driver.request_ui_contents(timeout=remaining)
-        if loop.time() > deadline:
-            raise TimeoutError(f"timed out waiting for {description}")
+        try:
+            contents = await driver.request_ui_contents(timeout=remaining)
+        except TimeoutError:
+            raise TimeoutError(f"timed out waiting for {description}") from None
         top = ui.top_window(ui.parse(contents))
         node = finder(top) if top is not None else None
         if node is not None:
             return node
-        await asyncio.sleep(min(0.25, max(0.0, deadline - loop.time())))
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError(f"timed out waiting for {description}")
+        await asyncio.sleep(min(0.25, remaining))
 
 
 async def wait_for_text(driver: KOReaderDriver, text: str, timeout: float = 30.0) -> str:
@@ -102,12 +110,20 @@ async def click_icon(driver: KOReaderDriver, icon: str, timeout: float = 15.0) -
     await click_node(driver, node)
 
 
+async def tap_outside(driver: KOReaderDriver) -> None:
+    driver.click_element(ui.Rect(x=1, y=1, width=2, height=2))
+
+
+async def fill_editable(driver: KOReaderDriver, text: str, timeout: float = 15.0) -> None:
+    editable = await wait_for_editable(driver, timeout=timeout)
+    await click_node(driver, editable)
+    await asyncio.sleep(0.2)
+    driver.type(text)
+    await asyncio.sleep(0.1)
+
+
 async def open_search(driver: KOReaderDriver, query: str) -> None:
     await click_icon(driver, "appbar.search")
-    editable = await wait_for_editable(driver)
-    await click_node(driver, editable)
-    await asyncio.sleep(0.3)
-    driver.type(query)
-    await asyncio.sleep(0.2)
+    await fill_editable(driver, query)
     driver.press_key("enter")
     await driver.wait_for_event("manga_search_results_shown", timeout=60)

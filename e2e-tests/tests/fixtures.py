@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import AsyncGenerator
 import pytest
@@ -14,6 +15,13 @@ async def koreader_driver(request: FixtureRequest, tmp_path: Path) -> AsyncGener
         # Screenshot the KOReader window on failure
         test_call = request.node.stash[phase_report_key].get('call')
 
+        await asyncio.sleep(0.1)
+        lua_errors = driver.lua_errors()
+        if lua_errors:
+            request.node.add_report_section('teardown', 'lua errors', '\n'.join(lua_errors))
+        if test_call is not None and test_call.passed:
+            driver.assert_no_lua_errors()
+
         if test_call is not None and test_call.failed:
             screenshot_folder = Path('screenshots')
             screenshot_folder.mkdir(parents=True, exist_ok=True)
@@ -21,4 +29,4 @@ async def koreader_driver(request: FixtureRequest, tmp_path: Path) -> AsyncGener
             screenshot_path = screenshot_folder / f'{request.node.name}.png'
             await driver.screenshot(screenshot_path)
 
-            request.node.add_report_section('call', 'screenshot', f'![Screenshot]({screenshot_path})')
+            request.node.add_report_section('teardown', 'screenshot', f'![Screenshot]({screenshot_path})')

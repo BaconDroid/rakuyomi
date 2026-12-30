@@ -41,22 +41,27 @@ DISPLAY=:99 poetry run pytest -s
 
 ## Deterministic tests
 
-`tests/test_ui_flows.py` drives the same KOReader instance without an LLM: it
-parses the UI dump (`tests/ui.py`), clicks widgets by their text or icon
-(`tests/ui_actions.py`), and waits on the plugin's testing events. Run only
-these, with no API keys needed:
+`tests/test_ui_flows.py` and `tests/test_ui_screens.py` drive the same KOReader
+instance without an LLM: they parse the UI dump (`tests/ui.py`), click widgets
+by their text or icon (`tests/ui_actions.py`), and wait on the plugin's
+testing events. `test_ui_screens.py` opens the library menu screens and dialogs
+(Cleaner, Playlists, source lists, Languages, Installed/Available sources,
+Settings, Tracking, Task manager, System resources, search result and chapter
+menus), clicks their primary controls, and asserts the visible content. They run
+by default, with no API keys needed:
 
 ```sh
-poetry run pytest -m "not llm"
+poetry run pytest
 ```
 
 They still need a network connection for source installs and searches. The
-remaining tests are marked `llm`: they use an LLM to locate UI elements and
-read `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL`, so any
-OpenAI-compatible endpoint works.
+former LLM-driven flows are now covered deterministically. The optional LLM
+harness remains available for checks that genuinely need semantic judgment:
+mark such tests `llm`; they read `OPENAI_API_KEY`, `OPENAI_BASE_URL` and
+`OPENAI_MODEL` and run with `poetry run pytest -m llm`.
 `RAKUYOMI_TEST_INITIALIZATION_TIMEOUT` raises the startup budget, because the
 first run builds the server from source. To avoid rebuilding inside the first
 test, set `RAKUYOMI_SERVER_COMMAND_OVERRIDE` and
 `RAKUYOMI_CBZ_METADATA_READER_COMMAND_OVERRIDE` to prebuilt debug binaries.
-Failure screenshots and UI dumps are written to the ignored `screenshots/`
-directory.
+Failure screenshots are written to the ignored `screenshots/` directory; LLM
+queries also save their UI dumps there.

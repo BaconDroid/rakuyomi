@@ -92,12 +92,16 @@ behavior changes instead of weakening checks.
 ## End-to-end tests
 
 `e2e-tests/` drives real KOReader over IPC/X11. Deterministic UI flows
-(`tests/test_ui_flows.py`) click and assert on the parsed UI dump
-(`tests/ui.py`) and need no LLM keys: run `poetry run pytest -m "not llm"`.
-The LLM-driven tests are marked `llm` and use an OpenAI-compatible endpoint
-(`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`). Slow, not in CI. See
+(`tests/test_ui_flows.py`, `tests/test_ui_screens.py`) click and assert on
+the parsed UI dump
+(`tests/ui.py`) and need no LLM keys: run `poetry run pytest` (the default
+`addopts` skips the `llm` marker). Optional tests that need semantic judgment
+can be marked `llm` and use an OpenAI-compatible endpoint
+(`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`); none remain at present.
+Slow, not in CI. See
 `e2e-tests/README.md` for setup (Nix plugin, Xvfb/openbox). Failure
-screenshots/UI dumps go to ignored `e2e-tests/screenshots/`. For fast local
+screenshots (and UI dumps from LLM queries) go to ignored
+`e2e-tests/screenshots/`. For fast local
 runs, point `RAKUYOMI_SERVER_COMMAND_OVERRIDE` and
 `RAKUYOMI_CBZ_METADATA_READER_COMMAND_OVERRIDE` at prebuilt debug binaries.
 
