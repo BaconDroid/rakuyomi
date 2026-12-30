@@ -982,7 +982,8 @@ function LibraryView:openSettingsSearchDialog()
   local format_languages = require("utils/formatLanguages")
   for __, source_information in ipairs(response.body) do
     local name = source_information.name
-    local languages_text = format_languages(source_information.languages)
+    local languages_text = source_information.languages
+        and format_languages(source_information.languages, #source_information.languages)
     if languages_text then
       name = name .. " (" .. languages_text .. ")"
     end

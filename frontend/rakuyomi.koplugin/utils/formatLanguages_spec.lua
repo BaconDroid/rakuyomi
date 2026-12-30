@@ -11,20 +11,20 @@ describe('formatLanguages', function()
     --- @type string[]
     local languages = { 'en', 'zh-Hans', 'pt-BR', 'zh-Hant', 'EN' }
 
-    assert.equal('Chinese, English, Portuguese', formatLanguages(languages))
+    assert.equal('Chinese, English +1', formatLanguages(languages))
   end)
 
   it('should group full language names with their ISO codes', function()
     --- @type string[]
     local languages = { 'English', 'en-US', 'Portuguese', 'pt-BR', 'Japanese' }
 
-    assert.equal('English, Japanese, Portuguese', formatLanguages(languages))
+    assert.equal('English, Japanese +1', formatLanguages(languages))
   end)
 
   it('should fall back to ISO 639-3 aliases for known two-letter languages', function()
     local languages = { 'eng', 'ger', 'deu', 'jpn', 'zho' }
 
-    assert.equal('Chinese, English, German, Japanese', formatLanguages(languages))
+    assert.equal('Chinese, English, German +1', formatLanguages(languages))
     assert.equal('fil', formatLanguages({ 'fil' }))
     assert.equal('Chinese, cmn', formatLanguages({ 'zho', 'cmn' }))
   end)
@@ -38,14 +38,28 @@ describe('formatLanguages', function()
     --- @type string[]
     local languages = { 'vi', 'de', 'fr' }
 
-    assert.equal('French, German, Vietnamese', formatLanguages(languages))
+    assert.equal('French, German +1', formatLanguages(languages))
   end)
 
   it('should cap the number of listed names at the default maximum', function()
     --- @type string[]
     local languages = { 'ar', 'de', 'en', 'fr', 'it', 'ja' }
 
-    assert.equal('Arabic, English, French, German +2', formatLanguages(languages))
+    assert.equal('Arabic, English, French +3', formatLanguages(languages))
+  end)
+
+  it('should keep the default full-name list short enough for menu post text', function()
+    --- @type string[]
+    local languages = { 'ar', 'az', 'bg', 'bn', 'de', 'en' }
+
+    assert.equal('Arabic, Azerbaijani +4', formatLanguages(languages))
+  end)
+
+  it('should truncate a single overlong language name', function()
+    local long = string.rep('x', 50)
+
+    assert.equal(string.rep('x', 21) .. '...', formatLanguages({ long }))
+    assert.equal(string.rep('a', 21) .. '... +1', formatLanguages({ string.rep('a', 50), 'en' }))
   end)
 
   it('should honour an explicit maximum', function()

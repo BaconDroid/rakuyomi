@@ -50,4 +50,15 @@ describe('formatSourceInformation', function()
 
     assert.equal('English, Vietnamese · Unknown', post_text)
   end)
+  it('keeps post_text bounded for an overlong language name', function()
+    local _, post_text = formatSourceInformation({
+      name = 'Source',
+      version = 1,
+      languages = { string.rep('x', 50) },
+      source_of_source = 'https://example.org/source',
+    })
+
+    assert.equal(string.rep('x', 21) .. '... · https:...', post_text)
+  end)
+
 end)
