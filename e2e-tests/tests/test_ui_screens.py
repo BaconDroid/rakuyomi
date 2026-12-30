@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 from . import ui
@@ -634,6 +635,125 @@ async def test_chapter_listing_actions(koreader_driver: KOReaderDriver):
         assert label in contents, f"missing chapter menu action {label!r}"
     await tap_outside(koreader_driver)
     await wait_for_dump(koreader_driver, lambda c: "Add to Library" not in c, "chapter menu to close", timeout=15)
+
+    await click_icon(koreader_driver, "appbar.menu")
+    await click_text(koreader_driver, "Add to Library")
+    await wait_for_text(koreader_driver, "Added to library.", timeout=60)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(koreader_driver, lambda c: "Added to library." not in c, "added message to close", timeout=15)
+
+    await click_icon(koreader_driver, "appbar.menu")
+    await click_text(koreader_driver, "Details")
+    await wait_for_text(koreader_driver, "Source: ", timeout=60)
+    await click_icon(koreader_driver, "close")
+    await koreader_driver.wait_for_event("chapter_listing_shown", timeout=60)
+    chapters = await items_on_top(koreader_driver)
+    assert chapters
+
+    await click_icon(koreader_driver, "appbar.menu")
+    await click_text(koreader_driver, "Tracking")
+    await wait_for_text(koreader_driver, "Select Tracking Service", timeout=15)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(koreader_driver, lambda c: "Select Tracking Service" not in c, "tracking dialog to close", timeout=15)
+
+    for action in ("Mark read", "Mark unread"):
+        await click_icon(koreader_driver, "appbar.menu")
+        await click_text(koreader_driver, action)
+        await wait_for_text(koreader_driver, "Mark chapters as read or unread", timeout=15)
+        await click_text(koreader_driver, "Cancel", exact=True)
+        await wait_for_dump(
+            koreader_driver,
+            lambda c: "Mark chapters as read or unread" not in c,
+            f"{action} dialog to close",
+            timeout=15,
+        )
+
+    await click_icon(koreader_driver, "appbar.menu")
+    await click_text(koreader_driver, "Sync read chapters")
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Nothing to sync" in c or "Synced " in c,
+        "chapter sync result",
+        timeout=30,
+    )
+    await tap_outside(koreader_driver)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Nothing to sync" not in c and "Synced " not in c,
+        "chapter sync message to close",
+        timeout=15,
+    )
+
+    for action in ("Resume", "Next Chapter"):
+        await click_icon(koreader_driver, "appbar.menu")
+        await click_text(koreader_driver, action)
+        await wait_for_dump(
+            koreader_driver,
+            lambda c: "Sadly, no next chapter available!" in c or "Resume reading with:" in c or "Next reading with:" in c,
+            f"{action} result",
+            timeout=15,
+        )
+        await tap_outside(koreader_driver)
+        await wait_for_dump(
+            koreader_driver,
+            lambda c: "Sadly, no next chapter available!" not in c and "Resume reading with:" not in c and "Next reading with:" not in c,
+            f"{action} message to close",
+            timeout=15,
+        )
+
+    for action, expected in (
+        ("Download unread chapters", "Amount of unread chapters"),
+        ("Download specific chapters", "Download the chapters matching"),
+    ):
+        await click_icon(koreader_driver, "appbar.menu")
+        await click_text(koreader_driver, action)
+        await wait_for_text(koreader_driver, expected, timeout=15)
+        await click_text(koreader_driver, "Cancel", exact=True)
+        await wait_for_dump(
+            koreader_driver,
+            lambda c: expected not in c,
+            f"{action} dialog to close",
+            timeout=15,
+        )
+
+    await click_icon(koreader_driver, "appbar.menu")
+    await click_text(koreader_driver, "Refresh")
+    await asyncio.sleep(0.5)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Refreshing chapters" not in c and "Chapter listing" in c,
+        "chapter menu refresh",
+        timeout=60,
+    )
+
+    chapters = await items_on_top(koreader_driver)
+    assert chapters
+    await click_node(koreader_driver, chapters[0], hold=2.5)
+    await click_text(koreader_driver, "Download")
+    await wait_for_text(koreader_driver, "Chapter downloaded", timeout=120)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(koreader_driver, lambda c: "Chapter downloaded" not in c, "download message to close", timeout=15)
+
+    await click_node(koreader_driver, chapters[0], hold=2.5)
+    await wait_for_dump(koreader_driver, lambda c: "Remove" in c and "Mark read" in c, "downloaded chapter menu", timeout=15)
+    await click_text(koreader_driver, "Remove")
+    await wait_for_text(koreader_driver, "Removed chapter", timeout=60)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(koreader_driver, lambda c: "Removed chapter" not in c, "remove message to close", timeout=15)
+
+    await click_node(koreader_driver, chapters[0], hold=2.5)
+    await click_text(koreader_driver, "Mark read")
+    await wait_for_dump(koreader_driver, lambda c: "Open" not in c, "mark read menu to close", timeout=15)
+    await click_node(koreader_driver, chapters[0], hold=2.5)
+    await wait_for_text(koreader_driver, "Mark unread", timeout=15)
+    await click_text(koreader_driver, "Mark unread")
+    await wait_for_dump(koreader_driver, lambda c: "Open" not in c, "mark unread menu to close", timeout=15)
+
+    await click_node(koreader_driver, chapters[0], hold=2.5)
+    await click_text(koreader_driver, "Refresh")
+    await wait_for_text(koreader_driver, "Chapter refreshed", timeout=120)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(koreader_driver, lambda c: "Chapter refreshed" not in c, "refresh message to close", timeout=15)
 
     await wait_for_dump(koreader_driver, lambda contents: "Chapter listing" in contents, "chapter listing", timeout=15)
     await click_icon(koreader_driver, "close")
