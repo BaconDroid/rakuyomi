@@ -114,12 +114,57 @@ async def tap_outside(driver: KOReaderDriver) -> None:
     driver.click_element(ui.Rect(x=1, y=1, width=2, height=2))
 
 
+async def clear_editable(driver: KOReaderDriver, timeout: float = 15.0) -> None:
+    editable = await wait_for_editable(driver, timeout=timeout)
+    await click_node(driver, editable)
+    driver.hotkey("ctrl", "a")
+    driver.press_key("backspace")
+
+
 async def fill_editable(driver: KOReaderDriver, text: str, timeout: float = 15.0) -> None:
     editable = await wait_for_editable(driver, timeout=timeout)
     await click_node(driver, editable)
     await asyncio.sleep(0.2)
     driver.type(text)
     await asyncio.sleep(0.1)
+
+
+async def items_on_top(driver: KOReaderDriver) -> list[dict[str, Any]]:
+    top = await top_window_tree(driver)
+    assert top is not None, "no visible window"
+    return ui.list_items(top)
+
+
+async def add_first_search_result_to_library(driver: KOReaderDriver, source_id: str, query: str) -> str:
+    await driver.install_source(source_id)
+    await driver.open_library_view()
+    await open_search(driver, query)
+    results = await items_on_top(driver)
+    assert results, "expected search results"
+    manga_title = results[0]["text"]
+    await click_node(driver, results[0], hold=2.5)
+    await click_text(driver, "Add to Library")
+    await driver.wait_for_event("manga_added_to_library", timeout=60)
+    await click_icon(driver, "close")
+    await driver.wait_for_event("library_view_shown", timeout=30)
+    return manga_title
+
+
+async def open_chapter_listing(
+    driver: KOReaderDriver,
+    source_id: str = "en.mangapill",
+    query: str = "houseki no kuni",
+) -> list[dict[str, Any]]:
+    await driver.install_source(source_id)
+    await driver.open_library_view()
+    await open_search(driver, query)
+    results = await items_on_top(driver)
+    assert results, "expected search results"
+    await click_node(driver, results[0])
+    await driver.wait_for_event("chapter_listing_shown", timeout=60)
+    chapters = await items_on_top(driver)
+    assert chapters, "expected chapters in listing"
+    return chapters
 
 
 async def open_search(driver: KOReaderDriver, query: str) -> None:

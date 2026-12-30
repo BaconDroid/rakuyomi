@@ -21,6 +21,8 @@ local BasicJobDialog = {
 function BasicJobDialog:new(o)
     o = self:extend(o)
     o.errors = {}
+    o.widget = nil
+    o.widget_closed = false
     return o
 end
 
@@ -35,15 +37,17 @@ local function overrideInfoMessageDismissHandler(widget, new_dismiss_handler)
     local originalOnTapClose = widget.onTapClose
     widget.onTapClose = function(messageSelf)
         new_dismiss_handler()
-
-        originalOnTapClose(messageSelf)
+        if originalOnTapClose then
+            originalOnTapClose(messageSelf)
+        end
     end
 
     local originalOnAnyKeyPressed = widget.onAnyKeyPressed
     widget.onAnyKeyPressed = function(messageSelf)
         new_dismiss_handler()
-
-        originalOnAnyKeyPressed(messageSelf)
+        if originalOnAnyKeyPressed then
+            originalOnAnyKeyPressed(messageSelf)
+        end
     end
 end
 
@@ -52,19 +56,16 @@ function BasicJobDialog:show()
 end
 
 function BasicJobDialog:updateProgress()
+    if self.is_finished then
+        return
+    end
     UIManager:unschedule(self.updateProgress)
 
     local state = self.job:poll()
 
     if state.type == 'PENDING' then
         local data = state.body
-        local wants_progress = data and (data.total or data.progress_max)
-        local is_progress = self.widget_type == 'progress'
-
-        if not self.widget or (wants_progress and not is_progress) then
-            if self.widget then
-                UIManager:close(self.widget)
-            end
+        if not self.widget or self.widget_closed then
             self:createWidget(data)
         end
 
@@ -80,37 +81,53 @@ function BasicJobDialog:updateProgress()
 end
 
 function BasicJobDialog:createWidget(data)
-    if data and (data.total or data.progress_max) then
-        local ProgressbarDialog = require("ui/widget/progressbardialog")
-        self.widget = ProgressbarDialog:new {
-            title = self.title or _("Processing..."),
-            progress_max = data.total or data.progress_max or 100,
-            on_cancel = function()
-                self:onCancellationRequested()
-            end
-        }
-        self.widget_type = 'progress'
-    else
-        self.widget = InfoMessage:new {
-            modal = false,
-            text = self.title or _("Processing..."),
-            dismissable = true,
-        }
-        overrideInfoMessageDismissHandler(self.widget, function()
-            self:onCancellationRequested()
-        end)
-        self.widget_type = 'info'
+    local title = self.title or _("Processing...")
+    local progress = self.format_progress and self.format_progress(data)
+    local text = progress and (title .. "\n\n" .. progress) or title
+    if self.cancellation_requested then
+        text = _("Waiting until cancelled...")
     end
-
-    UIManager:show(self.widget)
+    local widget
+    widget = InfoMessage:new {
+        modal = false,
+        text = text,
+        dismissable = true,
+    }
+    overrideInfoMessageDismissHandler(widget, function()
+        self.widget_closed = true
+        self:onCancellationRequested()
+    end)
+    self.widget = widget
+    self.widget_closed = false
+    self.widget_type = 'info'
+    UIManager:show(widget)
 end
 
 local function setWidgetText(widget, text)
     if not widget then return end
     if widget.setText then
         widget:setText(text)
-    elseif widget.setMessage then
+        return
+    end
+    if widget.setMessage then
         widget:setMessage(text)
+        return
+    end
+    local center = widget[1]
+    local movable = center and center[1]
+    local frame = movable and movable[1]
+    local group = frame and frame[1]
+    local text_widget = group and group[3]
+    if text_widget and text_widget.setText then
+        text_widget:setText(text)
+        local node = widget
+        while node do
+            if node.resetLayout then
+                node:resetLayout()
+            end
+            node = node[1]
+        end
+        UIManager:setDirty(widget, "ui")
     end
 end
 
@@ -118,15 +135,8 @@ function BasicJobDialog:updateWidget(data)
     if not self.widget then return end
 
     if self.cancellation_requested then
-        setWidgetText(self.widget, _("Waiting until cancelled…"))
+        setWidgetText(self.widget, _("Waiting until cancelled..."))
         return
-    end
-
-    if data and data.current and self.widget.reportProgress then
-        self.widget:reportProgress(data.current)
-        if self.widget.redrawProgressbarIfNeeded then
-            self.widget:redrawProgressbarIfNeeded()
-        end
     end
 
     if data and data.errors then
@@ -157,6 +167,7 @@ function BasicJobDialog:onJobFinished(state)
         UIManager:close(self.widget)
         self.widget = nil
     end
+    self.widget_closed = false
 
     if state.type == 'SUCCESS' then
         if state.body and type(state.body) == 'table' then
@@ -187,7 +198,7 @@ function BasicJobDialog:onCancellationRequested()
     self.job:requestCancellation()
     self.cancellation_requested = true
 
-    UIManager:nextTick(self.updateProgress, self)
+    UIManager:nextTick(function() self:updateProgress() end)
 end
 
 function BasicJobDialog:onDismiss()

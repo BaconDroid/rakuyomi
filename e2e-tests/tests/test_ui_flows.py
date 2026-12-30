@@ -6,17 +6,12 @@ from .ui_actions import (
     click_icon,
     click_node,
     click_text,
+    items_on_top,
     open_search,
     top_window_tree,
     wait_for_dump,
     wait_for_text,
 )
-
-
-async def items_on_top(driver: KOReaderDriver) -> list[dict[str, Any]]:
-    top = await top_window_tree(driver)
-    assert top is not None, "no visible window"
-    return ui.list_items(top)
 
 
 def items_per_row(items: list[dict[str, Any]]) -> list[int]:

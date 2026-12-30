@@ -1120,25 +1120,17 @@ function LibraryView:startCleaner(modeInvalid)
       ),
       ok_text = _("Clean"),
       ok_callback = function()
-        local ProgressbarDialog = require("ui/widget/progressbardialog")
-
-        local progressbar_dialog = ProgressbarDialog:new {
-          title = _("Deleting..."),
-          progress_max = #filenames
-        }
-        UIManager:show(progressbar_dialog)
-
         local failed = {}
         for i, filename in ipairs(filenames) do
           local response_f = Backend.removeFile(filename)
           if response_f.type == 'ERROR' then
             table.insert(failed, response_f.message)
           end
-          progressbar_dialog:reportProgress(i)
-          progressbar_dialog:redrawProgressbarIfNeeded()
+          if i % 10 == 0 then
+            logger.info("Cleaned", i, "of", #filenames)
+          end
         end
 
-        progressbar_dialog:close()
         if #failed > 0 then
           ErrorDialog:show(table.concat(failed, "\n"))
 
