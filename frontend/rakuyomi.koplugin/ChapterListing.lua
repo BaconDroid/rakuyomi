@@ -682,7 +682,7 @@ function ChapterListing:openMarkDialog(manga, read, callback)
               UIManager:show(InfoMessage:new { text = _("Marked") })
 
               if callback ~= nil then
-                callback(response.body)
+                callback(tonumber(response.body) or 0)
               end
             end)
           end,
