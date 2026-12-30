@@ -245,6 +245,14 @@ class KOReaderDriver:
 
         return ui_contents
 
+    async def open_reader_config(self, timeout: float = 15) -> None:
+        """
+        Opens the reader config menu and waits for the hook acknowledgement.
+        """
+        await self._send_ipc_command("open_reader_config")
+        event = await self.wait_for_event("reader_config_shown", timeout=timeout)
+        assert event["params"]["ok"], "reader config hook could not open the reader menu"
+
     async def install_source(self, source_id: str) -> None:
         """
         Installs a source in KOReader.
@@ -313,6 +321,10 @@ class KOReaderDriver:
     def press_key(self, key: str):
         self.activate_window()
         pyautogui.press(key)
+
+    def hotkey(self, *keys: str):
+        self.activate_window()
+        pyautogui.hotkey(*keys)
 
     def click_element(self, element_location, hold: float = 0.0):
         """

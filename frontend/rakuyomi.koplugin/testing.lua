@@ -131,17 +131,61 @@ end
 
 function Testing:periodicallyReadIPC()
   UIManager:scheduleIn(0.1, function()
-    local data = self:_readNonBlockingFromIPC()
-    if data then
-      local success, decoded = pcall(rapidjson.decode, data)
-      if success and decoded then
-        if type(decoded) ~= "table" or type(decoded.type) ~= "string" then
-          logger.warn("Invalid IPC message format")
-          return self:periodicallyReadIPC()
-        end
+    self.ipc_buffer = self.ipc_buffer or ""
+    self.ipc_buffer = self.ipc_buffer .. (self:_readNonBlockingFromIPC() or "")
+    while true do
+      local newline = self.ipc_buffer:find("\n", 1, true)
+      if not newline then
+        break
+      end
+      local data = self.ipc_buffer:sub(1, newline - 1)
+      self.ipc_buffer = self.ipc_buffer:sub(newline + 1)
+      self:_handleIPCData(data)
+    end
+    self:periodicallyReadIPC()
+  end)
+end
 
-        local commands = {
+function Testing:_handleIPCData(data)
+  local success, decoded = pcall(rapidjson.decode, data)
+  if success and decoded then
+    if type(decoded) ~= "table" or type(decoded.type) ~= "string" then
+      logger.warn("Invalid IPC message format")
+      return
+    end
+
+    local commands = {
           dump_ui = function() self:dumpVisibleUI() end,
+          set_offline = function()
+            local NetworkMgr = require("ui/network/manager")
+            if not self._network_originals then
+              self._network_originals = {
+                isConnected = NetworkMgr.isConnected,
+                beforeWifiAction = NetworkMgr.beforeWifiAction,
+              }
+            end
+            NetworkMgr.isConnected = function() return false end
+            NetworkMgr.beforeWifiAction = function(_, callback) callback() return false end
+          end,
+          set_online = function()
+            local NetworkMgr = require("ui/network/manager")
+            if self._network_originals then
+              NetworkMgr.isConnected = self._network_originals.isConnected
+              NetworkMgr.beforeWifiAction = self._network_originals.beforeWifiAction
+              self._network_originals = nil
+            end
+          end,
+          open_reader_config = function()
+            local ReaderUI = require("apps/reader/readerui")
+            local Event = require("ui/event")
+            if not ReaderUI.instance then
+              logger.warn("open_reader_config: no ReaderUI instance")
+              self:emitEvent("reader_config_shown", { ok = false })
+              return
+            end
+            ReaderUI.instance:handleEvent(Event:new("ShowConfigMenu"))
+            self:emitEvent("reader_config_shown", { ok = true })
+          end,
           install_source = function()
             local Backend = require("Backend")
             local source_id = decoded.params.source_id
@@ -199,12 +243,9 @@ function Testing:periodicallyReadIPC()
         else
           logger.warn("Unknown command type:", decoded.type)
         end
-      else
-        logger.warn("Failed to decode IPC message:", data)
-      end
+    else
+      logger.warn("Failed to decode IPC message:", data)
     end
-    self:periodicallyReadIPC()
-  end)
 end
 
 function Testing:_readNonBlockingFromIPC()

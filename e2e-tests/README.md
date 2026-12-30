@@ -44,11 +44,11 @@ DISPLAY=:99 poetry run pytest -s
 `tests/test_ui_flows.py` and `tests/test_ui_screens.py` drive the same KOReader
 instance without an LLM: they parse the UI dump (`tests/ui.py`), click widgets
 by their text or icon (`tests/ui_actions.py`), and wait on the plugin's
-testing events. `test_ui_screens.py` opens the library menu screens and dialogs
-(Cleaner, Playlists, source lists, Languages, Installed/Available sources,
-Settings, Tracking, Task manager, System resources, search result and chapter
-menus), clicks their primary controls, and asserts the visible content. They run
-by default, with no API keys needed:
+testing events. `test_ui_flows.py` covers the core search/library/reading flows,
+while `test_ui_screens.py` covers the library menu screens and the larger
+deterministic flows: source management, playlists, settings, task manager,
+search/chapter menus, chapter actions, offline/error recovery and the reader
+chapter popup. They run by default, with no API keys needed:
 
 ```sh
 poetry run pytest
