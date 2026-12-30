@@ -597,15 +597,43 @@ async def test_chapter_listing_actions(koreader_driver: KOReaderDriver):
     chapters = await items_on_top(koreader_driver)
     assert chapters
 
+    context_labels = ("Open", "Refresh", "Mark read", "Download")
     await click_node(koreader_driver, chapters[0], hold=2.5)
-    await wait_for_text(koreader_driver, "Mark read", timeout=15)
+    contents = await wait_for_dump(
+        koreader_driver,
+        lambda c: all(label in c for label in context_labels),
+        "chapter context menu options",
+        timeout=15,
+    )
+    for label in context_labels:
+        assert label in contents, f"missing chapter context action {label!r}"
     await tap_outside(koreader_driver)
-    await wait_for_dump(koreader_driver, lambda c: "Mark read" not in c, "chapter context menu to close", timeout=15)
+    await wait_for_dump(koreader_driver, lambda c: "Open" not in c, "chapter context menu to close", timeout=15)
 
+    menu_labels = (
+        "Add to Library",
+        "Refresh",
+        "Details",
+        "Tracking",
+        "Mark read",
+        "Mark unread",
+        "Sync read chapters",
+        "Resume",
+        "Next Chapter",
+        "Download unread chapters",
+        "Download specific chapters",
+    )
     await click_icon(koreader_driver, "appbar.menu")
-    await wait_for_text(koreader_driver, "Refresh", timeout=15)
+    contents = await wait_for_dump(
+        koreader_driver,
+        lambda c: all(label in c for label in menu_labels),
+        "chapter menu options",
+        timeout=15,
+    )
+    for label in menu_labels:
+        assert label in contents, f"missing chapter menu action {label!r}"
     await tap_outside(koreader_driver)
-    await wait_for_dump(koreader_driver, lambda c: "Refresh" not in c, "chapter menu to close", timeout=15)
+    await wait_for_dump(koreader_driver, lambda c: "Add to Library" not in c, "chapter menu to close", timeout=15)
 
     await wait_for_dump(koreader_driver, lambda contents: "Chapter listing" in contents, "chapter listing", timeout=15)
     await click_icon(koreader_driver, "close")
