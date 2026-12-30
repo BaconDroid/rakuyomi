@@ -1,3 +1,10 @@
+## [1.50.4](https://github.com/BaconDroid/rakuyomi/compare/v1.50.3...v1.50.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* **frontend:** bound language labels in source listings ([1f6721b](https://github.com/BaconDroid/rakuyomi/commit/1f6721ba6c1ed788b7320d36cdab9b280ee3b9ae))
+
 ## [1.50.3](https://github.com/BaconDroid/rakuyomi/compare/v1.50.2...v1.50.3) (2026-12-29)
 
 
