@@ -21,6 +21,21 @@ async def items_on_top(driver: KOReaderDriver) -> list[dict[str, Any]]:
     return ui.list_items(top)
 
 
+async def add_first_search_result_to_library(driver: KOReaderDriver, source_id: str, query: str) -> str:
+    await driver.install_source(source_id)
+    await driver.open_library_view()
+    await open_search(driver, query)
+    results = await items_on_top(driver)
+    assert results, "expected search results"
+    manga_title = results[0]["text"]
+    await click_node(driver, results[0], hold=2.5)
+    await click_text(driver, "Add to Library")
+    await driver.wait_for_event("manga_added_to_library", timeout=60)
+    await click_icon(driver, "close")
+    await driver.wait_for_event("library_view_shown", timeout=30)
+    return manga_title
+
+
 async def open_library_menu(driver: KOReaderDriver) -> None:
     await click_icon(driver, "appbar.settings")
     await driver.wait_for_event("library_view_menu_opened", timeout=15)
@@ -216,6 +231,23 @@ async def test_add_to_playlist_flow(koreader_driver: KOReaderDriver):
     await koreader_driver.wait_for_event("library_view_shown", timeout=30)
     contents = await wait_for_text(koreader_driver, manga_title, timeout=30)
     assert manga_title in contents
+
+    items = await items_on_top(koreader_driver)
+    item = next((it for it in items if it.get("text") == manga_title), None)
+    assert item is not None, f"{manga_title!r} missing from playlist"
+    await click_node(koreader_driver, item, hold=2.5)
+    menu = await wait_for_text(koreader_driver, "Remove from Playlist", timeout=15)
+    assert "Remove from Library" not in menu
+    await click_text(koreader_driver, "Remove from Playlist")
+    await wait_for_text(koreader_driver, "Do you want to remove", timeout=15)
+    await click_text(koreader_driver, "Remove", exact=True)
+    await koreader_driver.wait_for_event("library_view_shown", timeout=30)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: manga_title not in c and "No mangas found in library" in c,
+        "playlist item removal",
+        timeout=30,
+    )
 
 
 async def test_playlist_lifecycle(koreader_driver: KOReaderDriver):
@@ -423,6 +455,134 @@ async def test_search_result_context_menu(koreader_driver: KOReaderDriver):
     await wait_for_text(koreader_driver, "No playlists yet.", timeout=15)
     await tap_outside(koreader_driver)
     await wait_for_dump(koreader_driver, lambda c: "No playlists yet." not in c, "playlist dialog to close", timeout=15)
+
+
+async def test_library_context_menu_actions(koreader_driver: KOReaderDriver):
+    manga_title = await add_first_search_result_to_library(
+        koreader_driver, "en.mangapill", "houseki no kuni"
+    )
+    items = await items_on_top(koreader_driver)
+    item = next((it for it in items if it.get("text") == manga_title), None)
+    assert item is not None, f"{manga_title!r} not in library listing"
+
+    await click_node(koreader_driver, item, hold=2.5)
+    contents = await wait_for_text(koreader_driver, "Continue Reading", timeout=15)
+    for label in (
+        "Continue Reading",
+        "Details",
+        "Refresh",
+        "Mark read",
+        "Mark unread",
+        "Tracking",
+        "Add to Playlist",
+        "Set reading status",
+        "Sync read chapters",
+        "Remove from Library",
+    ):
+        assert label in contents, f"missing context menu action {label!r}"
+
+    await click_text(koreader_driver, "Details")
+    await wait_for_text(koreader_driver, "Source: ", timeout=60)
+    await click_icon(koreader_driver, "close")
+    await koreader_driver.wait_for_event("library_view_shown", timeout=30)
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Mark read")
+    await wait_for_text(koreader_driver, "Mark chapters as read or unread", timeout=15)
+    await click_text(koreader_driver, "Mark", exact=True)
+    await wait_for_text(koreader_driver, "Marked", timeout=30)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Marked" not in c and "Mark chapters as read or unread" not in c,
+        "mark read message to close",
+        timeout=15,
+    )
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Mark unread")
+    await wait_for_text(koreader_driver, "Mark chapters as read or unread", timeout=15)
+    await click_text(koreader_driver, "Cancel", exact=True)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Mark chapters as read or unread" not in c,
+        "mark unread dialog to close",
+        timeout=15,
+    )
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Tracking")
+    await wait_for_text(koreader_driver, "Select Tracking Service", timeout=15)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Select Tracking Service" not in c,
+        "tracking service dialog to close",
+        timeout=15,
+    )
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Add to Playlist")
+    await wait_for_text(koreader_driver, "No playlists yet.", timeout=15)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "No playlists yet." not in c,
+        "playlist dialog to close",
+        timeout=15,
+    )
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Set reading status")
+    await wait_for_text(koreader_driver, "Reading Status", timeout=15)
+    await click_text(koreader_driver, "Completed", exact=True)
+    await wait_for_text(koreader_driver, "Status set to", timeout=15)
+    await tap_outside(koreader_driver)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Status set to" not in c,
+        "status message to close",
+        timeout=15,
+    )
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Sync read chapters")
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Nothing to sync" in c or "Synced " in c,
+        "sync read chapters result",
+        timeout=30,
+    )
+    await tap_outside(koreader_driver)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "Nothing to sync" not in c and "Synced " not in c,
+        "sync message to close",
+        timeout=15,
+    )
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Refresh")
+    await wait_for_text(koreader_driver, "Refreshed manga", timeout=60)
+    await tap_outside(koreader_driver)
+    await koreader_driver.wait_for_event("library_view_shown", timeout=30)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: manga_title in c,
+        "library listing after refresh",
+        timeout=30,
+    )
+
+    await click_text(koreader_driver, manga_title, exact=True, hold=2.5)
+    await click_text(koreader_driver, "Remove from Library")
+    await wait_for_text(koreader_driver, "Do you want to remove", timeout=15)
+    await click_text(koreader_driver, "Remove", exact=True)
+    await wait_for_dump(
+        koreader_driver,
+        lambda c: "No mangas found in library" in c and manga_title not in c,
+        "library item removal",
+        timeout=30,
+    )
 
 
 async def test_chapter_listing_actions(koreader_driver: KOReaderDriver):

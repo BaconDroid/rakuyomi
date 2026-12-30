@@ -50,6 +50,7 @@ class KOReaderDriver:
         self.ipc_socket_path = "/tmp/rakuyomi_testing_ipc.sock"
         self.reader = None
         self.writer = None
+        self._pending_events: list[dict] = []
 
     async def __aenter__(self):
         """Context manager enter - starts the KOReader process."""
@@ -231,6 +232,9 @@ class KOReaderDriver:
     async def request_ui_contents(self, timeout: float = 15) -> str:
         """Requests and returns the current UI contents."""
         start = datetime.now()
+        self._pending_events = [
+            event for event in self._pending_events if event.get('type') != 'ui_contents'
+        ]
         await self._send_ipc_command("dump_ui")
 
         event = await self.wait_for_event('ui_contents', timeout=timeout)
@@ -350,6 +354,9 @@ class KOReaderDriver:
 
         if not self.reader:
             raise RuntimeError("No IPC connection available")
+        for index, message in enumerate(self._pending_events):
+            if message.get('type') == event_type:
+                return self._pending_events.pop(index)
 
         try:
             async with asyncio.timeout(timeout):
@@ -358,11 +365,12 @@ class KOReaderDriver:
 
                     try:
                         json_message = json.loads(line)
-                        if json_message.get('type') == event_type:
-                            return json_message
                     except:
                         logger.debug(f'Couldn\'t parse line: "{line}"')
                         continue
+                    if json_message.get('type') == event_type:
+                        return json_message
+                    self._pending_events.append(json_message)
         except TimeoutError:
             raise TimeoutError(f"Timeout waiting for event: {event_type}")
 
