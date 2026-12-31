@@ -52,6 +52,7 @@ function BasicJobDialog:show()
 end
 
 function BasicJobDialog:updateProgress()
+    if self.is_finished then return end
     UIManager:unschedule(self.updateProgress)
 
     local state = self.job:poll()

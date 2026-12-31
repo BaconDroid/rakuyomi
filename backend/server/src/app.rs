@@ -354,18 +354,19 @@ pub async fn serve(
     shutdown: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Result<()> {
     let app = build_router(state);
-    let shutdown_fut = shutdown.map(|rx| async move {
-        let _ = rx.await;
-    });
-    match (listener, shutdown_fut) {
-        (ResolvedListener::Tcp(l), Some(s)) => {
-            axum::serve(l, app).with_graceful_shutdown(s).await?
+    let shutdown = async move {
+        match shutdown {
+            Some(rx) => {
+                let _ = rx.await;
+            }
+            None => std::future::pending::<()>().await,
         }
-        (ResolvedListener::Tcp(l), None) => axum::serve(l, app).await?,
-        (ResolvedListener::Unix(l, _), Some(s)) => {
-            axum::serve(l, app).with_graceful_shutdown(s).await?
+    };
+    match listener {
+        ResolvedListener::Tcp(l) => axum::serve(l, app).with_graceful_shutdown(shutdown).await?,
+        ResolvedListener::Unix(l, _) => {
+            axum::serve(l, app).with_graceful_shutdown(shutdown).await?
         }
-        (ResolvedListener::Unix(l, _), None) => axum::serve(l, app).await?,
     }
     Ok(())
 }

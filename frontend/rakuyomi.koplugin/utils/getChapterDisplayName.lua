@@ -16,5 +16,4 @@ local function getChapterDisplayName(chapter)
   return table.concat(parts)
 end
 
-
 return getChapterDisplayName

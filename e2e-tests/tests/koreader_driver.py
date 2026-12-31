@@ -22,8 +22,27 @@ T = TypeVar('T', bound=BaseModel)
 
 WindowFrame = namedtuple('WindowFrame', ['left', 'top', 'right', 'bottom'])
 
+
+def pids_for_home(koreader_home: Path) -> list[int]:
+    marker = f"KO_HOME={koreader_home}".encode()
+    pids: list[int] = []
+    proc = Path('/proc')
+    if not proc.is_dir():
+        return pids
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            environ = (entry / 'environ').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if marker in environ:
+            pids.append(int(entry.name))
+    return pids
+
 class KOReaderDriver:
-    def __init__(self, agent: Agent, koreader_home: Path):
+    def __init__(self, agent: Agent | None, koreader_home: Path):
+        """Store the optional LLM agent and the per-test KOReader home."""
         self.agent = agent
         self.koreader_home = koreader_home
         self.rakuyomi_home = koreader_home / 'rakuyomi'
@@ -31,6 +50,7 @@ class KOReaderDriver:
         self.ipc_socket_path = "/tmp/rakuyomi_testing_ipc.sock"
         self.reader = None
         self.writer = None
+        self._pending_events: list[dict] = []
 
     async def __aenter__(self):
         """Context manager enter - starts the KOReader process."""
@@ -68,9 +88,11 @@ class KOReaderDriver:
         with open(self.rakuyomi_home / "settings.json", "w") as f:
             json.dump(settings, f, indent=2)
 
+        self.log_lines: list[str] = []
         self.process = await asyncio.create_subprocess_exec(
             'dev',
-            stdout=sys.stderr,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
             env={
                 **os.environ,
                 'RAKUYOMI_IS_TESTING': '1',
@@ -78,6 +100,10 @@ class KOReaderDriver:
             },
             process_group=0
         )
+        self._log_tasks = [
+            asyncio.create_task(self._drain_log(self.process.stdout)),
+            asyncio.create_task(self._drain_log(self.process.stderr)),
+        ]
 
         # Wait for KOReader to connect via IPC
         try:
@@ -126,10 +152,54 @@ class KOReaderDriver:
 
         await self._stop_process()
 
+    async def _drain_log(self, stream):
+        while True:
+            line = await stream.readline()
+            if not line:
+                break
+            text = line.decode(errors='replace').rstrip('\n')
+            self.log_lines.append(text)
+            sys.stderr.write(text + '\n')
+            sys.stderr.flush()
+
+    def lua_errors(self) -> list[str]:
+        errors: list[str] = []
+        seen: set[int] = set()
+        for index, line in enumerate(self.log_lines):
+            if (
+                'error in wrapped function' in line
+                or 'Error handling command' in line
+                or 'stack traceback:' in line
+            ):
+                end = min(len(self.log_lines), index + 12)
+                for context_index in range(max(0, index - 1), end):
+                    if context_index not in seen:
+                        seen.add(context_index)
+                        errors.append(self.log_lines[context_index])
+        return errors
+
+    def assert_no_lua_errors(self) -> None:
+        errors = self.lua_errors()
+        assert not errors, 'Lua errors logged:\n' + '\n'.join(errors[-40:])
+
     async def _stop_process(self):
         if hasattr(self, 'process') and self.process:
-            os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
-            await self.process.communicate()
+            try:
+                os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        for pid in pids_for_home(self.koreader_home):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if hasattr(self, 'process') and self.process:
+            try:
+                await asyncio.wait_for(self.process.wait(), 5)
+            except TimeoutError:
+                logger.warning('Timed out waiting for KOReader process to exit')
+        for task in getattr(self, '_log_tasks', []):
+            task.cancel()
 
     async def _handle_ipc_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         """Handles new IPC connections."""
@@ -159,9 +229,12 @@ class KOReaderDriver:
 
         await self.wait_for_event('library_view_shown')
 
-    async def request_ui_contents(self, timeout=15) -> str:
+    async def request_ui_contents(self, timeout: float = 15) -> str:
         """Requests and returns the current UI contents."""
         start = datetime.now()
+        self._pending_events = [
+            event for event in self._pending_events if event.get('type') != 'ui_contents'
+        ]
         await self._send_ipc_command("dump_ui")
 
         event = await self.wait_for_event('ui_contents', timeout=timeout)
@@ -171,6 +244,14 @@ class KOReaderDriver:
         logger.info(f'Requested UI contents in {duration.total_seconds()}s, hash is {hashlib.sha256(ui_contents.encode()).hexdigest()}')
 
         return ui_contents
+
+    async def open_reader_config(self, timeout: float = 15) -> None:
+        """
+        Opens the reader config menu and waits for the hook acknowledgement.
+        """
+        await self._send_ipc_command("open_reader_config")
+        event = await self.wait_for_event("reader_config_shown", timeout=timeout)
+        assert event["params"]["ok"], "reader config hook could not open the reader menu"
 
     async def install_source(self, source_id: str) -> None:
         """
@@ -217,6 +298,9 @@ class KOReaderDriver:
         """
         ui_contents = await self.request_ui_contents(timeout=timeout)
 
+        if self.agent is None:
+            self.agent = Agent()
+
         return self.agent.query(
             ui_contents=ui_contents,
             query=query,
@@ -237,6 +321,10 @@ class KOReaderDriver:
     def press_key(self, key: str):
         self.activate_window()
         pyautogui.press(key)
+
+    def hotkey(self, *keys: str):
+        self.activate_window()
+        pyautogui.hotkey(*keys)
 
     def click_element(self, element_location, hold: float = 0.0):
         """
@@ -278,6 +366,9 @@ class KOReaderDriver:
 
         if not self.reader:
             raise RuntimeError("No IPC connection available")
+        for index, message in enumerate(self._pending_events):
+            if message.get('type') == event_type:
+                return self._pending_events.pop(index)
 
         try:
             async with asyncio.timeout(timeout):
@@ -286,11 +377,12 @@ class KOReaderDriver:
 
                     try:
                         json_message = json.loads(line)
-                        if json_message.get('type') == event_type:
-                            return json_message
                     except:
                         logger.debug(f'Couldn\'t parse line: "{line}"')
                         continue
+                    if json_message.get('type') == event_type:
+                        return json_message
+                    self._pending_events.append(json_message)
         except TimeoutError:
             raise TimeoutError(f"Timeout waiting for event: {event_type}")
 

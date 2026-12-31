@@ -49,3 +49,13 @@ After installing the recommended extensions, another prompt will show up - askin
 - `remote-ssh`: opens an interactive SSH session to the remote KOReader at `REMOTE_KOREADER_HOST`, port `REMOTE_KOREADER_SSH_PORT`, forwarding any arguments.
 - `test-frontend`: runs the Lua frontend tests with `busted`.
 - `test-e2e`: installs the e2e test dependencies and runs `pytest` against a real KOReader instance. See `e2e-tests/README.md` for the requirements.
+
+Direct backend checks from the repository root:
+
+```sh
+cd backend && cargo fmt --check
+cd backend && cargo clippy -p shared -p server -p wasm_shared --all-targets -- -D warnings
+cd backend && cargo test -p shared --lib
+cd backend && cargo test -p server --lib
+cd backend && cargo check -p server --features ffi
+```

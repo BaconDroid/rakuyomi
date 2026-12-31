@@ -3,6 +3,7 @@ use crate::{
     database::Database,
     model::{Manga, MangaId, MangaInformation, MangaState, SourceInformation},
     settings::{SearchViewMode, Settings},
+    source::Source,
     source_collection::SourceCollection,
 };
 use futures::{stream, StreamExt};
@@ -15,6 +16,15 @@ use unicode_normalization::UnicodeNormalization;
 const CONCURRENT_SEARCH_REQUESTS: usize = 5;
 const CONCURRENT_POSTER_DOWNLOADS: usize = 4;
 const POSTER_DOWNLOAD_TIMEOUT_SECS: u64 = 10;
+const POSTER_PHASE_BUDGET_SECS: u64 = 40;
+
+type SourceResult = (
+    SourceInformation,
+    Vec<MangaInformation>,
+    Option<SearchError>,
+    bool,
+    Source,
+);
 
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct SearchError {
@@ -34,24 +44,23 @@ pub async fn search_mangas(
     page: i32,
     seconds: u64,
 ) -> Result<(Vec<Manga>, Vec<SearchError>, bool), Error> {
+    // FIXME this looks awful
     let query = &query;
 
+    // FIXME this kinda of works because cloning a source is cheap
+    // (it has internal mutability yadda yadda).
+    // we can't keep `source_collection` alive across async await points
+    // because lifetimes fuckery
     let sources = source_collection
         .sources()
         .into_iter()
         .cloned()
         .collect::<Vec<_>>();
 
-    let source_results: Vec<(
-        SourceInformation,
-        Vec<MangaInformation>,
-        Option<SearchError>,
-        bool,
-    )> = stream::iter(sources)
+    let source_results: Vec<SourceResult> = stream::iter(sources)
         .map(|source| {
             let cancellation_token = cancellation_token.clone();
             let query = query.to_string();
-            let chapter_storage = chapter_storage.clone();
 
             async move {
                 if exclude
@@ -60,7 +69,7 @@ pub async fn search_mangas(
                     .unwrap_or(false)
                 {
                     let source_info = source.manifest().into();
-                    return (source_info, vec![], None, false);
+                    return (source_info, vec![], None, false, source);
                 }
 
                 let token = cancellation_token.child_token();
@@ -109,54 +118,55 @@ pub async fn search_mangas(
                         }
                     };
 
+                // Write through to the database
                 let _ = db
                     .upsert_cached_manga_information(&manga_informations)
                     .await;
 
-                if settings.search_view_mode != SearchViewMode::Base {
-                    let poster_items: Vec<(MangaId, url::Url)> = manga_informations
-                        .iter()
-                        .filter_map(|info| {
-                            info.cover_url
-                                .as_ref()
-                                .map(|url| (info.id.clone(), url.clone()))
-                        })
-                        .collect();
-                    stream::iter(poster_items)
-                        .map(|(id, url)| {
-                            let chapter_storage = chapter_storage.clone();
-                            let source = source.clone();
-                            let token = token.clone();
-                            async move {
-                                let _ = timeout(
-                                    Duration::from_secs(POSTER_DOWNLOAD_TIMEOUT_SECS),
-                                    chapter_storage.cached_poster(&token, &id, || {
-                                        source.get_image_request(url.clone(), None)
-                                    }),
-                                )
-                                .await;
-                            }
-                        })
-                        .buffered(CONCURRENT_POSTER_DOWNLOADS)
-                        .collect::<Vec<_>>()
-                        .await;
-                }
-
-                (
-                    source.manifest().into(),
-                    manga_informations,
-                    error,
-                    has_next,
-                )
+                let source_info = source.manifest().into();
+                (source_info, manga_informations, error, has_next, source)
             }
         })
         .buffered(CONCURRENT_SEARCH_REQUESTS)
         .collect::<Vec<_>>()
         .await;
 
+    if settings.search_view_mode != SearchViewMode::Base {
+        let poster_items: Vec<(Source, MangaId, url::Url)> = source_results
+            .iter()
+            .flat_map(|(_, mangas, _, _, source)| {
+                mangas.iter().filter_map(|info| {
+                    info.cover_url
+                        .as_ref()
+                        .map(|url| (source.clone(), info.id.clone(), url.clone()))
+                })
+            })
+            .collect();
+        let _ = timeout(
+            Duration::from_secs(POSTER_PHASE_BUDGET_SECS),
+            stream::iter(poster_items).for_each_concurrent(
+                CONCURRENT_POSTER_DOWNLOADS,
+                |(source, id, url)| {
+                    let chapter_storage = chapter_storage.clone();
+                    let token = cancellation_token.clone();
+                    async move {
+                        let _ = timeout(
+                            Duration::from_secs(POSTER_DOWNLOAD_TIMEOUT_SECS),
+                            chapter_storage.cached_poster(&token, &id, || {
+                                source.get_image_request(url.clone(), None)
+                            }),
+                        )
+                        .await;
+                    }
+                },
+            ),
+        )
+        .await;
+    }
+
     let mut errors: Vec<SearchError> = vec![];
     let mut has_next_page = false;
-    for (_, _, error, has_next) in &source_results {
+    for (_, _, error, has_next, _) in &source_results {
         if let Some(error) = error {
             errors.push(SearchError {
                 source_id: error.source_id.clone(),
@@ -170,7 +180,7 @@ pub async fn search_mangas(
 
     let all_manga_ids: Vec<MangaId> = source_results
         .iter()
-        .flat_map(|(_, mangas, _, _)| mangas.iter().map(|manga| manga.id.clone()))
+        .flat_map(|(_, mangas, _, _, _)| mangas.iter().map(|manga| manga.id.clone()))
         .collect();
     let unread_counts_map = db
         .fetch_unread_chapter_counts_minimal(&all_manga_ids)
@@ -178,7 +188,7 @@ pub async fn search_mangas(
         .unwrap_or_default();
 
     let mut mangas: Vec<Manga> = Vec::new();
-    for (source_information, manga_informations, _, _) in source_results {
+    for (source_information, manga_informations, _, _, _) in source_results {
         for manga in manga_informations {
             let (unread_count, last_read, in_library) = unread_counts_map
                 .get(&manga.id)

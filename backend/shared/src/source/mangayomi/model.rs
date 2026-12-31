@@ -41,18 +41,16 @@ impl ExtensionMeta {
             lang: str_field(value, "lang"),
             base_url: str_field(value, "baseUrl"),
             version: str_field(value, "version"),
-            source_code_url: match value.get("sourceCodeUrl") {
-                Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
-                _ => None,
-            },
-            item_type: match value.get("itemType") {
-                Some(Value::Number(n)) => n.as_u64().map(|n| n as u8).unwrap_or(0),
-                _ => 0,
-            },
-            source_code_language: match value.get("sourceCodeLanguage") {
-                Some(Value::Number(n)) => n.as_u64().map(|n| n as u8).unwrap_or(0),
-                _ => 0,
-            },
+            source_code_url: value
+                .get("sourceCodeUrl")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            item_type: value.get("itemType").and_then(Value::as_u64).unwrap_or(0) as u8,
+            source_code_language: value
+                .get("sourceCodeLanguage")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u8,
         }
     }
 }
@@ -82,8 +80,8 @@ fn resolve_url(base_url: &str, url: &str) -> Option<Url> {
     if url.is_empty() {
         return None;
     }
-    if Url::parse(url).is_ok() {
-        return Url::parse(url).ok();
+    if let Ok(url) = Url::parse(url) {
+        return Some(url);
     }
     let base = base_url.trim_end_matches('/');
     let path = url.trim_start_matches('/');

@@ -264,7 +264,6 @@ function TrackingSettings:init()
     end
   end
 
-
   self.username_widgets = {}
 
   self.dimen = Geom:new {

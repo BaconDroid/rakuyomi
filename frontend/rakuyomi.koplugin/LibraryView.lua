@@ -633,7 +633,7 @@ function LibraryView:_handleContinueReading(manga)
       return
     end
 
-    local _, _, chapters = chapterLanguages.load(chapter_results, manga.source.id, manga.id)
+    local chapters = select(3, chapterLanguages.load(chapter_results, manga.source.id, manga.id))
 
     local chapter_to_open = findLastRead(chapters)
     if not chapter_to_open then
@@ -982,7 +982,8 @@ function LibraryView:openSettingsSearchDialog()
   local format_languages = require("utils/formatLanguages")
   for __, source_information in ipairs(response.body) do
     local name = source_information.name
-    local languages_text = format_languages(source_information.languages)
+    local languages_text = source_information.languages
+        and format_languages(source_information.languages, #source_information.languages)
     if languages_text then
       name = name .. " (" .. languages_text .. ")"
     end
@@ -1119,25 +1120,17 @@ function LibraryView:startCleaner(modeInvalid)
       ),
       ok_text = _("Clean"),
       ok_callback = function()
-        local ProgressbarDialog = require("ui/widget/progressbardialog")
-
-        local progressbar_dialog = ProgressbarDialog:new {
-          title = _("Deleting..."),
-          progress_max = #filenames
-        }
-        UIManager:show(progressbar_dialog)
-
         local failed = {}
         for i, filename in ipairs(filenames) do
           local response_f = Backend.removeFile(filename)
           if response_f.type == 'ERROR' then
             table.insert(failed, response_f.message)
           end
-          progressbar_dialog:reportProgress(i)
-          progressbar_dialog:redrawProgressbarIfNeeded()
+          if i % 10 == 0 then
+            logger.info("Cleaned", i, "of", #filenames)
+          end
         end
 
-        progressbar_dialog:close()
         if #failed > 0 then
           ErrorDialog:show(table.concat(failed, "\n"))
 

@@ -403,12 +403,14 @@ fn host_fetch(ctx: Ctx<'_>, url: String, init_json: String) -> rquickjs::Result<
     do_fetch(url, &init_json).map_err(|e| Exception::throw_message(&ctx, &format!("{:#}", e)))
 }
 
+fn worker_client() -> Result<reqwest::Client> {
+    crate::tls::shared_client(Duration::from_secs(60), None, None)
+        .context("failed to build HTTP client")
+}
+
 fn do_fetch(url: String, init_json: &str) -> Result<String> {
     let init: Value = serde_json::from_str(init_json).unwrap_or(Value::Null);
-    let client = crate::tls::client_builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .context("failed to build HTTP client")?;
+    let client = worker_client()?;
 
     let method = init
         .get("method")

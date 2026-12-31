@@ -384,14 +384,6 @@ impl std::fmt::Debug for WasmStore {
     }
 }
 impl WasmStore {
-    #[cfg(all(not(feature = "ffi"), feature = "all"))]
-    fn build_http_client() -> reqwest::Client {
-        crate::tls::client_builder()
-            .timeout(std::time::Duration::from_secs(60))
-            .build()
-            .expect("failed to build HTTP client")
-    }
-
     pub fn default(source_settings: SourceSettings) -> Self {
         Self {
             id: String::new(),
@@ -405,7 +397,8 @@ impl WasmStore {
             std_descriptors: HashMap::new(),
             std_strs_encode: HashSet::new(),
             #[cfg(all(not(feature = "ffi"), feature = "all"))]
-            http_client: Self::build_http_client(),
+            http_client: crate::tls::shared_client(std::time::Duration::from_secs(60), None, None)
+                .expect("failed to build HTTP client"),
             requests: HashMap::new(),
             rate_limit: None,
 
@@ -600,6 +593,18 @@ impl WasmStore {
     }
     pub fn get_mut_canvas(&mut self, descriptor: usize) -> Option<&mut Canvas> {
         self.canvass.get_mut(&descriptor)
+    }
+    /// Returns the canvas and image data for the given descriptors, or `None`
+    /// when either descriptor is missing.
+    pub fn get_mut_canvas_with_image(
+        &mut self,
+        canvas_descriptor: usize,
+        image_descriptor: usize,
+    ) -> Option<(&mut Canvas, &ImageData)> {
+        Some((
+            self.canvass.get_mut(&canvas_descriptor)?,
+            self.images.get(&image_descriptor)?,
+        ))
     }
     pub fn create_image(&mut self, data: &[u8]) -> Option<usize> {
         // `Some(Err(_))` means the fast decoder recognized the format but

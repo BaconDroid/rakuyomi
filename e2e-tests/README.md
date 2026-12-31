@@ -15,7 +15,8 @@ display.
   waits for the IPC socket, so `nix` and the devenv shell (for `dev` and
   `poetry`) need to be available.
 - **An X display.** `xvfb-run` works headless; in practice a manual Xvfb
-  wrapper was more reliable.
+  wrapper with openbox was more reliable (ensure `~/.Xauthority` exists for
+  pyautogui, an empty file is enough).
 
 ## Running
 
@@ -27,9 +28,40 @@ poetry install --no-root
 xvfb-run -a poetry run pytest
 ```
 
+Manual headless setup when `xvfb-run` has auth issues:
+
+```sh
+Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp &
+DISPLAY=:99 openbox &
+touch ~/.Xauthority
+DISPLAY=:99 poetry run pytest -s
+```
+
 `devenv.nix` wires the same thing up as `test-e2e`.
 
-Some tests use an LLM to drive the UI. They read `OPENAI_API_KEY`,
-`OPENAI_BASE_URL` and `OPENAI_MODEL`, so any OpenAI-compatible endpoint works.
+## Deterministic tests
+
+`tests/test_ui_flows.py` and `tests/test_ui_screens.py` drive the same KOReader
+instance without an LLM: they parse the UI dump (`tests/ui.py`), click widgets
+by their text or icon (`tests/ui_actions.py`), and wait on the plugin's
+testing events. `test_ui_flows.py` covers the core search/library/reading flows,
+while `test_ui_screens.py` covers the library menu screens and the larger
+deterministic flows: source management, playlists, settings, task manager,
+search/chapter menus, chapter actions, offline/error recovery and the reader
+chapter popup. They run by default, with no API keys needed:
+
+```sh
+poetry run pytest
+```
+
+They still need a network connection for source installs and searches. The
+former LLM-driven flows are now covered deterministically. The optional LLM
+harness remains available for checks that genuinely need semantic judgment:
+mark such tests `llm`; they read `OPENAI_API_KEY`, `OPENAI_BASE_URL` and
+`OPENAI_MODEL` and run with `poetry run pytest -m llm`.
 `RAKUYOMI_TEST_INITIALIZATION_TIMEOUT` raises the startup budget, because the
-first run builds the server from source.
+first run builds the server from source. To avoid rebuilding inside the first
+test, set `RAKUYOMI_SERVER_COMMAND_OVERRIDE` and
+`RAKUYOMI_CBZ_METADATA_READER_COMMAND_OVERRIDE` to prebuilt debug binaries.
+Failure screenshots are written to the ignored `screenshots/` directory; LLM
+queries also save their UI dumps there.

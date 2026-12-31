@@ -30,6 +30,7 @@ local LoadingDialog = require("LoadingDialog")
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local calcLastReadText = require("utils/calcLastReadText")
+local format_languages = require("utils/formatLanguages")
 local plainMarkdown = require("utils/plainMarkdown")
 
 local function parse_iso8601(str)
@@ -50,7 +51,6 @@ local function parse_iso8601(str)
     isdst = false,
   })
 end
-
 
 local MangaInfoWidget = FocusManager:extend {
   padding = Size.padding.fullscreen,
@@ -228,10 +228,10 @@ function MangaInfoWidget:genOriginGroup(width, source)
     origin[#origin + 1] = T(_("Source: %1"), source_name)
   end
   if source.languages and #source.languages > 0 then
-    origin[#origin + 1] = _("Languages") .. ": " .. table.concat(source.languages, ", ")
-  end
-  if source.source_of_source then
-    origin[#origin + 1] = _("Repository") .. ": " .. source.source_of_source
+    local languages_text = format_languages(source.languages, #source.languages)
+    if languages_text then
+      origin[#origin + 1] = _("Languages") .. ": " .. languages_text
+    end
   end
   if #origin == 0 then
     return nil

@@ -17,7 +17,6 @@ local MenuCustom = require("patch/MenuCustom")
 
 local Screen = Device.screen
 
-
 local NotificationView = MenuCustom:extend {
   name = "notification_view",
   is_enable_shortcut = false,

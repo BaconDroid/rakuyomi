@@ -17,5 +17,4 @@ local function isBeforeChapter(a, b)
   return false
 end
 
-
 return isBeforeChapter

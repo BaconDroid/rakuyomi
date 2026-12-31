@@ -23,8 +23,9 @@ Architecture: `Backend.lua` (Lua) → HTTP/JSON → `server` (axum, Rust) → SQ
   - `LibraryView.lua`, `ChapterListing.lua`, `MangaSearchResults.lua` etc. — UI views
   - `jobs/` — async download jobs
   - `l10n/` — translations (40+ languages)
-- `docs/` — mdBook documentation
-- `scripts/` — build scripts
+- `docs/` - mdBook documentation
+- `scripts/` - build scripts
+- `e2e-tests/` - KOReader end-to-end tests: deterministic UI flows plus optional LLM-driven ones (slow, manual/nightly, not CI)
 
 ## Rust Conventions
 
@@ -34,6 +35,7 @@ Architecture: `Backend.lua` (Lua) → HTTP/JSON → `server` (axum, Rust) → SQ
 - axum with `FromRef` state pattern
 - tokio multi-threaded async throughout
 - JNI code in `server/src/jni.rs` behind `#[cfg(target_os = "android")]`
+- Keep `.sqlx/query-*.json` offline query files in sync when changing SQL (`tools/prepare-sqlx-queries.sh`)
 - Release profile: `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`
 - Cross-compile targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `arm-unknown-linux-musleabi[hf]`, `aarch64-linux-android` etc.
 
@@ -45,6 +47,7 @@ Architecture: `Backend.lua` (Lua) → HTTP/JSON → `server` (axum, Rust) → SQ
 - EmmyLua annotations on all public APIs (`--- @class`, `--- @param`, `--- @return`)
 - KOReader widget pattern: `local Foo = InputContainer:extend { ... }`
 - UI via `UIManager:show()`, frame containers, etc.
+- Language display goes through `utils/languageNames.lua` + `utils/formatLanguages.lua`: normalize/group codes and names, show names (not raw codes).
 
 ## Build
 
@@ -63,6 +66,44 @@ frequently, so CI builds Linux and Android only.
 Versioning: `semantic-release` from commit messages. A `feat` merge on `main`
 releases one version (including pending fixes); `fix`-only merges wait, and a
 manual `workflow_dispatch` of Build on `main` can release a batch of fixes.
+Squash/amend churn and review fixes before pushing/merging, one logical commit
+per PR branch; `--force-with-lease` only on your own branches. Don't rewrite
+`main` after a release/tag; if unavoidable, replay the release commit and move
+the tag/release together. Reply to every review comment and resolve its thread
+once addressed.
+
+## Validation
+
+```sh
+cd backend && cargo fmt --check
+cd backend && cargo clippy -p shared -p server -p wasm_shared --all-targets -- -D warnings
+cd backend && cargo test -p shared --lib
+cd backend && cargo test -p server --lib
+cd backend && cargo check -p server --features ffi
+luacheck frontend/rakuyomi.koplugin
+busted --lua=luajit -C frontend/rakuyomi.koplugin .
+python3 -m py_compile e2e-tests/tests/<changed>.py
+```
+
+`devenv` also provides `check-format`, `check-lint`, `test-frontend`, and
+`test-e2e`. Keep tests deterministic (no live network); update tests when
+behavior changes instead of weakening checks.
+
+## End-to-end tests
+
+`e2e-tests/` drives real KOReader over IPC/X11. Deterministic UI flows
+(`tests/test_ui_flows.py`, `tests/test_ui_screens.py`) click and assert on
+the parsed UI dump
+(`tests/ui.py`) and need no LLM keys: run `poetry run pytest` (the default
+`addopts` skips the `llm` marker). Optional tests that need semantic judgment
+can be marked `llm` and use an OpenAI-compatible endpoint
+(`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`); none remain at present.
+Slow, not in CI. See
+`e2e-tests/README.md` for setup (Nix plugin, Xvfb/openbox). Failure
+screenshots (and UI dumps from LLM queries) go to ignored
+`e2e-tests/screenshots/`. For fast local
+runs, point `RAKUYOMI_SERVER_COMMAND_OVERRIDE` and
+`RAKUYOMI_CBZ_METADATA_READER_COMMAND_OVERRIDE` at prebuilt debug binaries.
 
 ## Platform Architecture
 
@@ -80,6 +121,8 @@ Data directory: `<KOReader data dir>/rakuyomi/` (`Paths.getHomeDirectory()`).
 - No emojis in code or comments
 - KDoc/Javadoc for all Rust public APIs, EmmyLua for Lua
 - Keep Rust backend + Lua frontend loosely coupled via JSON API
+- Keep cleanup/refactor passes behavior-preserving and split them from feature changes when practical
+- Keep comments focused on current behavior and why; avoid task-history notes
 
 ## Update translation texts
 

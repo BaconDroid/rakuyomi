@@ -15,7 +15,7 @@ describe('formatSourceInformation', function()
     })
 
     assert.equal('MangaDex (version 1.2.3)', text)
-    assert.equal('en · https:...', post_text)
+    assert.equal('English · https:...', post_text)
   end)
 
   it('keeps the title format for a numeric version', function()
@@ -48,6 +48,17 @@ describe('formatSourceInformation', function()
       languages = { 'en', 'vi' },
     })
 
-    assert.equal('en, vi · Unknown', post_text)
+    assert.equal('English, Vietnamese · Unknown', post_text)
   end)
+  it('keeps post_text bounded for an overlong language name', function()
+    local _, post_text = formatSourceInformation({
+      name = 'Source',
+      version = 1,
+      languages = { string.rep('x', 50) },
+      source_of_source = 'https://example.org/source',
+    })
+
+    assert.equal(string.rep('x', 21) .. '... · https:...', post_text)
+  end)
+
 end)

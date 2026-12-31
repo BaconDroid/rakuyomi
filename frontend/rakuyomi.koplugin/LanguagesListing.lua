@@ -5,6 +5,7 @@ local _ = require("gettext+")
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
 local Listing = require("widgets/Listing")
+local langNames = require("utils/languageNames")
 local shallow_clone = require("utils/shallowClone")
 
 local LanguagesListing = Listing:extend {
@@ -36,7 +37,7 @@ function LanguagesListing:generateItemTable(languages)
     table.insert(item_table, {
       language = language,
       index = index,
-      text = language,
+      text = langNames.nameFor(language),
     })
   end
 
@@ -71,7 +72,7 @@ function LanguagesListing:showAddLanguage()
           is_enter_default = true,
           callback = function()
             local code = input_dialog:getInputText()
-            code = code:match("^%s*(.-)%s*$"):lower()
+            code = langNames.normalize(code)
             UIManager:close(input_dialog)
 
             if code == '' then
@@ -94,7 +95,7 @@ end
 function LanguagesListing:addLanguage(code)
   local languages = self.settings.languages or {}
   for __, existing in ipairs(languages) do
-    if existing == code then
+    if langNames.normalize(existing) == code then
       ErrorDialog:show(_("This language is already in the list."))
 
       return

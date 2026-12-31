@@ -4,6 +4,9 @@ local Trapper = require("ui/trapper")
 local Icons = require("Icons")
 local Button = require("ui/widget/button")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
+local InfoMessage = require("ui/widget/infomessage")
+local ConfirmBox = require("ui/widget/confirmbox")
+local T = require("ffi/util").template
 
 local Backend = require("Backend")
 local ErrorDialog = require("ErrorDialog")
@@ -227,7 +230,8 @@ function AvailableSourcesListing:showSelectRepos()
 end
 
 function AvailableSourcesListing:patchTitleBar()
-  if #self.langs == 0 and #self.repos == 0 then
+  local outdated_count = #self:findOutdatedSources()
+  if #self.langs == 0 and #self.repos == 0 and outdated_count == 0 then
     return
   end
 
@@ -252,6 +256,7 @@ function AvailableSourcesListing:patchTitleBar()
   end
   addFilterButton(Icons.LANG, #self.langs_selected, #self.langs > 0, function() self:showSelectLanguage() end)
   addFilterButton(Icons.REPO, #self.repos_selected, #self.repos > 0, function() self:showSelectRepos() end)
+  addFilterButton(Icons.FA_ARROW_UP, outdated_count, outdated_count > 0, function() self:updateAllSources() end)
 
   buttons.align = "top"
   local filter_group = HorizontalGroup:new(buttons)
@@ -350,6 +355,81 @@ function AvailableSourcesListing:installSourceWithLanguages(source_information, 
   end)
 end
 
+function AvailableSourcesListing:findOutdatedSources()
+  local installed_by_key = {}
+  for __, src in ipairs(self.installed_sources or {}) do
+    installed_by_key[src.id .. "@" .. (src.source_of_source or "")] = src
+  end
+
+  local outdated, seen = {}, {}
+  for __, src in ipairs(self.available_sources or {}) do
+    local key = src.id .. "@" .. (src.source_of_source or "")
+    local installed = installed_by_key[key]
+    if installed and not seen[key] and version_less(installed.version, src.version) then
+      seen[key] = true
+      outdated[#outdated + 1] = src
+    end
+  end
+  return outdated
+end
+
+function AvailableSourcesListing:updateAllSources()
+  Trapper:wrap(function()
+    local outdated = self:findOutdatedSources()
+    local updated, failed = 0, {}
+    local needs_selection = {}
+    local function package_of(src)
+      return src.id:match("^[^:]+") .. "@" .. (src.source_of_source or "")
+    end
+
+    for i, src in ipairs(outdated) do
+      if needs_selection[package_of(src)] then
+        failed[#failed + 1] = src.name .. ": " .. _("tap it to choose languages")
+        goto continue
+      end
+      local response = LoadingDialog:showAndRun(
+        T(_("Updating %1 (%2/%3)..."), src.name, i, #outdated),
+        function() return Backend.installSource(src.id, src.source_of_source, nil) end
+      )
+
+      if response.type == 'ERROR' then
+        failed[#failed + 1] = src.name .. ": " .. tostring(response.message)
+      elseif response.body.type == 'selection_required' then
+        needs_selection[package_of(src)] = true
+        failed[#failed + 1] = src.name .. ": " .. _("tap it to choose languages")
+      else
+        updated = updated + 1
+      end
+      ::continue::
+    end
+
+    local text = T(_("Updated %1 of %2 sources."), updated, #outdated)
+    if #failed > 0 then
+      text = text .. "\n\n" .. _("Not updated:") .. "\n" .. table.concat(failed, "\n")
+    end
+    self:refreshInstalledSources(text)
+  end)
+end
+
+function AvailableSourcesListing:refreshInstalledSources(summary)
+  local response = Backend.listInstalledSources()
+  if response.type ~= 'ERROR' then
+    self.installed_sources = response.body
+    self:patchTitleBar()
+    self:updateItems()
+    UIManager:show(InfoMessage:new { text = summary })
+    return
+  end
+
+  UIManager:show(ConfirmBox:new {
+    text = summary .. "\n\n" .. _("Could not refresh the source list:") .. "\n" .. tostring(response.message),
+    ok_text = _("Retry"),
+    ok_callback = function()
+      self:refreshInstalledSources(summary)
+    end,
+  })
+end
+
 function AvailableSourcesListing:showLanguageSelection(source_information, outcome)
   local name_counts = {}
   for __, lang in ipairs(outcome.languages) do
@@ -418,6 +498,7 @@ function AvailableSourcesListing:refreshAfterInstall(source_information)
   if ErrorDialog:showIfError(installed_sources_response) then return end
 
   self.installed_sources = installed_sources_response.body
+  self:patchTitleBar()
 
   Testing:emitEvent("source_installed", {
     source = source_information

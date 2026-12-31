@@ -5,6 +5,7 @@ local stubs = {
   ['gettext+'] = function(text) return text end,
   logger = { info = function() end, err = function() end },
   ['ui/widget/confirmbox'] = { new = function(_, o) return o end },
+  ['ui/widget/textviewer'] = { new = function(_, o) return o end },
 }
 
 describe('BackendStart', function()
@@ -50,7 +51,10 @@ describe('BackendStart', function()
     local result = BackendStart.whenReady(function() ready = true end)
     assert.is_false(result)
     assert.is_false(ready)
-    assert.truthy(shown.text:find('logs', 1, true))
+    assert.truthy(shown.widget.text:find('could not start', 1, true))
+    local details = shown.widget.other_buttons[1][1]
+    details.callback()
+    assert.equal('logs', shown.widget.text)
   end)
 
   it('waits with a cancelable dialog while sources are loading', function()

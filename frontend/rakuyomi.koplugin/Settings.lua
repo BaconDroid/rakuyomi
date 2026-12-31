@@ -579,7 +579,6 @@ Settings.setting_value_definitions = {
   },
 }
 
-
 function Settings:init()
   self.dimen = Geom:new {
     x = 0,
@@ -697,7 +696,6 @@ function Settings:init()
     unmovable = self.unmovable,
   }
   scrollable.show_parent = self
-
 
   UIManager:setDirty(self, "ui")
 end
