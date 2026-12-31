@@ -184,6 +184,7 @@ describe('BasicJobDialog', function()
     assert.are.equal(1, job.cancellations)
     assert.are.equal(2, #shown)
     assert.are.equal('Waiting until cancelled…', shown[2].text)
+    assert.is_false(shown[2].dismissable)
 
     job.state = { type = 'SUCCESS' }
     dialog:updateProgress()

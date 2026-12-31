@@ -96,6 +96,7 @@ function BasicJobDialog:createWidget(data)
         self.widget = InfoMessage:new {
             modal = false,
             text = _("Waiting until cancelled…"),
+            dismissable = false,
         }
         self.widget_type = 'info'
         UIManager:show(self.widget)
