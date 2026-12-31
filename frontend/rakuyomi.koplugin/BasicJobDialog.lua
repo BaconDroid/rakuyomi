@@ -36,6 +36,14 @@ function BasicJobDialog:extend(o)
     return o
 end
 
+--- @class JobProgress Progress data of a pending job, as reported by the backend.
+--- @field type string|nil
+--- @field total number|nil
+--- @field progress_max number|nil Same as `total`.
+--- @field current number|nil How much is done, for library jobs.
+--- @field downloaded number|nil How much is done, for chapter downloads.
+--- @field errors string[]|nil
+
 local function get_total(data)
     local total = data and (data.total or data.progress_max)
     if type(total) == 'number' and total > 0 then
@@ -79,6 +87,7 @@ function BasicJobDialog:updateProgress()
     end
 end
 
+--- Closes the current widget, if any, without cancelling the job.
 function BasicJobDialog:closeWidget()
     local widget = self.widget
     if not widget then return end
@@ -135,10 +144,12 @@ function BasicJobDialog:createWidget(data)
     end
 end
 
+--- @return string question Asked before cancelling the job.
 function BasicJobDialog:getCancelMessage()
     return self.cancel_message or _("Cancel this operation?")
 end
 
+--- Asks whether to cancel the job, unless already asking.
 function BasicJobDialog:confirmCancellation()
     if self.confirm_box then return end
 
@@ -159,11 +170,15 @@ function BasicJobDialog:confirmCancellation()
     UIManager:show(self.confirm_box)
 end
 
+--- @param data JobProgress Its total must be known.
+--- @return string text
 function BasicJobDialog:getProgressText(data)
     return self.format_progress and self.format_progress(data)
         or (get_done(data) or 0) .. " / " .. get_total(data)
 end
 
+--- Updates the bar and its text, does nothing while the progress is unknown.
+--- @param data JobProgress|nil
 function BasicJobDialog:updateProgressbar(data)
     local widget = self.widget
     local done, total = get_done(data), get_total(data)
