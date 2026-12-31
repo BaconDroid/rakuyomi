@@ -8,5 +8,3 @@ inputs:
         follows: nixpkgs
   nixpkgs-unstable:
     url: github:nixos/nixpkgs/nixpkgs-unstable
-permittedInsecurePackages:
-- openssl-1.1.1w

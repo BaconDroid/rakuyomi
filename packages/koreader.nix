@@ -6,25 +6,27 @@
 , glib
 , gnutar
 , gtk3-x11
-, openssl_1_1
 , luajit
 , sdcv
-, SDL2
+, libGL
+, libxkbcommon
+, wayland
+, xorg
 , plugins ? [] }:
 let
   linuxSrc = version: if stdenv.isAarch64 then fetchurl {
-    url = "https://github.com/koreader/koreader/releases/download/v${version}/koreader-${version}-arm64.deb";
-    hash = "sha256-KrkY1lTwq8mIomUUCQ9KvfZqinJ74Y86fkPexsFiOPg=";
+    url = "https://github.com/koreader/koreader/releases/download/v${version}/koreader_${version}-1_arm64.deb";
+    hash = "sha256-4ulpMXYcICQ5/9Q0GGn9lkbW0ntzIfUHQ5woTAhyXLU=";
   } else fetchurl {
-    url = "https://github.com/koreader/koreader/releases/download/v${version}/koreader-${version}-amd64.deb";
-    hash = "sha256-ibehFrOcJqhM+CMAcHDn3Xwy6CueB8kdnoYMMDe/2Js=";
+    url = "https://github.com/koreader/koreader/releases/download/v${version}/koreader_${version}-1_amd64.deb";
+    hash = "sha256-OhBu3oj9IqNmK5ngCkXvucVQq5aJohObgENtjdDcQcE=";
   };
 
   luajit_lua52 = luajit.override { enable52Compat = true; };
 in
 stdenv.mkDerivation rec {
   pname = "koreader";
-  version = "2024.11";
+  version = "2026.03";
 
   src = linuxSrc version;
 
@@ -33,7 +35,7 @@ stdenv.mkDerivation rec {
     owner = "koreader";
     rev = "v${version}";
     fetchSubmodules = true;
-    sha256 = "sha256-gHn1xqBc7M9wkek1Ja1gry8TKIuUxQP8T45x3z2S4uc=";
+    sha256 = "sha256-KWpWlFoBEAhVDuRTiF7yj1wlKLzYmvcngI9iWqsDuQY=";
   };
 
   sourceRoot = ".";
@@ -44,17 +46,13 @@ stdenv.mkDerivation rec {
     gnutar
     gtk3-x11
     luajit_lua52
-    openssl_1_1
     sdcv
-    SDL2
   ];
 
   unpackCmd = "dpkg-deb -x ${src} .";
 
   dontConfigure = true;
   dontBuild = true;
-
-  patches = [ ./patches/datastorage-isolate-storage.patch ];
 
   installPhase = let
     copyFiles = ''
@@ -65,8 +63,24 @@ stdenv.mkDerivation rec {
 
     wrapBinary = ''
       wrapProgram $out/bin/koreader --prefix LD_LIBRARY_PATH : ${
-        lib.makeLibraryPath [ gtk3-x11 SDL2 glib openssl_1_1 stdenv.cc.cc ]
-      }
+        lib.makeLibraryPath ([
+          gtk3-x11
+          glib
+          stdenv.cc.cc
+          # Loaded at runtime by the SDL3 that KOReader ships with.
+          libGL
+          libxkbcommon
+          wayland
+        ] ++ (with xorg; [
+          libX11
+          libXcursor
+          libXext
+          libXfixes
+          libXi
+          libXrandr
+          libXScrnSaver
+        ]))
+      }:${koreaderFolder}/libs
     '';
 
     installPlugins = lib.strings.concatMapStringsSep
